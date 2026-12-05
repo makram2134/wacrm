@@ -7,6 +7,7 @@ import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestUserMessage } from './query'
+import { isSupportConversation } from './support'
 import {
   engineSendText,
   loadAccountMetaCredentials,
@@ -38,10 +39,19 @@ interface DispatchArgs {
  *
  * Eligibility gates (any → silent no-op):
  *   - AI off / auto-reply disabled for the account
- *   - a human agent is assigned (they own the thread)
+ *   - a human agent is assigned (they own the thread) — except in
+ *     support mode, where the bot is the designated responder
  *   - auto-reply was disabled for this conversation (prior handoff)
  *   - the per-conversation reply cap is reached
  *   - there's nothing to reply to
+ *
+ * Support mode (see `./support`): a contact tagged "Support" is in an
+ * AI support chat. The two gates that normally keep the bot quiet —
+ * the account-wide stand-down for message-level automations and the
+ * "human owns this thread" assignment gate — do not apply there, so
+ * Gemini can converse. Every other gate still applies, and the
+ * webhook skips the content-level automation triggers for support
+ * contacts so nothing double-replies next to the bot.
  *
  * The 24h WhatsApp session window is inherently open here — we're
  * reacting to a customer message that just landed — so no separate
@@ -64,12 +74,32 @@ export async function dispatchInboundToAiReply(
     const config = await loadAiConfig(db, accountId)
     if (!config || !config.autoReplyEnabled) return
 
+    const { data: conv, error: convErr } = await db
+      .from('conversations')
+      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
+      .eq('id', conversationId)
+      .maybeSingle()
+    if (convErr || !conv) return
+
+    // Support mode: a contact tagged "Support" is in an AI support chat
+    // (started by tapping Support in the welcome menu). The bot is the
+    // designated responder there, so the two gates that normally keep
+    // it quiet do not apply — the account-wide stand-down below, and
+    // the assignment gate (the Inbound Tag & Route automation assigns
+    // every thread to a human). Fail-open: a failed lookup means "not
+    // support", i.e. today's behaviour. A human can still take over
+    // mid-chat via `ai_autoreply_disabled`, and the reply cap still
+    // bounds the chat.
+    const supportMode = await isSupportConversation(db, accountId, contactId)
+
     // Deterministic, user-configured responders win over the LLM — the
     // caller already excludes messages a Flow consumed. Message-level
     // automations (`new_message_received` / `keyword_match`) are
     // dispatched independently for this same inbound and may send their
     // own reply, so if the account has any active one we stand down to
-    // avoid double-texting the customer. (Relationship triggers like
+    // avoid double-texting the customer — unless this is a support
+    // chat, where the webhook already suppressed those automations
+    // and the bot is the responder. (Relationship triggers like
     // `first_inbound_message` don't count — they're not per-message
     // auto-responders.)
     const { data: autoResponders } = await db
@@ -79,15 +109,9 @@ export async function dispatchInboundToAiReply(
       .eq('is_active', true)
       .in('trigger_type', ['new_message_received', 'keyword_match'])
       .limit(1)
-    if (autoResponders && autoResponders.length > 0) return
+    if (!supportMode && autoResponders && autoResponders.length > 0) return
 
-    const { data: conv, error: convErr } = await db
-      .from('conversations')
-      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
-      .eq('id', conversationId)
-      .maybeSingle()
-    if (convErr || !conv) return
-    if (conv.assigned_agent_id) return // a human owns this thread
+    if (conv.assigned_agent_id && !supportMode) return // a human owns this thread
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
     // Cheap early-out; the authoritative cap check is the atomic claim
     // below (this read can race a concurrent inbound).

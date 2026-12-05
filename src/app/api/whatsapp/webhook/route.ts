@@ -22,6 +22,7 @@ import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
+import { isSupportConversation } from '@/lib/ai/support'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
   applyBroadcastRecipientStatus,
@@ -877,6 +878,21 @@ async function processMessage(
       })
   const contentConsumed = flowConsumed || automationConsumed
 
+  // Support mode: a contact tagged "Support" is in an AI support chat
+  // (started by tapping Support in the welcome menu). The keyword /
+  // new-message automations would double-reply next to Gemini, and the
+  // Inbound Tag & Route automation would re-assign the thread to a
+  // human mid-chat (which mutes the bot), so the content-level triggers
+  // are skipped for these contacts. Interactive (button/list) triggers
+  // still fire — the customer can tap Services / Prices / Order
+  // mid-chat — and relationship triggers still fire. Fail-open: a
+  // failed lookup behaves exactly like today.
+  const supportMode = await isSupportConversation(
+    supabaseAdmin(),
+    accountId,
+    contactRecord.id,
+  )
+
   const automationTriggers: (
     | 'new_contact_created'
     | 'first_inbound_message'
@@ -887,7 +903,10 @@ async function processMessage(
   // Content-level triggers are suppressed when a flow or a waiting
   // automation consumed the message — see the comment blocks above.
   if (!contentConsumed) {
-    automationTriggers.push('new_message_received', 'keyword_match')
+    // Also suppressed for support-mode contacts (see above).
+    if (!supportMode) {
+      automationTriggers.push('new_message_received', 'keyword_match')
+    }
     // Interactive tap → fire the interactive_reply trigger too (only
     // meaningful when a button/list reply actually arrived). Enables
     // automation-only chained menus; when a Flow owns the menu it will

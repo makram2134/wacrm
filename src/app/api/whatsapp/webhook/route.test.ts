@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   resumeAwaitingReply: vi.fn(),
   dispatchInboundToFlows: vi.fn(),
   dispatchInboundToAiReply: vi.fn(),
+  isSupportConversation: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
   applyMessageStatus: vi.fn(),
   state: {
@@ -270,6 +271,9 @@ vi.mock('@/lib/flows/engine', () => ({
 vi.mock('@/lib/ai/auto-reply', () => ({
   dispatchInboundToAiReply: h.dispatchInboundToAiReply,
 }))
+vi.mock('@/lib/ai/support', () => ({
+  isSupportConversation: h.isSupportConversation,
+}))
 vi.mock('@/lib/webhooks/deliver', () => ({
   dispatchWebhookEvent: h.dispatchWebhookEvent,
 }))
@@ -398,6 +402,7 @@ beforeEach(() => {
   h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
   h.resumeAwaitingReply.mockResolvedValue(false)
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
+  h.isSupportConversation.mockResolvedValue(false)
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
   h.applyMessageStatus.mockResolvedValue([])
   h.runAutomationsForTrigger.mockImplementation(() => {
@@ -1227,5 +1232,52 @@ describe('inbound webhook: first_inbound_message fires once', () => {
     h.state.messageUpsertResult = []
     await runWebhook()
     expect(h.state.firstInboundClaims).toBe(0)
+  })
+})
+
+describe('inbound webhook: support mode', () => {
+  const triggersFired = () =>
+    h.runAutomationsForTrigger.mock.calls.map(
+      (call) => (call[0] as { triggerType: string }).triggerType,
+    )
+
+  it('skips content triggers for a support-tagged contact', async () => {
+    h.isSupportConversation.mockResolvedValue(true)
+    await runWebhook()
+
+    // No keyword / new-message automation may double-reply next to
+    // Gemini, and the thread must not be re-assigned mid-chat.
+    expect(triggersFired()).not.toContain('new_message_received')
+    expect(triggersFired()).not.toContain('keyword_match')
+    // Relationship triggers still fire, and the AI dispatcher is still
+    // invoked — the support-mode gate lives inside it.
+    expect(triggersFired()).toContain('first_inbound_message')
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('still fires interactive_reply for a button tap in support mode', async () => {
+    h.isSupportConversation.mockResolvedValue(true)
+    await runWebhook({
+      id: 'wamid.BTN1',
+      from: '15551230000',
+      timestamp: '1700000000',
+      type: 'button',
+      button: { text: 'Services', payload: 'btn_1' },
+      context: { id: 'wamid.BROADCAST1' },
+    })
+
+    expect(triggersFired()).toContain('interactive_reply')
+    expect(triggersFired()).not.toContain('new_message_received')
+    expect(triggersFired()).not.toContain('keyword_match')
+    // A button tap is not a free-text question — no AI reply.
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('fires content triggers as normal when not in support mode', async () => {
+    await runWebhook()
+
+    expect(triggersFired()).toEqual(
+      expect.arrayContaining(['new_message_received', 'keyword_match']),
+    )
   })
 })
