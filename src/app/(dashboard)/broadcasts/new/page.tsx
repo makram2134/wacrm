@@ -131,6 +131,74 @@ export default function NewBroadcastPage() {
     router.push('/broadcasts');
   }
 
+  /**
+   * Persists a scheduled broadcast — nothing is sent from the browser.
+   * The full audience + schedule config rides in `audience_filter`
+   * (JSONB) so the server run-due route can resolve and send it later:
+   * csvContacts must survive until run time, and the interval + media
+   * header have no dedicated columns. Status `scheduled` + `scheduled_at`
+   * are what the runner claims on.
+   */
+  async function handleSchedule(schedule: { sendAt: string; intervalSeconds: number }) {
+    if (!template || !name.trim()) {
+      toast.error(t('toastGiveName'));
+      return;
+    }
+    const sendAtDate = new Date(schedule.sendAt);
+    if (!Number.isFinite(sendAtDate.getTime()) || sendAtDate.getTime() <= Date.now()) {
+      toast.error(t('toastSchedulePast'));
+      return;
+    }
+    const supabase = createClient();
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+    const user = session?.user;
+    if (!user) {
+      toast.error(t('toastNotSignedIn'));
+      return;
+    }
+    if (!accountId) {
+      toast.error(t('toastNotLinked'));
+      return;
+    }
+
+    const { error } = await supabase.from('broadcasts').insert({
+      user_id: user.id,
+      account_id: accountId,
+      name: name.trim(),
+      template_name: template.name,
+      template_language: template.language ?? 'en_US',
+      template_variables: variables,
+      audience_filter: {
+        type: audience.type,
+        tagIds: audience.tagIds,
+        customField: audience.customField,
+        excludeTagIds: audience.excludeTagIds,
+        csvContacts: audience.csvContacts,
+        schedule: {
+          intervalSeconds: schedule.intervalSeconds,
+          headerMediaUrl: headerMediaUrl || null,
+        },
+      },
+      scheduled_at: sendAtDate.toISOString(),
+      status: 'scheduled',
+      total_recipients: audience.csvContacts?.length ?? 0,
+      sent_count: 0,
+      delivered_count: 0,
+      read_count: 0,
+      replied_count: 0,
+      failed_count: 0,
+    });
+
+    if (error) {
+      toast.error(t('toastScheduleFailed', { error: error.message }));
+      return;
+    }
+    toast.success(t('toastScheduled'));
+    router.push('/broadcasts');
+  }
+
   return (
     <div className="mx-auto max-w-3xl space-y-8">
       {/* Header */}
@@ -225,6 +293,7 @@ export default function NewBroadcastPage() {
               audience={audience}
               onSend={handleSend}
               onSaveDraft={handleSaveDraft}
+              onSchedule={handleSchedule}
               onBack={() => setCurrentStep(2)}
               isProcessing={isProcessing}
               progress={progress}

@@ -97,6 +97,13 @@ export interface UploadAccountMediaResult {
 export async function uploadAccountMedia(
   bucket: string,
   file: File,
+  /**
+   * Optional nesting below `account-<id>` (e.g. "contact-avatars").
+   * The bucket's RLS write policies only match the FIRST path
+   * segment, so nesting below it is free. Omitted → the file lands
+   * directly under the account folder, as before.
+   */
+  subfolder?: string,
 ): Promise<UploadAccountMediaResult> {
   const supabase = createClient();
 
@@ -120,7 +127,7 @@ export async function uploadAccountMedia(
     throw new Error(t("upload.accountUnresolved"));
   }
 
-  const path = buildMediaPath(profile.account_id as string, file.name);
+  const path = buildMediaPath(profile.account_id as string, file.name, Date.now(), subfolder);
   const { error: upErr } = await supabase.storage.from(bucket).upload(path, file, {
     cacheControl: "3600",
     upsert: false,

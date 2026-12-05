@@ -58,7 +58,11 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Profile",
     "menuSettings": "Settings",
-    "menuSignOut": "Sign out"
+    "menuSignOut": "Sign out",
+    "aiChatbot": "AI chatbot",
+    "aiChatbotOn": "AI chatbot on",
+    "aiChatbotOff": "AI chatbot off",
+    "aiChatbotUpdateFailed": "Could not update AI chatbot"
   },
   "ModeToggle": {
     "switchMode": "Switch to {mode} mode"
@@ -386,7 +390,8 @@
       "assigneeNoLongerMember": "That teammate is no longer a member of this account",
       "networkError": "network error",
       "documentFallback": "Document",
-      "you": "You"
+      "you": "You",
+      "lastActive": "Last active {time}"
     },
     "sessionTimer": {
       "expired": "Expired",
@@ -523,7 +528,12 @@
       "removeTag": "Remove {tag}",
       "tagUpdateFailed": "Could not update contact tags.",
       "noDeals": "No deals",
-      "addNotePlaceholder": "Add a note..."
+      "addNotePlaceholder": "Add a note...",
+      "changePhoto": "Change photo",
+      "removePhoto": "Remove photo",
+      "photoSaved": "Photo saved",
+      "photoUploadFailed": "Failed to save photo",
+      "photoTooLarge": "Photo must be under 5 MB"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -977,7 +987,10 @@
       "toastDraftSaved": "Draft saved",
       "broadcastFailed": "Broadcast failed",
       "toastSendTakenOver": "Another delivery took over this broadcast, so this tab stopped sending. Open the broadcast to follow its progress.",
-      "toastSendInterrupted": "Sending stopped because the connection to the server dropped. Open the broadcast and select Resume sending to reach the remaining recipients. The button appears within 5 minutes."
+      "toastSendInterrupted": "Sending stopped because the connection to the server dropped. Open the broadcast and select Resume sending to reach the remaining recipients. The button appears within 5 minutes.",
+      "toastScheduled": "Broadcast scheduled",
+      "toastScheduleFailed": "Failed to schedule broadcast: {error}",
+      "toastSchedulePast": "Pick a send time in the future."
     },
     "wizard": {
       "next": "Next",
@@ -1028,7 +1041,12 @@
         "audienceSummary": "Audience Summary",
         "calculating": "Calculating…",
         "estimatedRecipients": "estimated recipients",
-        "selectTypeForEstimate": "Select an audience type to see the estimate."
+        "selectTypeForEstimate": "Select an audience type to see the estimate.",
+        "pasteNumbers": "Or paste numbers",
+        "pasteNumbersDesc": "One number per line, with a leading + and country code. Add a name after a comma if you like.",
+        "pasteNumbersPlaceholder": "+923001234567, Ali\n+923008765432, Sara",
+        "applyPastedNumbers": "Use pasted numbers",
+        "errorPastedNoValid": "No valid numbers found in the pasted list."
       },
       "personalize": {
         "title": "Personalize Variables",
@@ -1089,7 +1107,12 @@
         "estimatedReach": "Estimated Reach",
         "language": "Language",
         "confirmTitle": "Confirm Broadcast",
-        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone."
+        "confirmDesc": "You are about to send this broadcast to <b>{count, number}</b> {count, plural, =1 {contact} other {contacts}} using the <b>{template}</b> template. This action cannot be undone.",
+        "scheduleForLater": "Schedule for later",
+        "sendAt": "Send at",
+        "interval": "Delay between batches (seconds)",
+        "intervalHint": "Seconds to wait between each batch of 10 messages.",
+        "scheduleBroadcast": "Schedule broadcast"
       }
     },
     "sending": {

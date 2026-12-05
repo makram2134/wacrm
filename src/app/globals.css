@@ -90,7 +90,54 @@
 
 /* ---- MODE: neutral surfaces ---- */
 
-:root,
+/* :root carries the NEW defaults — warm light mode + WhatsApp accent —
+ * so a visitor renders correctly before JS runs; the boot script in
+ * layout.tsx replays the saved mode + accent before first paint.
+ * (Previously dark + violet; the warm Neumorphic theme is now the
+ * default. Dark mode and the other accents stay selectable.) */
+:root {
+  --background: oklch(0.975 0.012 85);
+  --foreground: oklch(0.22 0.015 85);
+  --card: oklch(1 0.004 85);
+  --card-2: oklch(0.965 0.01 85);
+  --card-foreground: oklch(0.22 0.015 85);
+  --popover: oklch(1 0.004 85);
+  --popover-foreground: oklch(0.22 0.015 85);
+  --secondary: oklch(0.955 0.012 85);
+  --secondary-foreground: oklch(0.25 0.015 85);
+  --muted: oklch(0.95 0.012 85);
+  --muted-foreground: oklch(0.5 0.015 85);
+  --accent: oklch(0.94 0.012 85);
+  --accent-foreground: oklch(0.25 0.015 85);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.9 0.012 85);
+  --input: oklch(0.9 0.012 85);
+  --chart-2: oklch(0.6 0.1 160);
+  --chart-3: oklch(0.7 0.06 160);
+  --chart-4: oklch(0.8 0.04 160);
+  --chart-5: oklch(0.87 0.03 160);
+  --radius: 0.875rem;
+  --sidebar: oklch(0.965 0.01 85);
+  --sidebar-foreground: oklch(0.22 0.015 85);
+  --sidebar-accent: oklch(0.94 0.012 85);
+  --sidebar-accent-foreground: oklch(0.25 0.015 85);
+  --sidebar-border: oklch(0.9 0.012 85);
+  --status-good: #0b7f0b;
+  --status-warning: #946100;
+  --status-serious: #c2532a;
+  --status-critical: #c43232;
+  --primary: oklch(0.72 0.17 155);
+  --primary-foreground: oklch(0.18 0.03 155);
+  --primary-hover: oklch(0.78 0.16 155);
+  --primary-soft: oklch(0.72 0.17 155 / 0.12);
+  --primary-soft-2: oklch(0.72 0.17 155 / 0.22);
+  --ring: oklch(0.72 0.17 155);
+  --chart-1: oklch(0.72 0.17 155);
+  --sidebar-primary: oklch(0.72 0.17 155);
+  --sidebar-primary-foreground: oklch(0.18 0.03 155);
+  --sidebar-ring: oklch(0.72 0.17 155);
+}
+
 html[data-mode="dark"] {
   --background: oklch(0.13 0.01 260);
   --foreground: oklch(0.985 0 0);
@@ -125,32 +172,32 @@ html[data-mode="dark"] {
 }
 
 html[data-mode="light"] {
-  --background: oklch(0.99 0.002 260);
-  --foreground: oklch(0.21 0.01 260);
-  --card: oklch(1 0 0);
-  --card-2: oklch(0.985 0.002 260);
-  --card-foreground: oklch(0.21 0.01 260);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.21 0.01 260);
-  --secondary: oklch(0.967 0.003 260);
-  --secondary-foreground: oklch(0.25 0.01 260);
-  --muted: oklch(0.967 0.003 260);
-  --muted-foreground: oklch(0.52 0.015 260);
-  --accent: oklch(0.96 0.004 260);
-  --accent-foreground: oklch(0.25 0.01 260);
+  --background: oklch(0.975 0.012 85);
+  --foreground: oklch(0.22 0.015 85);
+  --card: oklch(1 0.004 85);
+  --card-2: oklch(0.965 0.01 85);
+  --card-foreground: oklch(0.22 0.015 85);
+  --popover: oklch(1 0.004 85);
+  --popover-foreground: oklch(0.22 0.015 85);
+  --secondary: oklch(0.955 0.012 85);
+  --secondary-foreground: oklch(0.25 0.015 85);
+  --muted: oklch(0.95 0.012 85);
+  --muted-foreground: oklch(0.5 0.015 85);
+  --accent: oklch(0.94 0.012 85);
+  --accent-foreground: oklch(0.25 0.015 85);
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0.004 260);
-  --input: oklch(0.922 0.004 260);
-  --chart-2: oklch(0.6 0.1 260);
-  --chart-3: oklch(0.7 0.06 260);
-  --chart-4: oklch(0.8 0.04 260);
-  --chart-5: oklch(0.87 0.03 260);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0.002 260);
-  --sidebar-foreground: oklch(0.21 0.01 260);
-  --sidebar-accent: oklch(0.96 0.004 260);
-  --sidebar-accent-foreground: oklch(0.25 0.01 260);
-  --sidebar-border: oklch(0.922 0.004 260);
+  --border: oklch(0.9 0.012 85);
+  --input: oklch(0.9 0.012 85);
+  --chart-2: oklch(0.6 0.1 160);
+  --chart-3: oklch(0.7 0.06 160);
+  --chart-4: oklch(0.8 0.04 160);
+  --chart-5: oklch(0.87 0.03 160);
+  --radius: 0.875rem;
+  --sidebar: oklch(0.965 0.01 85);
+  --sidebar-foreground: oklch(0.22 0.015 85);
+  --sidebar-accent: oklch(0.94 0.012 85);
+  --sidebar-accent-foreground: oklch(0.25 0.015 85);
+  --sidebar-border: oklch(0.9 0.012 85);
   --status-good: #0b7f0b;
   --status-warning: #946100;
   --status-serious: #c2532a;
@@ -159,7 +206,6 @@ html[data-mode="light"] {
 
 /* ---- ACCENT: primary color ---- */
 
-:root,
 html[data-theme="violet"] {
   --primary: oklch(0.526 0.247 293);
   --primary-foreground: oklch(0.985 0 0);
@@ -229,6 +275,23 @@ html[data-theme="rose"] {
   --sidebar-ring: oklch(0.645 0.22 16);
 }
 
+/* WhatsApp green (#25D366) — the default accent for the warm
+ * Neumorphic theme. Dark text on the green keeps button labels
+ * readable (white on #25D366 is ~2:1). */
+html[data-theme="whatsapp"] {
+  --primary: oklch(0.72 0.17 155);
+  --primary-foreground: oklch(0.18 0.03 155);
+  --primary-hover: oklch(0.78 0.16 155);
+  --primary-soft: oklch(0.72 0.17 155 / 0.12);
+  --primary-soft-2: oklch(0.72 0.17 155 / 0.22);
+  --ring: oklch(0.72 0.17 155);
+  --chart-1: oklch(0.72 0.17 155);
+  --chart-2: oklch(0.65 0.14 195);
+  --sidebar-primary: oklch(0.72 0.17 155);
+  --sidebar-primary-foreground: oklch(0.18 0.03 155);
+  --sidebar-ring: oklch(0.72 0.17 155);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -241,5 +304,75 @@ html[data-theme="rose"] {
   }
   html {
     @apply font-sans;
+  }
+}
+
+/* ============================================================
+ * NEUMORPHIC SOFT UI — warm, premium, WhatsApp-style
+ *
+ * Additive utilities on top of the token theme above: soft
+ * embossed surfaces built from paired outer shadows (light mode)
+ * or a muted version of the same idea (dark mode). They only add
+ * shadows — backgrounds, borders and radii still come from the
+ * tokens, so unstyled surfaces keep working exactly as before.
+ * ============================================================ */
+@layer components {
+  /* Raised card / panel — soft outer shadow, no radius change. */
+  .neu-raised {
+    box-shadow:
+      6px 6px 14px rgb(93 64 28 / 0.08),
+      -6px -6px 14px rgb(255 255 255 / 0.9);
+  }
+  html[data-mode="dark"] .neu-raised {
+    box-shadow:
+      6px 6px 14px rgb(0 0 0 / 0.35),
+      -6px -6px 14px rgb(255 255 255 / 0.04);
+  }
+
+  /* Pressed / inset surface — for inputs and toggled states. */
+  .neu-pressed {
+    box-shadow:
+      inset 3px 3px 7px rgb(93 64 28 / 0.1),
+      inset -3px -3px 7px rgb(255 255 255 / 0.9);
+  }
+  html[data-mode="dark"] .neu-pressed {
+    box-shadow:
+      inset 3px 3px 7px rgb(0 0 0 / 0.4),
+      inset -3px -3px 7px rgb(255 255 255 / 0.05);
+  }
+
+  /* Embossed button — soft outer shadow plus a top highlight so
+   * the button reads as raised off the warm background. Applied
+   * to the shared Button's default / outline / secondary variants. */
+  .neu-btn {
+    box-shadow:
+      3px 3px 7px rgb(93 64 28 / 0.14),
+      -2px -2px 5px rgb(255 255 255 / 0.85),
+      inset 1px 1px 2px rgb(255 255 255 / 0.5);
+  }
+  html[data-mode="dark"] .neu-btn {
+    box-shadow:
+      3px 3px 7px rgb(0 0 0 / 0.4),
+      -2px -2px 5px rgb(255 255 255 / 0.05);
+  }
+  .neu-btn:active {
+    box-shadow:
+      inset 2px 2px 5px rgb(93 64 28 / 0.16),
+      inset -2px -2px 5px rgb(255 255 255 / 0.7);
+  }
+
+  /* Top bar — a soft shadow underneath instead of a hard border. */
+  .neu-bar {
+    box-shadow: 0 6px 16px rgb(93 64 28 / 0.07);
+  }
+  html[data-mode="dark"] .neu-bar {
+    box-shadow: 0 6px 16px rgb(0 0 0 / 0.3);
+  }
+
+  /* Glassmorphism — translucent card over whatever is behind it. */
+  .neu-glass {
+    background: color-mix(in oklch, var(--card) 78%, transparent);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
   }
 }

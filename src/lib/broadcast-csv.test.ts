@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseBroadcastCsv } from './broadcast-csv';
+import { parseBroadcastCsv, parsePastedNumbers } from './broadcast-csv';
 
 describe('parseBroadcastCsv', () => {
   it('parses phone + name into the audience shape', () => {
@@ -135,3 +135,40 @@ describe('parseBroadcastCsv', () => {
     });
   });
 });
+
+describe('parsePastedNumbers', () => {
+  it('parses one number per line with optional names', () => {
+    const result = parsePastedNumbers(
+      '+15551230000, Ada\n+15559990000; Grace\n+923001234567\n',
+    )
+    expect(result).toEqual({
+      contacts: [
+        { phone: '+15551230000', name: 'Ada' },
+        { phone: '+15559990000', name: 'Grace' },
+        { phone: '+923001234567' },
+      ],
+      duplicates: 0,
+      invalid: 0,
+    })
+  })
+
+  it('dedupes repeats and drops invalid numbers', () => {
+    const result = parsePastedNumbers(
+      '+15551230000\n+1 555-123-0000\n03001234567\n\n+15559990000',
+    )
+    expect(result.contacts).toEqual([
+      { phone: '+15551230000' },
+      { phone: '+15559990000' },
+    ])
+    expect(result.duplicates).toBe(1)
+    expect(result.invalid).toBe(1)
+  })
+
+  it('returns empty contacts for blank input', () => {
+    expect(parsePastedNumbers('  \n\n ')).toEqual({
+      contacts: [],
+      duplicates: 0,
+      invalid: 0,
+    })
+  })
+})

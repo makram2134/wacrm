@@ -3,7 +3,7 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { countAudience } from '@/lib/broadcast-audience';
-import { parseBroadcastCsv } from '@/lib/broadcast-csv';
+import { parseBroadcastCsv, parsePastedNumbers } from '@/lib/broadcast-csv';
 import { CustomField, Tag } from '@/types';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
@@ -100,6 +100,25 @@ export function Step2SelectAudience({
   // they survive stepping forward and back.
   const [pickedCsvName, setPickedCsvName] = useState<string | null>(null);
   const csvInputRef = useRef<HTMLInputElement>(null);
+  // Paste-a-list: one number per line, optional ", Name" after it.
+  // Parsed on demand so a half-typed list doesn't wipe the file rows
+  // underneath until the user applies it.
+  const [pastedNumbers, setPastedNumbers] = useState("");
+
+  const handleApplyPastedNumbers = useCallback(() => {
+    const result = parsePastedNumbers(pastedNumbers);
+    if (result.contacts.length === 0) {
+      toast.error(t('selectAudience.errorPastedNoValid'));
+      return;
+    }
+    if (result.invalid > 0) {
+      toast.warning(
+        t('selectAudience.csvInvalidPhones', { count: result.invalid }),
+      );
+    }
+    setPickedCsvName(null);
+    onUpdate({ ...audience, csvContacts: result.contacts });
+  }, [pastedNumbers, audience, onUpdate, t]);
 
   const csvCount = audience.csvContacts?.length ?? 0;
   // Only meaningful while the rows it produced are still in play —
@@ -423,6 +442,39 @@ export function Step2SelectAudience({
             onChange={handleCsvChange}
             className="hidden"
           />
+
+          {/* Paste a list — same rows as a CSV upload, no file needed. */}
+          <div className="border-t border-border pt-3">
+            <p className="text-sm font-medium text-foreground">
+              {t('selectAudience.pasteNumbers')}
+            </p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t('selectAudience.pasteNumbersDesc')}
+            </p>
+            <textarea
+              value={pastedNumbers}
+              onChange={(e) => setPastedNumbers(e.target.value)}
+              placeholder={t('selectAudience.pasteNumbersPlaceholder')}
+              rows={4}
+              className="mt-2 w-full resize-y rounded-lg border border-border bg-muted px-3 py-2 font-mono text-xs text-foreground placeholder:text-muted-foreground outline-none focus:border-primary/50"
+            />
+            <div className="mt-2 flex items-center justify-between gap-2">
+              <p className="text-xs text-muted-foreground">
+                {csvCount > 0 &&
+                  t('selectAudience.csvContactsFound', { count: csvCount })}
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleApplyPastedNumbers}
+                disabled={!pastedNumbers.trim()}
+                className="border-border text-foreground disabled:opacity-50"
+              >
+                {t('selectAudience.applyPastedNumbers')}
+              </Button>
+            </div>
+          </div>
         </div>
       )}
 

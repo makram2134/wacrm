@@ -25,6 +25,13 @@ interface Step4Props {
   audience: AudienceConfig;
   onSend: () => void;
   onSaveDraft?: () => void;
+  /**
+   * Schedule instead of sending now. When provided, step 4 shows a
+   * "schedule for later" section (send time + delay between batches)
+   * and this callback persists the broadcast as `scheduled` — nothing
+   * is sent from the browser. A server cron route picks due rows up.
+   */
+  onSchedule?: (schedule: { sendAt: string; intervalSeconds: number }) => void;
   onBack: () => void;
   isProcessing: boolean;
   progress: number;
@@ -37,6 +44,7 @@ export function Step4ScheduleSend({
   audience,
   onSend,
   onSaveDraft,
+  onSchedule,
   onBack,
   isProcessing,
   progress,
@@ -45,6 +53,11 @@ export function Step4ScheduleSend({
   const [showConfirm, setShowConfirm] = useState(false);
   const [estimatedReach, setEstimatedReach] = useState<number>(0);
   const [loadingReach, setLoadingReach] = useState(true);
+  // Schedule-for-later inputs. `sendAt` is a local datetime string
+  // from <input type="datetime-local"> — converted to ISO at submit.
+  const [scheduleMode, setScheduleMode] = useState<'now' | 'later'>('now');
+  const [sendAt, setSendAt] = useState('');
+  const [intervalSeconds, setIntervalSeconds] = useState(5);
 
   useEffect(() => {
     async function calculateReach() {
@@ -122,6 +135,60 @@ export function Step4ScheduleSend({
         </div>
       </div>
 
+      {/* Schedule for later — additive: the send-now flow above is
+          untouched. Picking a time persists the broadcast as
+          `scheduled`; the server run-due route sends it. */}
+      {onSchedule && (
+        <div className="space-y-3 rounded-xl border border-border bg-card/50 p-4">
+          <div className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              id="schedule-later"
+              checked={scheduleMode === 'later'}
+              onChange={(e) => setScheduleMode(e.target.checked ? 'later' : 'now')}
+              className="h-4 w-4 accent-primary"
+            />
+            <label htmlFor="schedule-later" className="text-sm font-medium text-foreground">
+              {t('scheduleSend.scheduleForLater')}
+            </label>
+          </div>
+          {scheduleMode === 'later' && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-foreground">
+                  {t('scheduleSend.sendAt')}
+                </label>
+                <Input
+                  type="datetime-local"
+                  value={sendAt}
+                  onChange={(e) => setSendAt(e.target.value)}
+                  className="border-border bg-muted text-foreground"
+                />
+              </div>
+              <div>
+                <label className="mb-1.5 block text-sm font-medium text-foreground">
+                  {t('scheduleSend.interval')}
+                </label>
+                <Input
+                  type="number"
+                  min={1}
+                  max={3600}
+                  value={intervalSeconds}
+                  onChange={(e) => {
+                    const n = Math.floor(Number(e.target.value));
+                    setIntervalSeconds(Number.isFinite(n) ? Math.min(3600, Math.max(1, n)) : 5);
+                  }}
+                  className="border-border bg-muted text-foreground"
+                />
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t('scheduleSend.intervalHint')}
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Processing overlay */}
       {isProcessing && (
         <div className="rounded-xl border border-primary/20 bg-primary/5 p-4">
@@ -165,11 +232,22 @@ export function Step4ScheduleSend({
             </Button>
           )}
 
+          {scheduleMode === 'later' && onSchedule && (
+            <Button
+              onClick={() => onSchedule({ sendAt, intervalSeconds })}
+              disabled={!name.trim() || !sendAt || isProcessing}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+            >
+              <Send className="h-4 w-4" />
+              {t('scheduleSend.scheduleBroadcast')}
+            </Button>
+          )}
+
           <Dialog open={showConfirm} onOpenChange={setShowConfirm}>
           <DialogTrigger
             render={
               <Button
-                disabled={!name.trim() || isProcessing}
+                disabled={!name.trim() || isProcessing || scheduleMode === 'later'}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
               />
             }

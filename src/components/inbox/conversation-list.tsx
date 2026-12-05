@@ -11,9 +11,8 @@ import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
 import { Search, ChevronDown, X } from "lucide-react";
-import { formatDistanceToNow } from "date-fns";
-import { useLocale, useTranslations } from "next-intl";
-import { getDateLocale } from "@/i18n/date-locale";
+import { useTranslations } from "next-intl";
+import { formatLastActive } from "@/lib/time/last-active";
 import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
@@ -227,7 +226,7 @@ export function ConversationList({
     // w-full on mobile so the list occupies the whole viewport when it's
     // the single pane showing; fixed 320px on desktop where it shares the
     // row with the thread + contact sidebar.
-    <div className="flex h-full w-full flex-col border-r border-border bg-card lg:w-80">
+    <div className="neu-raised flex h-full w-full flex-col border-r border-border bg-card lg:w-80">
       {/* Search + Filter */}
       <div className="space-y-2 border-b border-border p-3">
         <div className="relative">
@@ -417,6 +416,7 @@ export function ConversationList({
                 conversation={conv}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
+                now={now}
                 t={t}
               />
             ))}
@@ -431,6 +431,8 @@ interface ConversationItemProps {
   conversation: Conversation;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
+  /** Ticks every minute in the parent so "last active" stays fresh. */
+  now: number;
   t: ReturnType<typeof useTranslations>;
 }
 
@@ -438,9 +440,9 @@ function ConversationItem({
   conversation,
   isActive,
   onSelect,
+  now,
   t,
 }: ConversationItemProps) {
-  const dateLocale = getDateLocale(useLocale());
   const contact = conversation.contact;
   const displayName = contact?.name || contact?.phone || t("unknown");
   const initials = displayName.charAt(0).toUpperCase();
@@ -449,12 +451,11 @@ function ConversationItem({
     onSelect(conversation);
   }, [onSelect, conversation]);
 
-  const timeAgo = conversation.last_message_at
-    ? formatDistanceToNow(new Date(conversation.last_message_at), {
-        locale: dateLocale,
-        addSuffix: false,
-      })
-    : "";
+  // "Last active" — relative time of the last message, in Roman Urdu
+  // ("2 ghante pehle"). Derived from the last message timestamp only;
+  // the official API never sends live presence, so this is a
+  // last-activity label, not an online indicator.
+  const timeAgo = formatLastActive(conversation.last_message_at, now);
 
   return (
     <button

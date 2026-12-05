@@ -15,6 +15,14 @@ interface DbMessage {
  *
  * Ordered oldest-first (chronological) so the transcript reads
  * naturally and the most recent customer message lands last.
+ *
+ * Trailing assistant turns are trimmed so the context always ends
+ * with a user message: Gemini's OpenAI-compatible endpoint rejects
+ * any request whose last message is a model turn (HTTP 400
+ * "Requests ending with a model turn are not supported"). That
+ * happens in chats where the customer only tapped buttons and the
+ * bot's own replies are the last text. When no user message remains
+ * the context is empty and callers report "no messages" honestly.
  */
 export async function buildConversationContext(
   db: SupabaseClient,
@@ -32,10 +40,17 @@ export async function buildConversationContext(
   if (error) throw error
 
   const rows = ((data ?? []) as DbMessage[]).reverse()
-  return rows
+  const messages: ChatMessage[] = rows
     .filter((m) => m.content_text && m.content_text.trim())
     .map((m) => ({
       role: m.sender_type === 'customer' ? 'user' : 'assistant',
       content: m.content_text!.trim(),
     }))
+
+  // Drop trailing assistant turns so the last message is always a
+  // user turn (see docstring). Interior assistant turns are kept —
+  // only the ending matters to the provider.
+  let end = messages.length
+  while (end > 0 && messages[end - 1].role !== 'user') end--
+  return messages.slice(0, end)
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { canSendMessages } from "@/lib/auth/roles";
@@ -17,8 +17,14 @@ import {
   StickyNote,
   Plus,
   X,
+  Camera,
+  Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
+import {
+  uploadAccountMedia,
+  MEDIA_MAX_BYTES_BY_KIND,
+} from "@/lib/storage/upload-media";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -55,6 +61,75 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const [savingTags, setSavingTags] = useState(false);
   const [newNote, setNewNote] = useState("");
   const [addingNote, setAddingNote] = useState(false);
+
+  // Manual contact photo — the official WhatsApp API never sends the
+  // customer's real profile photo, so agents can set one by hand. The
+  // override mirrors the row until the parent refetches conversations.
+  const [avatarOverride, setAvatarOverride] = useState<string | null | undefined>(undefined);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  useEffect(() => {
+    setAvatarOverride(undefined);
+  }, [contact?.id]);
+
+  const handleAvatarFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      // Reset so picking the same file again still fires onChange.
+      e.target.value = "";
+      if (!file || !contact || uploadingAvatar) return;
+      if (file.size > MEDIA_MAX_BYTES_BY_KIND.image) {
+        toast.error(tSidebar("photoTooLarge"));
+        return;
+      }
+      setUploadingAvatar(true);
+      try {
+        const { publicUrl } = await uploadAccountMedia(
+          "chat-media",
+          file,
+          "contact-avatars",
+        );
+        const supabase = createClient();
+        const { error } = await supabase
+          .from("contacts")
+          .update({ avatar_url: publicUrl })
+          .eq("id", contact.id);
+        if (error) throw new Error(error.message);
+        setAvatarOverride(publicUrl);
+        toast.success(tSidebar("photoSaved"));
+      } catch (err) {
+        console.error("Failed to set contact photo:", err);
+        toast.error(
+          err instanceof Error ? err.message : tSidebar("photoUploadFailed"),
+        );
+      } finally {
+        setUploadingAvatar(false);
+      }
+    },
+    [contact, uploadingAvatar, tSidebar],
+  );
+
+  const handleRemoveAvatar = useCallback(async () => {
+    if (!contact || uploadingAvatar) return;
+    setUploadingAvatar(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase
+        .from("contacts")
+        .update({ avatar_url: null })
+        .eq("id", contact.id);
+      if (error) throw new Error(error.message);
+      setAvatarOverride(null);
+      toast.success(tSidebar("photoSaved"));
+    } catch (err) {
+      console.error("Failed to remove contact photo:", err);
+      toast.error(
+        err instanceof Error ? err.message : tSidebar("photoUploadFailed"),
+      );
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }, [contact, uploadingAvatar, tSidebar]);
 
   const fetchContactData = useCallback(async () => {
     if (!contact) return;
@@ -171,22 +246,44 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
   const displayName = contact.name || contactHandle(contact);
   const initials = displayName.charAt(0).toUpperCase();
+  const shownAvatarUrl = avatarOverride ?? contact.avatar_url;
 
   return (
-    <div className="flex h-full w-70 flex-col border-l border-border bg-card">
+    <div className="neu-raised flex h-full w-70 flex-col border-l border-border bg-card">
       <ScrollArea className="flex-1">
         <div className="p-4">
           {/* Contact Info */}
           <div className="flex flex-col items-center text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted text-lg font-semibold text-foreground">
-              {contact.avatar_url ? (
+            <div className="group relative flex h-16 w-16 items-center justify-center overflow-hidden rounded-full bg-muted text-lg font-semibold text-foreground">
+              {shownAvatarUrl ? (
                 <img
-                  src={contact.avatar_url}
+                  src={shownAvatarUrl}
                   alt={displayName}
                   className="h-16 w-16 rounded-full object-cover"
                 />
               ) : (
                 initials
+              )}
+              {canManageContactTags && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => avatarInputRef.current?.click()}
+                    disabled={uploadingAvatar}
+                    aria-label={tSidebar("changePhoto")}
+                    title={tSidebar("changePhoto")}
+                    className="absolute inset-0 flex items-center justify-center rounded-full bg-black/50 text-white opacity-0 transition-opacity group-hover:opacity-100 disabled:opacity-50"
+                  >
+                    <Camera className="h-5 w-5" />
+                  </button>
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={handleAvatarFile}
+                  />
+                </>
               )}
             </div>
             <h3 className="mt-3 text-sm font-semibold text-foreground">
@@ -194,6 +291,17 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
             </h3>
             {contact.company && (
               <p className="text-xs text-muted-foreground">{contact.company}</p>
+            )}
+            {canManageContactTags && shownAvatarUrl && (
+              <button
+                type="button"
+                onClick={handleRemoveAvatar}
+                disabled={uploadingAvatar}
+                className="mt-1 inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground disabled:opacity-50"
+              >
+                <Trash2 className="h-3 w-3" />
+                {tSidebar("removePhoto")}
+              </button>
             )}
           </div>
 

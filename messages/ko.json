@@ -58,7 +58,11 @@
     "defaultAvatar": "아바타",
     "menuProfile": "프로필",
     "menuSettings": "설정",
-    "menuSignOut": "로그아웃"
+    "menuSignOut": "로그아웃",
+    "aiChatbot": "AI 챗봇",
+    "aiChatbotOn": "AI 챗봇 켜짐",
+    "aiChatbotOff": "AI 챗봇 꺼짐",
+    "aiChatbotUpdateFailed": "AI 챗봇을 업데이트하지 못했습니다"
   },
   "ModeToggle": {
     "switchMode": "{mode} 모드로 전환"
@@ -386,7 +390,8 @@
       "assigneeNoLongerMember": "해당 팀원은 더 이상 이 계정의 멤버가 아닙니다",
       "networkError": "네트워크 오류",
       "documentFallback": "문서",
-      "you": "나"
+      "you": "나",
+      "lastActive": "마지막 활동 {time}"
     },
     "sessionTimer": {
       "expired": "만료됨",
@@ -523,7 +528,12 @@
       "removeTag": "{tag} 태그 제거",
       "tagUpdateFailed": "연락처 태그를 업데이트하지 못했습니다.",
       "noDeals": "딜 없음",
-      "addNotePlaceholder": "메모 추가..."
+      "addNotePlaceholder": "메모 추가...",
+      "changePhoto": "사진 변경",
+      "removePhoto": "사진 삭제",
+      "photoSaved": "사진이 저장되었습니다",
+      "photoUploadFailed": "사진 저장에 실패했습니다",
+      "photoTooLarge": "사진은 5MB 이하여야 합니다"
     },
     "aiBanner": {
       "pausedTitle": "이 대화에서 AI 어시스턴트가 일시 중지됨",
@@ -977,7 +987,10 @@
       "toastDraftSaved": "초안이 저장되었습니다",
       "broadcastFailed": "브로드캐스트 실패",
       "toastSendTakenOver": "다른 전송 작업이 이 브로드캐스트를 넘겨받아 이 탭에서는 전송을 중단했습니다. 브로드캐스트를 열어 진행 상황을 확인하세요.",
-      "toastSendInterrupted": "서버 연결이 끊겨 전송이 중단되었습니다. 브로드캐스트를 열고 이어서 발송을 눌러 남은 수신자에게 보내세요. 버튼은 5분 이내에 표시됩니다."
+      "toastSendInterrupted": "서버 연결이 끊겨 전송이 중단되었습니다. 브로드캐스트를 열고 이어서 발송을 눌러 남은 수신자에게 보내세요. 버튼은 5분 이내에 표시됩니다.",
+      "toastScheduled": "방송이 예약되었습니다",
+      "toastScheduleFailed": "방송 예약 실패: {error}",
+      "toastSchedulePast": "미래의 보낼 시간을 선택하세요."
     },
     "wizard": {
       "next": "다음",
@@ -1028,7 +1041,12 @@
         "audienceSummary": "대상 요약",
         "calculating": "계산 중…",
         "estimatedRecipients": "예상 수신자",
-        "selectTypeForEstimate": "예상치를 보려면 대상 유형을 선택하세요."
+        "selectTypeForEstimate": "예상치를 보려면 대상 유형을 선택하세요.",
+        "pasteNumbers": "또는 번호 붙여넣기",
+        "pasteNumbersDesc": "한 줄에 하나의 번호, +와 국가 코드를 포함하세요. 쉼표 뒤에 이름을 추가할 수 있습니다.",
+        "pasteNumbersPlaceholder": "+923001234567, Ali\n+923008765432, Sara",
+        "applyPastedNumbers": "붙여넣은 번호 사용",
+        "errorPastedNoValid": "붙여넣은 목록에서 유효한 번호를 찾지 못했습니다."
       },
       "personalize": {
         "title": "변수 개인화",
@@ -1089,7 +1107,12 @@
         "estimatedReach": "예상 도달 수",
         "language": "언어",
         "confirmTitle": "브로드캐스트 확인",
-        "confirmDesc": "<b>{template}</b> 템플릿으로 연락처 <b>{count, number}</b>명에게 이 브로드캐스트를 보내려고 합니다. 이 작업은 되돌릴 수 없습니다."
+        "confirmDesc": "<b>{template}</b> 템플릿으로 연락처 <b>{count, number}</b>명에게 이 브로드캐스트를 보내려고 합니다. 이 작업은 되돌릴 수 없습니다.",
+        "scheduleForLater": "나중에 보내기 예약",
+        "sendAt": "보낼 시간",
+        "interval": "배치 간 지연 (초)",
+        "intervalHint": "10개 메시지 배치마다 기다릴 시간(초)입니다.",
+        "scheduleBroadcast": "방송 예약"
       }
     },
     "sending": {

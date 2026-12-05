@@ -58,7 +58,11 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Perfil",
     "menuSettings": "Configuración",
-    "menuSignOut": "Cerrar sesión"
+    "menuSignOut": "Cerrar sesión",
+    "aiChatbot": "Chatbot IA",
+    "aiChatbotOn": "Chatbot IA activado",
+    "aiChatbotOff": "Chatbot IA desactivado",
+    "aiChatbotUpdateFailed": "No se pudo actualizar el chatbot IA"
   },
   "ModeToggle": {
     "switchMode": "Cambiar al modo {mode}"
@@ -386,7 +390,8 @@
       "assigneeNoLongerMember": "Ese compañero ya no es miembro de esta cuenta",
       "networkError": "error de red",
       "documentFallback": "Documento",
-      "you": "Tú"
+      "you": "Tú",
+      "lastActive": "Última actividad: {time}"
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -523,7 +528,12 @@
       "removeTag": "Quitar {tag}",
       "tagUpdateFailed": "No se pudieron actualizar las etiquetas del contacto.",
       "noDeals": "Sin negocios",
-      "addNotePlaceholder": "Agregar una nota..."
+      "addNotePlaceholder": "Agregar una nota...",
+      "changePhoto": "Cambiar foto",
+      "removePhoto": "Quitar foto",
+      "photoSaved": "Foto guardada",
+      "photoUploadFailed": "No se pudo guardar la foto",
+      "photoTooLarge": "La foto debe pesar menos de 5 MB"
     },
     "aiBanner": {
       "pausedTitle": "El asistente de IA está en pausa aquí",
@@ -977,7 +987,10 @@
       "toastDraftSaved": "Borrador guardado",
       "broadcastFailed": "Falló la difusión",
       "toastSendTakenOver": "Otro envío tomó el control de esta difusión, así que esta pestaña dejó de enviar. Abre la difusión para seguir su progreso.",
-      "toastSendInterrupted": "El envío se detuvo porque se perdió la conexión con el servidor. Abre la difusión y usa Reanudar envío para enviar a los destinatarios restantes. El botón aparece en un máximo de 5 minutos."
+      "toastSendInterrupted": "El envío se detuvo porque se perdió la conexión con el servidor. Abre la difusión y usa Reanudar envío para enviar a los destinatarios restantes. El botón aparece en un máximo de 5 minutos.",
+      "toastScheduled": "Envío programado",
+      "toastScheduleFailed": "No se pudo programar el envío: {error}",
+      "toastSchedulePast": "Elige una hora futura para el envío."
     },
     "wizard": {
       "next": "Siguiente",
@@ -1028,7 +1041,12 @@
         "audienceSummary": "Resumen de la audiencia",
         "calculating": "Calculando…",
         "estimatedRecipients": "destinatarios estimados",
-        "selectTypeForEstimate": "Selecciona un tipo de audiencia para ver la estimación."
+        "selectTypeForEstimate": "Selecciona un tipo de audiencia para ver la estimación.",
+        "pasteNumbers": "O pegar números",
+        "pasteNumbersDesc": "Un número por línea, con + y código de país. Añade un nombre tras una coma si quieres.",
+        "pasteNumbersPlaceholder": "+923001234567, Ali\n+923008765432, Sara",
+        "applyPastedNumbers": "Usar números pegados",
+        "errorPastedNoValid": "No se encontraron números válidos en la lista pegada."
       },
       "personalize": {
         "title": "Personalizar variables",
@@ -1089,7 +1107,12 @@
         "estimatedReach": "Alcance estimado",
         "language": "Idioma",
         "confirmTitle": "Confirmar difusión",
-        "confirmDesc": "Estás a punto de enviar esta difusión a <b>{count, number}</b> {count, plural, =1 {contacto} other {contactos}} con la plantilla <b>{template}</b>. Esta acción no se puede deshacer."
+        "confirmDesc": "Estás a punto de enviar esta difusión a <b>{count, number}</b> {count, plural, =1 {contacto} other {contactos}} con la plantilla <b>{template}</b>. Esta acción no se puede deshacer.",
+        "scheduleForLater": "Programar para más tarde",
+        "sendAt": "Enviar a las",
+        "interval": "Pausa entre lotes (segundos)",
+        "intervalHint": "Segundos de espera entre cada lote de 10 mensajes.",
+        "scheduleBroadcast": "Programar envío"
       }
     },
     "sending": {

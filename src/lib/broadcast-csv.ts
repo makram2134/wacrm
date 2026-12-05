@@ -68,3 +68,44 @@ export function parseBroadcastCsv(text: string): ParseBroadcastCsvResult {
     invalid,
   };
 }
+
+export interface ParsePastedNumbersResult {
+  contacts: BroadcastCsvContact[];
+  /** Lines dropped as same-number repeats. */
+  duplicates: number;
+  /** Lines dropped because the number is blank or lacks a leading `+` and country code. */
+  invalid: number;
+}
+
+/**
+ * Paste-a-list audience: one phone number per line, optionally
+ * followed by a comma/semicolon and a name ("+923001234567, Ali").
+ * Commas inside the line split phone from name; anything else on the
+ * line is ignored. Unlike `parseBroadcastCsv` there is no header row
+ * to detect — a bare list of numbers is the whole input.
+ *
+ * De-duplication reuses `dedupeByPhone` (same normalized-number key
+ * as the CSV path and the DB's UNIQUE index), so a pasted list and a
+ * CSV of the same numbers behave identically downstream.
+ */
+export function parsePastedNumbers(text: string): ParsePastedNumbersResult {
+  const rows: BroadcastCsvContact[] = []
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    // Split on the first comma or semicolon: "phone, Name" / "phone; Name".
+    const [phonePart, ...nameParts] = line.split(/[,;]/)
+    const phone = phonePart.trim()
+    const name = nameParts.join(',').trim()
+    if (!phone) continue
+    rows.push(name ? { phone, name } : { phone })
+  }
+  const { unique, duplicates, invalid } = dedupeByPhone(rows)
+  return {
+    contacts: unique.map(({ phone, name }) =>
+      name ? { phone, name } : { phone },
+    ),
+    duplicates,
+    invalid,
+  }
+}
