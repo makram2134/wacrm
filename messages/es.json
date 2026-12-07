@@ -1510,6 +1510,8 @@
         "imageLabel": "Imagen (PNG, JPEG, WebP)",
         "videoLabel": "Video (MP4, 3GP)",
         "documentLabel": "Documento (PDF, Word, Excel, PowerPoint, TXT)",
+        "audioLabel": "Audio (OGG, MP3, AAC, AMR, MP4)",
+        "audioVoiceHint": "Se envía como mensaje de audio de WhatsApp. Un archivo OGG codificado con Opus se reproduce como nota de voz; los demás formatos llegan como archivo de audio.",
         "fileLabel": "Archivo",
         "removeFile": "Quitar archivo",
         "uploading": "Subiendo…",
@@ -1551,7 +1553,7 @@
         },
         "send_media": {
           "label": "Enviar archivo",
-          "blurb": "Envía una imagen, video o documento"
+          "blurb": "Envía una imagen, video, audio o documento"
         },
         "collect_input": {
           "label": "Capturar respuesta",
@@ -2672,8 +2674,9 @@
       "sendMessageNeedsText": "El nodo Enviar mensaje necesita un texto.",
       "sendMessageNeedsNext": "El nodo Enviar mensaje debe apuntar a un nodo siguiente.",
       "sendMessageMissingNext": "El nodo Enviar mensaje apunta a un nodo inexistente: \"{key}\".",
-      "sendMediaNeedsType": "El nodo Enviar archivo necesita un tipo de medio (imagen, video o documento).",
+      "sendMediaNeedsType": "El nodo Enviar archivo necesita un tipo de medio (imagen, video, audio o documento).",
       "sendMediaNeedsFile": "El nodo Enviar archivo necesita un archivo (sube uno antes de activar).",
+      "audioNoCaption": "Los mensajes de audio no admiten pie de foto — WhatsApp lo descarta. Quita el pie de foto para activar.",
       "captionTooLong": "El pie de foto supera los {max} caracteres (límite de WhatsApp).",
       "sendMediaNeedsNext": "El nodo Enviar archivo debe apuntar a un nodo siguiente.",
       "sendMediaMissingNext": "El nodo Enviar archivo apunta a un nodo inexistente: \"{key}\".",

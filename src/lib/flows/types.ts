@@ -69,23 +69,32 @@ export interface SendListNodeConfig {
 }
 
 /**
- * Sends a single image / video / document via WhatsApp, then
+ * Sends a single image / video / document / audio via WhatsApp, then
  * auto-advances. The media file is uploaded to the `flow-media`
  * Supabase Storage bucket by the builder; `media_url` is the public
  * URL Meta fetches at send time.
  *
- * Why one node with a `media_type` discriminator (rather than three
+ * Why one node with a `media_type` discriminator (rather than four
  * separate node types): Meta's send-side payload differs only in the
- * top-level key (`image` / `video` / `document`) and the
- * filename-on-document quirk. Modeling three node types would triple
+ * top-level key (`image` / `video` / `document` / `audio`) and the
+ * filename-on-document quirk. Modeling four node types would quadruple
  * the builder forms, engine cases, and add-menu entries for no
  * meaningful behavioural difference.
+ *
+ * Audio: sent as a WhatsApp audio message (`type: "audio"`). An OGG
+ * file encoded with the Opus codec renders on the recipient's phone
+ * as a voice note (microphone icon + waveform); the other accepted
+ * formats (MP3, AAC, AMR, MP4 audio) arrive as a plain audio file.
+ * Meta accepts NO caption or filename on audio — both are dropped by
+ * the sender (`sendMediaMessage`) and rejected by the validator.
  */
 export interface SendMediaNodeConfig {
-  media_type: "image" | "video" | "document";
+  media_type: "image" | "video" | "document" | "audio";
   /** Public URL Meta will fetch. Uploaded via the builder's file picker. */
   media_url: string;
-  /** Optional caption shown under the media (Meta caps at 1024 chars). */
+  /** Optional caption shown under the media (Meta caps at 1024 chars).
+   *  Audio only — Meta rejects captions on audio messages, so the
+   *  validator flags a caption on an audio node (see validate.ts). */
   caption?: string;
   /**
    * Filename shown in the recipient's chat. Documents only — Meta

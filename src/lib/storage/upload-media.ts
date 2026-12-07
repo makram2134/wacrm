@@ -37,6 +37,31 @@ export const MEDIA_MAX_BYTES_BY_KIND = {
 } as const;
 
 /**
+ * Audio MIME types Meta's WhatsApp Cloud API accepts on outbound
+ * audio messages (16 MB cap, same as the bucket limit). Only an OGG
+ * file encoded with the Opus codec renders as a voice note on the
+ * recipient's phone; the rest arrive as a plain audio file.
+ *
+ * Deliberately NOT in this list: audio/wav and audio/webm — Meta
+ * rejects both at send time (WAV is not a supported audio type; WebM
+ * must be transcoded to OGG/Opus first, as the inbox composer does
+ * for browser recordings). Keep in sync with the `chat-media`
+ * bucket (migration 023) and the `flow-media` bucket (migrations
+ * 016 + 062) so the picker never offers a file the bucket or Meta
+ * would refuse.
+ */
+export const AUDIO_MIME_TYPES = [
+  "audio/ogg",
+  "audio/mpeg",
+  "audio/aac",
+  "audio/mp4",
+  "audio/amr",
+] as const;
+
+/** Audio MIME types, as a comma-joined `accept` attribute value. */
+export const AUDIO_MIME_ACCEPT = AUDIO_MIME_TYPES.join(",");
+
+/**
  * Build the account-scoped object path for an upload. Pure + exported so
  * it can be unit-tested without a Supabase client.
  *

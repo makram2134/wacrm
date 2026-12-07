@@ -355,14 +355,14 @@ function validateNode(
 
     case "send_media": {
       const cfg = node.config as {
-        media_type?: "image" | "video" | "document";
+        media_type?: "image" | "video" | "document" | "audio";
         media_url?: string;
         caption?: string;
         next_node_key?: string;
       };
       if (
         !cfg.media_type ||
-        !["image", "video", "document"].includes(cfg.media_type)
+        !["image", "video", "document", "audio"].includes(cfg.media_type)
       ) {
         issues.push({
           severity: "error",
@@ -381,9 +381,28 @@ function validateNode(
           message: t("sendMediaNeedsFile"),
         });
       }
+      // Audio carries no caption on WhatsApp — Meta rejects the field
+      // (400) and the sender strips it, so a caption here would be
+      // silently dropped. Flag it instead of letting the author think
+      // the customer will see it. The builder hides the caption field
+      // for audio nodes; this catches configs written by other means.
+      if (cfg.media_type === "audio" && cfg.caption?.trim()) {
+        issues.push({
+          severity: "error",
+          scope: "node",
+          node_key: node.node_key,
+          field: "caption",
+          message: t("audioNoCaption"),
+        });
+      }
       // Caption cap mirrors Meta's interactive body cap; documented as a
       // hard limit in the WhatsApp Cloud API media-message reference.
-      if (cfg.caption && cfg.caption.length > INTERACTIVE_LIMITS.bodyMaxLength) {
+      // Audio is excluded — it has no caption at all (handled above).
+      if (
+        cfg.media_type !== "audio" &&
+        cfg.caption &&
+        cfg.caption.length > INTERACTIVE_LIMITS.bodyMaxLength
+      ) {
         issues.push({
           severity: "error",
           scope: "node",

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { buildMediaPath, MEDIA_MAX_BYTES_BY_KIND } from "./upload-media";
+import {
+  buildMediaPath,
+  MEDIA_MAX_BYTES_BY_KIND,
+  AUDIO_MIME_TYPES,
+  AUDIO_MIME_ACCEPT,
+} from "./upload-media";
 
 const ACCOUNT = "11111111-2222-3333-4444-555555555555";
 
@@ -53,5 +58,29 @@ describe("MEDIA_MAX_BYTES_BY_KIND", () => {
     expect(MEDIA_MAX_BYTES_BY_KIND.video).toBe(16 * 1024 * 1024);
     expect(MEDIA_MAX_BYTES_BY_KIND.audio).toBe(16 * 1024 * 1024);
     expect(MEDIA_MAX_BYTES_BY_KIND.document).toBe(16 * 1024 * 1024);
+  });
+});
+
+describe("AUDIO_MIME_TYPES", () => {
+  it("is exactly Meta's accepted outbound audio set (OGG/Opus voice notes + MP3/AAC/AMR/MP4)", () => {
+    expect([...AUDIO_MIME_TYPES]).toEqual([
+      "audio/ogg",
+      "audio/mpeg",
+      "audio/aac",
+      "audio/mp4",
+      "audio/amr",
+    ]);
+  });
+
+  it("excludes WAV and WebM — Meta rejects both at send time", () => {
+    expect(AUDIO_MIME_TYPES).not.toContain("audio/wav");
+    expect(AUDIO_MIME_TYPES).not.toContain("audio/x-wav");
+    expect(AUDIO_MIME_TYPES).not.toContain("audio/webm");
+  });
+
+  it("joins into the file-picker accept string used by the flow builder", () => {
+    expect(AUDIO_MIME_ACCEPT).toBe(
+      "audio/ogg,audio/mpeg,audio/aac,audio/mp4,audio/amr",
+    );
   });
 });

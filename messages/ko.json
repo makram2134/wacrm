@@ -1510,6 +1510,8 @@
         "imageLabel": "이미지 (PNG, JPEG, WebP)",
         "videoLabel": "동영상 (MP4, 3GP)",
         "documentLabel": "문서 (PDF, Word, Excel, PowerPoint, TXT)",
+        "audioLabel": "오디오 (OGG, MP3, AAC, AMR, MP4)",
+        "audioVoiceHint": "WhatsApp 오디오 메시지로 전송됩니다. Opus로 인코딩된 OGG 파일은 음성 메모로 재생되고, 다른 형식은 오디오 파일로 도착합니다.",
         "fileLabel": "파일",
         "removeFile": "파일 제거",
         "uploading": "업로드 중…",
@@ -1551,7 +1553,7 @@
         },
         "send_media": {
           "label": "미디어 보내기",
-          "blurb": "이미지, 동영상, 문서를 보냅니다"
+          "blurb": "이미지, 동영상, 오디오, 문서를 보냅니다"
         },
         "collect_input": {
           "label": "입력 수집",
@@ -2672,8 +2674,9 @@
       "sendMessageNeedsText": "메시지 보내기 노드에는 본문 텍스트가 필요합니다.",
       "sendMessageNeedsNext": "메시지 보내기 노드는 다음 노드를 가리켜야 합니다.",
       "sendMessageMissingNext": "메시지 보내기 노드가 존재하지 않는 노드 \"{key}\"을(를) 가리킵니다.",
-      "sendMediaNeedsType": "미디어 보내기 노드에는 미디어 유형(이미지, 동영상 또는 문서)이 필요합니다.",
+      "sendMediaNeedsType": "미디어 보내기 노드에는 미디어 유형(이미지, 동영상, 오디오 또는 문서)이 필요합니다.",
       "sendMediaNeedsFile": "미디어 보내기 노드에는 파일이 필요합니다(활성화하기 전에 업로드하세요).",
+      "audioNoCaption": "오디오 메시지에는 캡션을 붙일 수 없습니다 — WhatsApp에서 삭제됩니다. 캡션을 제거한 뒤 활성화하세요.",
       "captionTooLong": "캡션이 {max}자를 초과합니다(WhatsApp 제한).",
       "sendMediaNeedsNext": "미디어 보내기 노드는 다음 노드를 가리켜야 합니다.",
       "sendMediaMissingNext": "미디어 보내기 노드가 존재하지 않는 노드 \"{key}\"을(를) 가리킵니다.",

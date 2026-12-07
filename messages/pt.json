@@ -1510,6 +1510,8 @@
         "imageLabel": "Imagem (PNG, JPEG, WebP)",
         "videoLabel": "Vídeo (MP4, 3GP)",
         "documentLabel": "Documento (PDF, Word, Excel, PowerPoint, TXT)",
+        "audioLabel": "Áudio (OGG, MP3, AAC, AMR, MP4)",
+        "audioVoiceHint": "Enviado como mensagem de áudio do WhatsApp. Um arquivo OGG codificado com Opus toca como mensagem de voz; os outros formatos chegam como arquivo de áudio.",
         "fileLabel": "Arquivo",
         "removeFile": "Remover arquivo",
         "uploading": "Enviando…",
@@ -1551,7 +1553,7 @@
         },
         "send_media": {
           "label": "Enviar mídia",
-          "blurb": "Envia uma imagem, vídeo ou documento"
+          "blurb": "Envia uma imagem, vídeo, áudio ou documento"
         },
         "collect_input": {
           "label": "Coletar resposta",
@@ -2672,8 +2674,9 @@
       "sendMessageNeedsText": "O nó Enviar mensagem precisa de um texto.",
       "sendMessageNeedsNext": "O nó Enviar mensagem precisa apontar para um próximo nó.",
       "sendMessageMissingNext": "O nó Enviar mensagem aponta para um nó inexistente: \"{key}\".",
-      "sendMediaNeedsType": "O nó Enviar mídia precisa de um tipo de mídia (imagem, vídeo ou documento).",
+      "sendMediaNeedsType": "O nó Enviar mídia precisa de um tipo de mídia (imagem, vídeo, áudio ou documento).",
       "sendMediaNeedsFile": "O nó Enviar mídia precisa de um arquivo (envie um antes de ativar).",
+      "audioNoCaption": "Mensagens de áudio não aceitam legenda — o WhatsApp a descarta. Remova a legenda para ativar.",
       "captionTooLong": "A legenda excede {max} caracteres (limite do WhatsApp).",
       "sendMediaNeedsNext": "O nó Enviar mídia precisa apontar para um próximo nó.",
       "sendMediaMissingNext": "O nó Enviar mídia aponta para um nó inexistente: \"{key}\".",

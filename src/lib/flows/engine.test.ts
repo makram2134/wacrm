@@ -98,6 +98,7 @@ import type {
   engineSendInteractiveButtons,
   engineSendInteractiveList,
 } from "./meta-send";
+import { engineSendMedia } from "./meta-send";
 import type { ParsedInbound } from "./types";
 
 describe("matchReplyId", () => {
@@ -622,6 +623,77 @@ describe("send_buttons / send_list interpolate {{vars.*}} (#553)", () => {
           status: "failed",
           end_reason: "send_buttons_failed",
         }),
+      }),
+    );
+  });
+});
+
+// ============================================================
+// send_media with media_type "audio" (voice note).
+//
+// An OGG/Opus file must reach Meta as a WhatsApp audio message
+// (kind "audio", no caption/filename — Meta rejects both on audio)
+// and the run must log media_type "audio", then auto-advance.
+// ============================================================
+
+const AUDIO_NODE = {
+  id: "n5",
+  flow_id: "flow-1",
+  node_key: "voice",
+  node_type: "send_media",
+  config: {
+    media_type: "audio",
+    media_url: "https://cdn.example/welcome-voice.ogg",
+    next_node_key: "done",
+  },
+};
+
+describe("send_media with media_type audio (voice note)", () => {
+  beforeEach(() => {
+    h.state.activeRuns = [{ ...RUN, vars: {} }];
+    h.state.flows = [FLOW];
+    h.state.nodes = [
+      {
+        id: "n1",
+        flow_id: "flow-1",
+        node_key: "ask_name",
+        node_type: "collect_input",
+        config: {
+          prompt_text: "What's your name?",
+          var_key: "name",
+          next_node_key: "voice",
+        },
+      },
+      AUDIO_NODE,
+      {
+        id: "n9",
+        flow_id: "flow-1",
+        node_key: "done",
+        node_type: "end",
+        config: {},
+      },
+    ];
+    h.state.events = [];
+    h.state.updates = [];
+    vi.mocked(engineSendMedia).mockClear();
+  });
+
+  it("sends the OGG file as a WhatsApp audio message with no caption, then completes", async () => {
+    const result = await dispatch(text("Alice"));
+
+    expect(result).toMatchObject({ consumed: true, outcome: "completed" });
+    expect(engineSendMedia).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(engineSendMedia).mock.calls[0][0]).toMatchObject({
+      kind: "audio",
+      link: "https://cdn.example/welcome-voice.ogg",
+      caption: undefined,
+      filename: undefined,
+    });
+    expect(h.state.events).toContainEqual(
+      expect.objectContaining({
+        event_type: "message_sent",
+        node_key: "voice",
+        payload: expect.objectContaining({ media_type: "audio" }),
       }),
     );
   });

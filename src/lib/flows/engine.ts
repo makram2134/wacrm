@@ -690,9 +690,17 @@ async function advanceFromNodeKey(
           contactId: run.contact_id!,
           kind: cfg.media_type,
           link: cfg.media_url,
-          caption: cfg.caption
-            ? interpolateVars(cfg.caption, run.vars)
-            : undefined,
+          // Audio carries no caption on WhatsApp — Meta rejects the
+          // field and the sender strips it, so don't interpolate or
+          // pass one (it would otherwise linger as a phantom caption
+          // on the persisted inbox row). The validator already blocks
+          // audio nodes with a caption at activation time.
+          caption:
+            cfg.media_type === "audio"
+              ? undefined
+              : cfg.caption
+                ? interpolateVars(cfg.caption, run.vars)
+                : undefined,
           filename: cfg.filename,
         });
         await logEvent(db, run.id, "message_sent", node.node_key, {

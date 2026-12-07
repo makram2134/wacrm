@@ -509,6 +509,47 @@ describe("validateFlowForActivation — send_media", () => {
     ).toBe(true);
   });
 
+  it("passes on a fully-populated audio send_media node (voice note)", () => {
+    const issues = validateFlowForActivation(
+      baseFlow,
+      nodesWith({
+        media_type: "audio",
+        media_url: "https://cdn.example/welcome-voice.ogg",
+        next_node_key: "h",
+      }),
+    );
+    expect(issues).toEqual([]);
+  });
+
+  it("flags a caption on an audio node (Meta rejects captions on audio)", () => {
+    const issues = validateFlowForActivation(
+      baseFlow,
+      nodesWith({
+        media_type: "audio",
+        media_url: "https://cdn.example/welcome-voice.ogg",
+        caption: "Listen to this",
+        next_node_key: "h",
+      }),
+    );
+    expect(
+      issues.some((i) => i.node_key === "m" && i.field === "caption"),
+    ).toBe(true);
+  });
+
+  it("flags an unknown media_type", () => {
+    const issues = validateFlowForActivation(
+      baseFlow,
+      nodesWith({
+        media_type: "sticker",
+        media_url: "https://cdn.example/x.webp",
+        next_node_key: "h",
+      }),
+    );
+    expect(
+      issues.some((i) => i.node_key === "m" && i.field === "media_type"),
+    ).toBe(true);
+  });
+
   it("contributes its next_node_key to reachability", () => {
     const set = reachableFromEntry(
       "s",

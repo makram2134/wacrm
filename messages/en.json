@@ -1510,6 +1510,8 @@
         "imageLabel": "Image (PNG, JPEG, WebP)",
         "videoLabel": "Video (MP4, 3GP)",
         "documentLabel": "Document (PDF, Word, Excel, PowerPoint, TXT)",
+        "audioLabel": "Audio (OGG, MP3, AAC, AMR, MP4)",
+        "audioVoiceHint": "Sent as a WhatsApp audio message. An OGG file encoded with Opus plays as a voice note; other formats arrive as an audio file.",
         "fileLabel": "File",
         "removeFile": "Remove file",
         "uploading": "Uploading…",
@@ -1551,7 +1553,7 @@
         },
         "send_media": {
           "label": "Send media",
-          "blurb": "Sends an image, video, or document"
+          "blurb": "Sends an image, video, audio, or document"
         },
         "collect_input": {
           "label": "Collect input",
@@ -2672,8 +2674,9 @@
       "sendMessageNeedsText": "Send-message node needs a text body.",
       "sendMessageNeedsNext": "Send-message node must point to a next node.",
       "sendMessageMissingNext": "Send-message points to non-existent node \"{key}\".",
-      "sendMediaNeedsType": "Send-media node needs a media type (image, video, or document).",
+      "sendMediaNeedsType": "Send-media node needs a media type (image, video, audio, or document).",
       "sendMediaNeedsFile": "Send-media node needs a file (upload one before activating).",
+      "audioNoCaption": "Audio messages can't carry a caption — WhatsApp drops it. Remove the caption to activate.",
       "captionTooLong": "Caption exceeds {max} chars (WhatsApp limit).",
       "sendMediaNeedsNext": "Send-media node must point to a next node.",
       "sendMediaMissingNext": "Send-media points to non-existent node \"{key}\".",

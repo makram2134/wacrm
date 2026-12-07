@@ -195,13 +195,16 @@ interface SendMediaEngineArgs {
 }
 
 /**
- * Send an image / video / document from the Flows engine.
+ * Send an image / video / document / audio from the Flows engine.
  *
  * Used by the runner's `send_media` node. Auto-advances after the
  * send lands (same suspend semantics as send_message). Same
  * phone-variant retry + DB persistence as the text/interactive
  * senders; persists the outgoing message with `content_type` matching
- * the media kind so the inbox renders the right preview.
+ * the media kind so the inbox renders the right preview. Audio
+ * persists as `content_type='audio'` — already allowed by the
+ * messages CHECK (migration 001, widened by 010) — and an OGG/Opus
+ * file renders as a voice note on the recipient's phone.
  */
 export async function engineSendMedia(
   args: SendMediaEngineArgs,
@@ -272,10 +275,11 @@ export async function engineSendMedia(
     await db.from('contacts').update({ phone: workingPhone }).eq('id', contact.id)
   }
 
-  // content_type='image'|'video'|'document' — these are already in the
+  // content_type='image'|'video'|'document'|'audio' — all in the
   // messages_content_type_check constraint (migration 001 + 010).
   // content_text carries the caption (or empty) so the conversation
   // list preview shows something meaningful when the user glances at it.
+  // Audio has no caption, so the preview falls back to "[audio]".
   const preview = args.caption?.trim() || `[${args.kind}]`
   const { error: msgErr } = await db.from('messages').insert({
     conversation_id: args.conversationId,

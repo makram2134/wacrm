@@ -46,7 +46,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { uploadAccountMedia, MEDIA_MAX_BYTES } from "@/lib/storage/upload-media";
+import { uploadAccountMedia, MEDIA_MAX_BYTES, AUDIO_MIME_ACCEPT } from "@/lib/storage/upload-media";
 import { slugify, type BuilderNode } from "../shared";
 import { NextNodeRow, NodeKeySelect, TextRow } from "./fields";
 
@@ -870,22 +870,25 @@ function useUserTags(): UserTag[] {
 // ============================================================
 
 interface SendMediaCfg {
-  media_type?: "image" | "video" | "document";
+  media_type?: "image" | "video" | "document" | "audio";
   media_url?: string;
   caption?: string;
   filename?: string;
   next_node_key?: string;
 }
 
-// Mirrors the bucket's allowed_mime_types from migration 016. Kept in
-// sync with the storage policy so the picker rejects unsupported files
-// before they hit the network rather than failing with a confusing
-// Supabase RLS / mime-type error.
+// Mirrors the bucket's allowed_mime_types from migration 016 (plus the
+// audio types added by migration 062). Kept in sync with the storage
+// policy so the picker rejects unsupported files before they hit the
+// network rather than failing with a confusing Supabase RLS /
+// mime-type error. Audio uses the shared Meta-supported list — WAV and
+// WebM are NOT in it (Meta rejects both at send time).
 const MEDIA_ACCEPT: Record<NonNullable<SendMediaCfg["media_type"]>, string> = {
   image: "image/png,image/jpeg,image/webp",
   video: "video/mp4,video/3gpp",
   document:
     "application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain",
+  audio: AUDIO_MIME_ACCEPT,
 };
 
 const FLOW_MEDIA_BUCKET = "flow-media";
@@ -908,6 +911,7 @@ function SendMediaForm({
 
   const mediaType = cfg.media_type ?? "image";
   const isDocument = mediaType === "document";
+  const isAudio = mediaType === "audio";
   const displayName =
     cfg.filename ||
     (cfg.media_url ? cfg.media_url.split("/").pop() ?? "" : "");
@@ -955,11 +959,15 @@ function SendMediaForm({
           onValueChange={(v) => {
             // Changing type clears the existing file — the bucket
             // accepts different MIME sets per type and a previously
-            // uploaded PDF can't be sent as an image.
+            // uploaded PDF can't be sent as an image. Switching to
+            // audio also clears any caption (WhatsApp rejects captions
+            // on audio messages, and the validator would block
+            // activation with a stale one left behind).
             onUpdateConfig({
               media_type: v as NonNullable<SendMediaCfg["media_type"]>,
               media_url: "",
               filename: "",
+              ...(v === "audio" ? { caption: "" } : {}),
             });
           }}
         >
@@ -969,6 +977,7 @@ function SendMediaForm({
           <SelectContent>
             <SelectItem value="image">{t("imageLabel")}</SelectItem>
             <SelectItem value="video">{t("videoLabel")}</SelectItem>
+            <SelectItem value="audio">{t("audioLabel")}</SelectItem>
             <SelectItem value="document">
               {t("documentLabel")}
             </SelectItem>
@@ -1034,12 +1043,22 @@ function SendMediaForm({
         />
       </div>
 
-      <TextRow
-        label={t("captionLabel")}
-        value={cfg.caption ?? ""}
-        onChange={(v) => onUpdateConfig({ caption: v })}
-        rows={2}
-      />
+      {/* Audio carries no caption on WhatsApp — Meta rejects the field,
+          so hide it for audio nodes and say how the file will arrive
+          instead. An OGG/Opus file plays as a voice note; other
+          formats arrive as a plain audio file. */}
+      {isAudio ? (
+        <p className="rounded-md border border-border bg-muted px-3 py-2 text-xs text-muted-foreground">
+          {t("audioVoiceHint")}
+        </p>
+      ) : (
+        <TextRow
+          label={t("captionLabel")}
+          value={cfg.caption ?? ""}
+          onChange={(v) => onUpdateConfig({ caption: v })}
+          rows={2}
+        />
+      )}
 
       {isDocument && (
         <div>
