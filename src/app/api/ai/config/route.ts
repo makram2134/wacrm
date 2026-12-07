@@ -11,6 +11,7 @@ import { embedTexts } from '@/lib/ai/embeddings'
 import { AiError, type AiProvider } from '@/lib/ai/types'
 import { normalizeOpenAiCompatibleBaseUrl } from '@/lib/ai/providers/openai-compatible'
 import { canReuseStoredAiKey } from '@/lib/ai/stored-key'
+import { isAutoPinNewContactsEnabled } from '@/lib/ai/auto-pin'
 import { getT } from '@/lib/i18n/translate'
 
 const t = getT('Api')
@@ -79,6 +80,15 @@ export async function GET() {
       has_embeddings_key: !!embeddings_api_key,
       has_active_message_automations: hasActiveMessageAutomations,
       ...safe,
+      // The auto-ON master switch (migration 064) is read through a
+      // separate best-effort query, never through the fixed column
+      // list above — a deployment that lands before the migration is
+      // applied must not 500 this endpoint and break the settings
+      // page. Defaults to true (ON) until the column exists.
+      auto_pin_new_contacts: await isAutoPinNewContactsEnabled(
+        supabase,
+        accountId,
+      ),
     })
   } catch (err) {
     return toErrorResponse(err)
@@ -287,6 +297,28 @@ export async function POST(request: Request) {
         return NextResponse.json(
           { error: t('ai.saveConfigFailed') },
           { status: 500 },
+        )
+      }
+    }
+
+    // Auto-ON master switch (`auto_pin_new_contacts`, migration 064)
+    // is persisted in its own best-effort UPDATE, deliberately kept
+    // out of the upsert above: on a deployment that lands before the
+    // migration is applied the column doesn't exist yet, and folding
+    // it into the main write would fail the whole save. A missing
+    // column just means the switch stays at its default (ON) until
+    // the migration lands. On a fresh insert the row is created with
+    // the column default (true) and this update then applies an
+    // explicit false.
+    if ('auto_pin_new_contacts' in body) {
+      const { error: flagErr } = await supabase
+        .from('ai_configs')
+        .update({ auto_pin_new_contacts: body.auto_pin_new_contacts === true })
+        .eq('account_id', accountId)
+      if (flagErr) {
+        console.warn(
+          '[ai/config POST] auto_pin_new_contacts update failed (migration 064 may not be applied yet):',
+          flagErr,
         )
       }
     }

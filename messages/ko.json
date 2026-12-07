@@ -453,7 +453,13 @@
         "document": "문서",
         "audio": "오디오"
       },
-      "uploadFailed": "업로드에 실패했습니다."
+      "uploadFailed": "업로드에 실패했습니다.",
+      "summary": "이 채팅 요약하기",
+      "summaryTitle": "AI 요약",
+      "summaryOnlyYou": "이 내용은 당신만 볼 수 있습니다. 고객에게 전송되지 않습니다.",
+      "summaryFailed": "요약을 만들 수 없습니다. 다시 시도해 주세요.",
+      "summaryLoading": "요약을 만드는 중…",
+      "summaryClose": "요약 닫기"
     },
     "bubble": {
       "photo": "사진",
@@ -2242,7 +2248,9 @@
       "providerOpenAiCompatible": "OpenAI 호환 API",
       "baseUrl": "기본 URL",
       "baseUrlHint": "OpenAI 호환 API의 기본 URL입니다. 예: https://api.groq.com/openai/v1. /chat/completions 경로는 직접 입력하지 않는 경우 자동으로 추가됩니다.",
-      "missingBaseUrl": "OpenAI 호환 API의 기본 URL을 입력하세요."
+      "missingBaseUrl": "OpenAI 호환 API의 기본 URL을 입력하세요.",
+      "autoPinNewContacts": "새 채팅 자동 응답",
+      "autoPinNewContactsDesc": "새로운 사람이 처음 메시지를 보내면 해당 채팅에서 AI가 자동으로 켜지고 첫 메시지에 답장합니다. 끄면 새 채팅은 사람이 직접 처리합니다."
     },
     "aiKnowledge": {
       "loadFailed": "지식베이스를 불러오지 못했습니다",
@@ -2845,7 +2853,14 @@
     "bulkDone": "{count, plural, =1 {1 chat} other {# chats}} updated.",
     "bulkCapped": "Only the first 500 were changed.",
     "working": "Working...",
-    "hint": "Bulk actions change at most {limit} chats at a time, most recently active first."
+    "hint": "Bulk actions change at most {limit} chats at a time, most recently active first.",
+    "unseenTitle": "AI is handling these — you haven't opened them yet",
+    "unseenSubtitle": "Chats where AI is replying right now and you haven't clicked in yet. Tap one to read it and take over.",
+    "unseenCount": "{count, plural, =1 {1 chat} other {# chats}} waiting for you",
+    "autoPinNew": "Auto-ON for new chats",
+    "autoPinNewDesc": "When someone messages for the first time, AI turns ON for that chat automatically and replies.",
+    "autoPinNewFailed": "Could not update the auto-ON setting.",
+    "autoPinNewSaved": "Auto-ON setting saved."
   },
   "Api": {
     "common": {
@@ -2945,7 +2960,9 @@
         "savedIndexFailed": "저장되었지만 의미 기반 색인에 실패했습니다({message}). 키워드 검색은 계속 작동합니다. 재색인을 사용해 다시 시도하세요.",
         "savedNotIndexed": "저장되었지만 색인에 실패했습니다({message}). 아직 문서를 검색할 수 없습니다. 재색인을 사용해 다시 시도하세요.",
         "savedKeywordOnly": "키워드 검색만으로 저장되었습니다 — 임베딩 키를 복호화할 수 없습니다(ENCRYPTION_KEY를 확인한 후 키를 다시 입력하세요)."
-      }
+      },
+      "noMessagesToSummarise": "아직 요약할 메시지가 없습니다.",
+      "summaryFailed": "요약을 생성할 수 없습니다."
     },
     "automations": {
       "copyName": "{name} (복사본)",

@@ -22,6 +22,7 @@ import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-reply'
+import { maybeAutoPinAiForNewContact } from '@/lib/ai/auto-pin'
 import { isSupportConversation } from '@/lib/ai/support'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
@@ -779,6 +780,27 @@ async function processMessage(
     receivedAt
   )
 
+  // Auto-ON chatbot for new contacts (2026-12-08): a contact's
+  // first-ever inbound message pins AI ON for the thread — the same
+  // field writes as flipping the per-chat switch by hand — so the bot
+  // answers that message and keeps answering while the conversation
+  // is active (the per-conversation reply cap is already removed, so
+  // there is no 5/10-minute limit to enforce: it replies to every
+  // inbound until the user takes over). Runs BEFORE the flow dispatch
+  // so the pin is visible to the override lookup and the AI dispatcher
+  // below. Best-effort: a failed pin just means today's behaviour.
+  // Respects an explicit pause and the account-level master switch
+  // (`ai_configs.auto_pin_new_contacts`, default ON). Only ever for a
+  // first-ever inbound — an existing contact messaging again is never
+  // auto-pinned.
+  const aiAutoPinned = isFirstInboundMessage
+    ? await maybeAutoPinAiForNewContact(
+        supabaseAdmin(),
+        accountId,
+        conversation.id,
+      )
+    : false
+
   // Update conversation. The unread bump is done DB-side (migration 037's
   // bump_conversation_on_inbound) rather than as a read-modify-write of the
   // snapshot loaded above: two inbound messages for the same conversation
@@ -962,7 +984,19 @@ async function processMessage(
   // the account has enabled it. Awaited inside `after()` (same reason as
   // the webhook dispatch below); `dispatchInboundToAiReply` owns its
   // eligibility gates + try/catch and never throws.
-  if (!contentConsumed && !interactiveReplyId && inboundText.trim()) {
+  //
+  // One exception: a contact's first-ever message in a pinned-on chat —
+  // manually pinned, or just auto-pinned above — IS answered even
+  // though the Welcome Flow consumed it. The flow already sent the
+  // welcome image + voice note + menu, and the AI reply lands after
+  // them, opening the text conversation (the user ordered the bot to
+  // answer the very first message). Without this the auto-pin would
+  // only start working from the customer's second message.
+  if (
+    (!contentConsumed || (isFirstInboundMessage && aiAutoPinned)) &&
+    !interactiveReplyId &&
+    inboundText.trim()
+  ) {
     await dispatchInboundToAiReply({
       accountId,
       conversationId: conversation.id,

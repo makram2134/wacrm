@@ -8,10 +8,12 @@ import { Bot, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { AiToggleSwitch, type AiTogglePatch } from "@/components/inbox/ai-toggle-switch";
 import { useAuth } from "@/hooks/use-auth";
 import { formatLastActive } from "@/lib/time/last-active";
 import type { PinnedAiChat } from "@/lib/ai/ai-chats";
+import { filterUnseenAiChats } from "@/lib/ai/ai-chats";
 import { BULK_AI_CHATS_MAX_ROWS } from "@/lib/ai/autoreply-transitions";
 
 type BulkAction = "off-selected" | "off-all" | "on-all" | "on-today";
@@ -30,13 +32,32 @@ type BulkAction = "off-selected" | "off-all" | "on-all" | "on-today";
  */
 export default function AiChatsPage() {
   const t = useTranslations("AiChats");
-  const { user } = useAuth();
+  const { user, accountId, isAdmin, isOwner } = useAuth();
   const [chats, setChats] = useState<PinnedAiChat[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [busyAction, setBusyAction] = useState<BulkAction | null>(null);
   const [search, setSearch] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  // Auto-ON master switch (`ai_configs.auto_pin_new_contacts`,
+  // migration 064): when a new person messages for the first time, AI
+  // turns ON for that chat automatically. Admin/owner only, and only
+  // when an AI config exists — same rule as the dashboard AI toggle.
+  // Full config snapshot so the flip can re-post everything else
+  // verbatim (the server reuses the stored key; nothing about the
+  // instructions or the key is touched).
+  const [autoPinNew, setAutoPinNew] = useState<boolean | null>(null);
+  const [autoPinBusy, setAutoPinBusy] = useState(false);
+  const [autoPinConfig, setAutoPinConfig] = useState<{
+    provider: string;
+    model: string;
+    base_url: string | null;
+    system_prompt: string | null;
+    is_active: boolean;
+    auto_reply_enabled: boolean;
+    auto_reply_max_per_conversation: number;
+    handoff_agent_id: string | null;
+  } | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -59,6 +80,76 @@ export default function AiChatsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // Load the auto-ON master switch for admins/owners. A failed load
+  // (the AI config endpoint is flaky) just hides the switch instead
+  // of breaking the page.
+  useEffect(() => {
+    if (!accountId || (!isAdmin && !isOwner)) return;
+    let alive = true;
+    fetch("/api/ai/config")
+      .then((res) => res.json())
+      .then((data) => {
+        if (!alive) return;
+        if (data?.configured) {
+          setAutoPinNew(data.auto_pin_new_contacts !== false);
+          setAutoPinConfig({
+            provider: data.provider,
+            model: data.model,
+            base_url: data.base_url ?? null,
+            system_prompt: data.system_prompt ?? null,
+            is_active: data.is_active === true,
+            auto_reply_enabled: data.auto_reply_enabled === true,
+            auto_reply_max_per_conversation:
+              Number(data.auto_reply_max_per_conversation) || 3,
+            handoff_agent_id: data.handoff_agent_id ?? null,
+          });
+        }
+      })
+      .catch(() => {
+        // Hides the switch; the Settings page remains the other home
+        // for this setting.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [accountId, isAdmin, isOwner]);
+
+  const toggleAutoPin = useCallback(async () => {
+    if (!autoPinConfig || autoPinNew === null || autoPinBusy) return;
+    const next = !autoPinNew;
+    setAutoPinBusy(true);
+    try {
+      const res = await fetch("/api/ai/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: autoPinConfig.provider,
+          model: autoPinConfig.model,
+          base_url: autoPinConfig.base_url,
+          // api_key omitted on purpose: the server reuses the stored key.
+          system_prompt: autoPinConfig.system_prompt,
+          is_active: autoPinConfig.is_active,
+          auto_reply_enabled: autoPinConfig.auto_reply_enabled,
+          auto_reply_max_per_conversation:
+            autoPinConfig.auto_reply_max_per_conversation,
+          handoff_agent_id: autoPinConfig.handoff_agent_id,
+          auto_pin_new_contacts: next,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data?.error ?? t("autoPinNewFailed"));
+        return;
+      }
+      setAutoPinNew(next);
+      toast.success(t("autoPinNewSaved"));
+    } catch {
+      toast.error(t("autoPinNewFailed"));
+    } finally {
+      setAutoPinBusy(false);
+    }
+  }, [autoPinConfig, autoPinNew, autoPinBusy, t]);
 
   // A flip in the inbox (or a bulk action in another tab) only reaches
   // this page when it reloads — it mounts fresh on navigation, but a
@@ -91,6 +182,11 @@ export default function AiChatsPage() {
 
   const allSelected =
     filtered.length > 0 && filtered.every((c) => selected.has(c.id));
+
+  // AI is handling these right now and the user has not opened them
+  // yet (unread messages). Opening a thread resets its unread count
+  // to 0, so it drops out of this set the moment it is clicked into.
+  const unseen = useMemo(() => filterUnseenAiChats(filtered), [filtered]);
 
   const toggleSelect = useCallback((id: string, checked: boolean) => {
     setSelected((prev) => {
@@ -187,6 +283,50 @@ export default function AiChatsPage() {
   const loading = chats === null;
   const total = chats?.length ?? 0;
 
+  // One row shape for both lists — the main list and the "not seen
+  // yet" section — so a toggle or a selection behaves identically in
+  // either place. `showPreview` adds the last-message text under the
+  // name, which is what makes the unseen section triageable without
+  // opening every thread.
+  const renderChatRow = (chat: PinnedAiChat, showPreview: boolean) => {
+    const displayName =
+      chat.contactName || chat.contactPhone || t("unknown");
+    return (
+      <li key={chat.id} className="flex items-center gap-3 px-3 py-3">
+        <Checkbox
+          checked={selected.has(chat.id)}
+          onCheckedChange={(v) => toggleSelect(chat.id, v === true)}
+          aria-label={t("selectChat", { name: displayName })}
+        />
+        <Link href={`/inbox?c=${chat.id}`} className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-medium text-foreground hover:underline">
+            {displayName}
+          </span>
+          {showPreview && chat.lastMessageText && (
+            <span className="mt-0.5 block truncate text-xs text-foreground">
+              {chat.lastMessageText}
+            </span>
+          )}
+          <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+            {chat.contactName ? chat.contactPhone ?? "" : ""}
+            {chat.contactName && chat.contactPhone ? " · " : ""}
+            {t("lastActive", {
+              time: formatLastActive(chat.lastMessageAt, now),
+            })}
+          </span>
+        </Link>
+        <AiToggleSwitch
+          conversationId={chat.id}
+          disabled={chat.aiAutoreplyDisabled}
+          override={chat.aiAutoreplyOverride}
+          assignedAgentId={chat.assignedAgentId}
+          currentUserId={user?.id}
+          onChange={handleToggleChange(chat.id)}
+        />
+      </li>
+    );
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 lg:p-6">
       {/* Header */}
@@ -204,6 +344,28 @@ export default function AiChatsPage() {
           </p>
         </div>
       </div>
+
+      {/* Auto-ON master switch (admin/owner only, when an AI config
+          exists). Hidden while the config is loading or failed — the
+          Settings page is the other home for this setting. */}
+      {(isAdmin || isOwner) && autoPinNew !== null && autoPinConfig && (
+        <div className="neu-raised flex items-center justify-between gap-4 rounded-xl border border-border bg-card p-3">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-foreground">
+              {t("autoPinNew")}
+            </p>
+            <p className="text-xs text-muted-foreground">
+              {t("autoPinNewDesc")}
+            </p>
+          </div>
+          <Switch
+            checked={autoPinNew}
+            onCheckedChange={() => void toggleAutoPin()}
+            disabled={autoPinBusy}
+            aria-label={t("autoPinNew")}
+          />
+        </div>
+      )}
 
       {/* Bulk actions */}
       <div className="neu-raised flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3">
@@ -270,6 +432,31 @@ export default function AiChatsPage() {
         )}
       </div>
 
+      {/* AI is handling these — you haven't opened them yet.
+          Chats AI is replying to right now with unread messages.
+          Opening one resets its unread count, so it leaves this
+          section the moment it is clicked into. Hidden when empty. */}
+      {!loading && !error && unseen.length > 0 && (
+        <div>
+          <div className="mb-2 flex items-baseline gap-2 px-1">
+            <h2 className="text-sm font-semibold text-foreground">
+              {t("unseenTitle")}
+            </h2>
+            <span className="text-xs font-medium text-primary">
+              {t("unseenCount", { count: unseen.length })}
+            </span>
+          </div>
+          <p className="mb-2 px-1 text-xs text-muted-foreground">
+            {t("unseenSubtitle")}
+          </p>
+          <div className="neu-raised overflow-hidden rounded-xl border border-border bg-card">
+            <ul className="flex flex-col divide-y divide-border">
+              {unseen.map((chat) => renderChatRow(chat, true))}
+            </ul>
+          </div>
+        </div>
+      )}
+
       {/* List */}
       <div className="neu-raised overflow-hidden rounded-xl border border-border bg-card">
         {loading ? (
@@ -286,47 +473,7 @@ export default function AiChatsPage() {
           </p>
         ) : (
           <ul className="flex flex-col divide-y divide-border">
-            {filtered.map((chat) => {
-              const displayName =
-                chat.contactName || chat.contactPhone || t("unknown");
-              return (
-                <li
-                  key={chat.id}
-                  className="flex items-center gap-3 px-3 py-3"
-                >
-                  <Checkbox
-                    checked={selected.has(chat.id)}
-                    onCheckedChange={(v) =>
-                      toggleSelect(chat.id, v === true)
-                    }
-                    aria-label={t("selectChat", { name: displayName })}
-                  />
-                  <Link
-                    href={`/inbox?c=${chat.id}`}
-                    className="min-w-0 flex-1"
-                  >
-                    <span className="block truncate text-sm font-medium text-foreground hover:underline">
-                      {displayName}
-                    </span>
-                    <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                      {chat.contactName ? chat.contactPhone ?? "" : ""}
-                      {chat.contactName && chat.contactPhone ? " · " : ""}
-                      {t("lastActive", {
-                        time: formatLastActive(chat.lastMessageAt, now),
-                      })}
-                    </span>
-                  </Link>
-                  <AiToggleSwitch
-                    conversationId={chat.id}
-                    disabled={chat.aiAutoreplyDisabled}
-                    override={chat.aiAutoreplyOverride}
-                    assignedAgentId={chat.assignedAgentId}
-                    currentUserId={user?.id}
-                    onChange={handleToggleChange(chat.id)}
-                  />
-                </li>
-              );
-            })}
+            {filtered.map((chat) => renderChatRow(chat, false))}
           </ul>
         )}
       </div>

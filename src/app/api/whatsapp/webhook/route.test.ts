@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   dispatchInboundToFlows: vi.fn(),
   dispatchInboundToAiReply: vi.fn(),
   isAiOverrideEnabled: vi.fn(),
+  maybeAutoPinAiForNewContact: vi.fn(),
   isSupportConversation: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
   applyMessageStatus: vi.fn(),
@@ -273,6 +274,9 @@ vi.mock('@/lib/ai/auto-reply', () => ({
   dispatchInboundToAiReply: h.dispatchInboundToAiReply,
   isAiOverrideEnabled: h.isAiOverrideEnabled,
 }))
+vi.mock('@/lib/ai/auto-pin', () => ({
+  maybeAutoPinAiForNewContact: h.maybeAutoPinAiForNewContact,
+}))
 vi.mock('@/lib/ai/support', () => ({
   isSupportConversation: h.isSupportConversation,
 }))
@@ -405,6 +409,7 @@ beforeEach(() => {
   h.resumeAwaitingReply.mockResolvedValue(false)
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
   h.isAiOverrideEnabled.mockResolvedValue(false)
+  h.maybeAutoPinAiForNewContact.mockResolvedValue(false)
   h.isSupportConversation.mockResolvedValue(false)
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
   h.applyMessageStatus.mockResolvedValue([])
@@ -759,6 +764,55 @@ describe('inbound webhook: pinned-on chats suppress content triggers', () => {
     )
     expect(triggers).toContain('new_message_received')
     expect(triggers).toContain('keyword_match')
+  })
+})
+
+describe('inbound webhook: auto-ON chatbot for new contacts', () => {
+  it('pins AI on the first-ever inbound and answers it even though the Welcome Flow consumed it', async () => {
+    // The Welcome Flow (image + voice + list) consumes the first
+    // message, which used to skip the AI dispatch entirely — the bot
+    // would only start from the customer's second message. With the
+    // auto-pin, the first message gets the welcome pack AND the AI
+    // reply after it.
+    h.dispatchInboundToFlows.mockResolvedValue({ consumed: true })
+    h.maybeAutoPinAiForNewContact.mockResolvedValue(true)
+    // In production the pin is visible to the override lookup below.
+    h.isAiOverrideEnabled.mockResolvedValue(true)
+    await runWebhook()
+
+    expect(h.maybeAutoPinAiForNewContact).toHaveBeenCalledWith(
+      expect.anything(),
+      'acc-1',
+      'conv-1',
+    )
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not answer a flow-consumed first message when the auto-pin did not happen', async () => {
+    // Master switch off / AI off / thread paused: the pin helper
+    // returns false and the old "flows win" rule stands.
+    h.dispatchInboundToFlows.mockResolvedValue({ consumed: true })
+    h.maybeAutoPinAiForNewContact.mockResolvedValue(false)
+    await runWebhook()
+
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('never tries to auto-pin an existing contact messaging again', async () => {
+    // Not the first inbound: the helper must not even run, so a
+    // contact the user took over can never be re-pinned by messaging.
+    h.state.firstInboundUnclaimed = false
+    await runWebhook()
+
+    expect(h.maybeAutoPinAiForNewContact).not.toHaveBeenCalled()
+  })
+
+  it('still answers a first message the flow did not consume, without an auto-pin', async () => {
+    h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
+    h.maybeAutoPinAiForNewContact.mockResolvedValue(false)
+    await runWebhook()
+
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
   })
 })
 

@@ -453,7 +453,13 @@
         "document": "document",
         "audio": "audio"
       },
-      "uploadFailed": "Upload failed."
+      "uploadFailed": "Upload failed.",
+      "summary": "Summarise this chat",
+      "summaryTitle": "AI summary",
+      "summaryOnlyYou": "Only you can see this — it is never sent to the customer.",
+      "summaryFailed": "Couldn't make a summary — please try again.",
+      "summaryLoading": "Making a summary…",
+      "summaryClose": "Close summary"
     },
     "bubble": {
       "photo": "Photo",
@@ -2242,7 +2248,9 @@
       "providerOpenAiCompatible": "OpenAI-compatible API",
       "baseUrl": "Base URL",
       "baseUrlHint": "Base URL for the OpenAI-compatible API, for example https://api.groq.com/openai/v1. /chat/completions is added automatically unless you include that path yourself.",
-      "missingBaseUrl": "Enter the Base URL for the OpenAI-compatible API."
+      "missingBaseUrl": "Enter the Base URL for the OpenAI-compatible API.",
+      "autoPinNewContacts": "Auto-reply for new chats",
+      "autoPinNewContactsDesc": "When a new person messages for the first time, AI turns ON for that chat automatically and replies to their first message. Turn it off to leave new chats for a human."
     },
     "aiKnowledge": {
       "loadFailed": "Failed to load knowledge base",
@@ -2845,7 +2853,14 @@
     "bulkDone": "{count, plural, =1 {1 chat} other {# chats}} updated.",
     "bulkCapped": "Only the first 500 were changed.",
     "working": "Working...",
-    "hint": "Bulk actions change at most {limit} chats at a time, most recently active first."
+    "hint": "Bulk actions change at most {limit} chats at a time, most recently active first.",
+    "unseenTitle": "AI is handling these — you haven't opened them yet",
+    "unseenSubtitle": "Chats where AI is replying right now and you haven't clicked in yet. Tap one to read it and take over.",
+    "unseenCount": "{count, plural, =1 {1 chat} other {# chats}} waiting for you",
+    "autoPinNew": "Auto-ON for new chats",
+    "autoPinNewDesc": "When someone messages for the first time, AI turns ON for that chat automatically and replies.",
+    "autoPinNewFailed": "Could not update the auto-ON setting.",
+    "autoPinNewSaved": "Auto-ON setting saved."
   },
   "Api": {
     "common": {
@@ -2945,7 +2960,9 @@
         "savedIndexFailed": "Saved, but semantic indexing failed ({message}). Lexical search still works; use Reindex to retry.",
         "savedNotIndexed": "Saved, but indexing failed ({message}). The document is not searchable yet; use Reindex to retry.",
         "savedKeywordOnly": "Saved with keyword search only — your embeddings key could not be decrypted (check ENCRYPTION_KEY, then re-enter the key)."
-      }
+      },
+      "noMessagesToSummarise": "No messages to summarise yet.",
+      "summaryFailed": "Could not generate a summary."
     },
     "automations": {
       "copyName": "{name} (Copy)",

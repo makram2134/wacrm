@@ -453,7 +453,13 @@
         "document": "documento",
         "audio": "áudio"
       },
-      "uploadFailed": "Falha ao enviar o arquivo."
+      "uploadFailed": "Falha ao enviar o arquivo.",
+      "summary": "Resumir este chat",
+      "summaryTitle": "Resumo da IA",
+      "summaryOnlyYou": "Só você pode ver isto — nunca é enviado ao cliente.",
+      "summaryFailed": "Não foi possível criar o resumo. Tente novamente.",
+      "summaryLoading": "A criar um resumo…",
+      "summaryClose": "Fechar resumo"
     },
     "bubble": {
       "photo": "Foto",
@@ -2242,7 +2248,9 @@
       "providerOpenAiCompatible": "API compatível com OpenAI",
       "baseUrl": "URL base",
       "baseUrlHint": "URL base da API compatível com OpenAI, por exemplo https://api.groq.com/openai/v1. O caminho /chat/completions é adicionado automaticamente, a menos que você informe esse caminho.",
-      "missingBaseUrl": "Informe a URL base da API compatível com OpenAI."
+      "missingBaseUrl": "Informe a URL base da API compatível com OpenAI.",
+      "autoPinNewContacts": "Resposta automática para chats novos",
+      "autoPinNewContactsDesc": "Quando uma pessoa nova envia a primeira mensagem, a IA é ativada automaticamente nesse chat e responde à primeira mensagem. Desative para deixar os chats novos com um humano."
     },
     "aiKnowledge": {
       "loadFailed": "Falha ao carregar a base de conhecimento",
@@ -2845,7 +2853,14 @@
     "bulkDone": "{count, plural, =1 {1 chat} other {# chats}} updated.",
     "bulkCapped": "Only the first 500 were changed.",
     "working": "Working...",
-    "hint": "Bulk actions change at most {limit} chats at a time, most recently active first."
+    "hint": "Bulk actions change at most {limit} chats at a time, most recently active first.",
+    "unseenTitle": "AI is handling these — you haven't opened them yet",
+    "unseenSubtitle": "Chats where AI is replying right now and you haven't clicked in yet. Tap one to read it and take over.",
+    "unseenCount": "{count, plural, =1 {1 chat} other {# chats}} waiting for you",
+    "autoPinNew": "Auto-ON for new chats",
+    "autoPinNewDesc": "When someone messages for the first time, AI turns ON for that chat automatically and replies.",
+    "autoPinNewFailed": "Could not update the auto-ON setting.",
+    "autoPinNewSaved": "Auto-ON setting saved."
   },
   "Api": {
     "common": {
@@ -2945,7 +2960,9 @@
         "savedIndexFailed": "Salvo, mas a indexação semântica falhou ({message}). A busca por palavras-chave continua funcionando; use Reindexar para tentar novamente.",
         "savedNotIndexed": "Salvo, mas a indexação falhou ({message}). O documento ainda não pode ser encontrado na busca; use Reindexar para tentar novamente.",
         "savedKeywordOnly": "Salvo apenas com busca por palavras-chave — não foi possível descriptografar sua chave de embeddings (verifique a ENCRYPTION_KEY e informe a chave novamente)."
-      }
+      },
+      "noMessagesToSummarise": "Ainda não há mensagens para resumir.",
+      "summaryFailed": "Não foi possível gerar um resumo."
     },
     "automations": {
       "copyName": "{name} (Cópia)",

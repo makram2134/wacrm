@@ -19,6 +19,7 @@ import {
   X,
   Loader2,
   Sparkles,
+  ScrollText,
   Plus,
   MessageSquareDashed,
   Zap,
@@ -147,6 +148,14 @@ export function MessageComposer({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  // AI summary of this conversation — for the agent only. `summary`
+  // is the paragraph; `summaryError` is the message to show when the
+  // call failed (no AI config, provider error, empty conversation).
+  // Both render in a panel inside the thread and are never sent to
+  // the customer.
+  const [summarizing, setSummarizing] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Enter-to-send only on devices with a mouse/keyboard (fine pointer).
@@ -314,6 +323,49 @@ export function MessageComposer({
   }, [drafting, conversationId, adjustHeight, t]);
 
   // ---- Interactive message + quick replies --------------------------
+
+  // Ask the AI assistant for a one-paragraph summary of this
+  // conversation — what the customer wants, whether they ordered or
+  // paid, and what to say next — and show it in a panel inside the
+  // thread. Read-only server-side: nothing is sent to the customer,
+  // and the panel is for the agent's eyes only. A stale summary from
+  // conversation A must never show on conversation B.
+  const handleSummary = useCallback(async () => {
+    if (summarizing) return;
+    setSummarizing(true);
+    setSummary(null);
+    setSummaryError(null);
+    try {
+      const res = await fetch(`/api/ai/summary/${conversationId}`, {
+        method: "POST",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSummaryError(
+          typeof data.error === "string" && data.error
+            ? data.error
+            : t("summaryFailed"),
+        );
+        return;
+      }
+      const summaryText =
+        typeof data.summary === "string" ? data.summary.trim() : "";
+      if (!summaryText) {
+        setSummaryError(t("summaryFailed"));
+        return;
+      }
+      setSummary(summaryText);
+    } catch {
+      setSummaryError(t("summaryFailed"));
+    } finally {
+      setSummarizing(false);
+    }
+  }, [summarizing, conversationId, t]);
+
+  useEffect(() => {
+    setSummary(null);
+    setSummaryError(null);
+  }, [conversationId]);
 
   const openInteractiveBuilder = useCallback(
     (seed?: InteractiveMessagePayload) => {
@@ -612,6 +664,50 @@ export function MessageComposer({
         }}
       />
 
+      {/* AI summary panel — for the agent only. Sits inside the thread
+          above the composer; it is never sent to the customer. */}
+      {(summarizing || summary !== null || summaryError !== null) && (
+        <div className="mb-2 rounded-xl border border-border bg-muted/40 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+              <ScrollText className="h-3.5 w-3.5 text-primary" />
+              {t("summaryTitle")}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setSummary(null);
+                setSummaryError(null);
+              }}
+              aria-label={t("summaryClose")}
+              title={t("summaryClose")}
+              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          {summarizing ? (
+            <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {t("summaryLoading")}
+            </p>
+          ) : summaryError !== null ? (
+            <p className="mt-2 text-sm text-muted-foreground">
+              {summaryError}
+            </p>
+          ) : (
+            <>
+              <p className="mt-2 text-sm leading-relaxed text-foreground">
+                {summary}
+              </p>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                {t("summaryOnlyYou")}
+              </p>
+            </>
+          )}
+        </div>
+      )}
+
       {draft ? (
         <MediaDraftPreview
           draft={draft}
@@ -746,6 +842,25 @@ export function MessageComposer({
               <Sparkles className="h-4 w-4" />
             )}
           </GatedButton>
+
+          {/* AI summary — one paragraph about this chat, for the agent
+              only. A plain button (not a send-gated one): it reads the
+              conversation and shows a panel, it never sends anything,
+              so read-only viewers can use it too. */}
+          <button
+            type="button"
+            disabled={summarizing}
+            title={t("summary")}
+            aria-label={t("summary")}
+            onClick={handleSummary}
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {summarizing ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ScrollText className="h-4 w-4" />
+            )}
+          </button>
           </div>
 
           <textarea
