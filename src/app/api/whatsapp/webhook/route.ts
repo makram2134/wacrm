@@ -25,6 +25,7 @@ import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-rep
 import { maybeAutoPinAiForNewContact } from '@/lib/ai/auto-pin'
 import { isSupportConversation } from '@/lib/ai/support'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
+import { sendNewMessagePush } from '@/lib/push/send-push'
 import {
   applyBroadcastRecipientStatus,
   flagBroadcastReply,
@@ -825,6 +826,21 @@ async function processMessage(
   // update above so the write can be gated on the row's CURRENT status in
   // SQL — see the helper for why that matters.
   await reopenClosedConversation(supabaseAdmin(), conversation)
+
+  // Push notification to the account's registered Android devices
+  // (WA CRM Inbox app). Best-effort and awaited — we are inside the
+  // route's after() block, so the runtime keeps the function alive
+  // until the send finishes. Fires for every genuine inbound customer
+  // message: replays return earlier (issue #367) and reactions never
+  // reach here, so a customer can never double-notify. The send itself
+  // never throws — a missing Firebase key or a failed FCM call just
+  // means no push, never a broken webhook.
+  await sendNewMessagePush({
+    accountId,
+    title: contactRecord.name || identityDisplayName(identity),
+    body: contentText || `[${message.type}]`,
+    conversationId: conversation.id,
+  })
 
   // If this contact was a recent broadcast recipient, flag the reply
   // so the broadcast's `replied_count` advances (via the aggregate
