@@ -21,9 +21,12 @@ interface AiThreadBannerProps {
   currentUserId?: string | null;
   /** Called after a successful toggle so the parent can patch its local
    *  conversation state (the realtime UPDATE also arrives, but this keeps
-   *  the banner instant). */
+   *  the banner instant). The patch carries the per-chat toggle pin too:
+   *  Resume AI pins the bot ON for this thread, Take over clears the pin
+   *  — the same two flags the header AI switch writes. */
   onChange?: (patch: {
     ai_autoreply_disabled: boolean;
+    ai_autoreply_override: boolean;
     assigned_agent_id?: string | null;
   }) => void;
 }
@@ -81,6 +84,7 @@ export function AiThreadBanner({
         setPaused(paused);
         onChange?.({
           ai_autoreply_disabled: paused,
+          ai_autoreply_override: !paused,
           // Take over assigns to the acting agent; resume releases only
           // the caller's own assignment. The realtime UPDATE reconciles
           // the exact value either way.

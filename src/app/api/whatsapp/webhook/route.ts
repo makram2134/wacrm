@@ -21,7 +21,7 @@ import {
 import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
-import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
+import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-reply'
 import { isSupportConversation } from '@/lib/ai/support'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
@@ -893,6 +893,16 @@ async function processMessage(
     contactRecord.id,
   )
 
+  // Per-chat AI toggle: the user pinned AI ON for this conversation
+  // (inbox header switch / Resume AI). Same double-reply hazard as
+  // support mode — the dispatcher lifts the automation stand-down
+  // there, so the content-level triggers are skipped here too, for
+  // the same reason and with the same fail-open behaviour.
+  const aiOverride = await isAiOverrideEnabled(
+    supabaseAdmin(),
+    conversation.id,
+  )
+
   const automationTriggers: (
     | 'new_contact_created'
     | 'first_inbound_message'
@@ -903,8 +913,9 @@ async function processMessage(
   // Content-level triggers are suppressed when a flow or a waiting
   // automation consumed the message — see the comment blocks above.
   if (!contentConsumed) {
-    // Also suppressed for support-mode contacts (see above).
-    if (!supportMode) {
+    // Also suppressed for support-mode contacts and pinned-on chats
+    // (see above).
+    if (!supportMode && !aiOverride) {
       automationTriggers.push('new_message_received', 'keyword_match')
     }
     // Interactive tap → fire the interactive_reply trigger too (only

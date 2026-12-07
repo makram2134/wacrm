@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
     claim: true as boolean,
+    rpcError: null as { message: string } | null,
     updatePayload: null as Record<string, unknown> | null,
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
     rpcCalls: [] as { name: string; args: unknown }[],
@@ -85,7 +86,7 @@ vi.mock('./admin-client', () => ({
     },
     rpc: (name: string, args: unknown) => {
       h.state.rpcCalls.push({ name, args })
-      return Promise.resolve({ data: h.state.claim, error: null })
+      return Promise.resolve({ data: h.state.claim, error: h.state.rpcError })
     },
   }),
 }))
@@ -124,6 +125,7 @@ beforeEach(() => {
   }
   h.state.autoResponders = []
   h.state.claim = true
+  h.state.rpcError = null
   h.state.updatePayload = null
   h.state.updates = []
   h.state.rpcCalls = []
@@ -142,12 +144,12 @@ beforeEach(() => {
 })
 
 describe('dispatchInboundToAiReply — eligibility gates', () => {
-  it('claims a slot and sends on the happy path', async () => {
+  it('bumps the reply counter and sends on the happy path', async () => {
     await dispatchInboundToAiReply(ARGS)
     expect(h.state.rpcCalls).toEqual([
       {
-        name: 'claim_ai_reply_slot',
-        args: { conversation_id: 'conv-1', max_replies: 3 },
+        name: 'bump_ai_reply_count',
+        args: { conversation_id: 'conv-1', allow_assigned: false },
       },
     ])
     expect(h.engineSendText).toHaveBeenCalledWith(
@@ -171,20 +173,34 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
   })
 
-  it('does not send when the atomic slot claim loses the race', async () => {
+  it('does not send when the counter bump is refused after a human takeover', async () => {
     h.state.claim = false
     await dispatchInboundToAiReply(ARGS)
-    // It still attempts the claim, but the send is skipped.
+    // It still attempts the bump, but the send is skipped.
     expect(h.state.rpcCalls).toHaveLength(1)
     expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('skips when the slot claim is refused after a human takeover', async () => {
+  it('skips when the counter bump is refused after a human takeover', async () => {
     h.state.claim = false
     await dispatchInboundToAiReply(ARGS)
     expect(h.generateReply).toHaveBeenCalledTimes(1)
     expect(h.state.rpcCalls).toHaveLength(1)
     expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('still sends when the counter bump errors (migration not applied yet)', async () => {
+    // The count is observability only now — a missing
+    // `bump_ai_reply_count` must not cost the customer their reply.
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    h.state.rpcError = { message: 'function bump_ai_reply_count does not exist' }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(err).toHaveBeenCalledWith(
+      expect.stringContaining('bump_ai_reply_count failed'),
+      expect.anything(),
+    )
+    err.mockRestore()
   })
 
   it('leaves the reply to the newer run when another inbound arrived', async () => {
@@ -234,14 +250,22 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('skips when the per-conversation cap is reached', async () => {
+  it('replies past the old per-conversation cap — the cap is removed', async () => {
+    // ai_reply_count 500 against a stored max of 3: before the removal
+    // this stood down; now the bot answers every inbound.
     h.state.conv = {
       assigned_agent_id: null,
       ai_autoreply_disabled: false,
-      ai_reply_count: 3,
+      ai_reply_count: 500,
     }
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    expect(h.state.rpcCalls).toEqual([
+      {
+        name: 'bump_ai_reply_count',
+        args: { conversation_id: 'conv-1', allow_assigned: false },
+      },
+    ])
   })
 
   it('skips when there is nothing to reply to', async () => {
@@ -281,12 +305,72 @@ describe('dispatchInboundToAiReply — support mode', () => {
     expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('still respects the reply cap in support mode', async () => {
+  it('replies in support mode past the old per-conversation cap', async () => {
     h.isSupportConversation.mockResolvedValue(true)
     h.state.conv = {
       assigned_agent_id: null,
       ai_autoreply_disabled: false,
-      ai_reply_count: 3,
+      ai_reply_count: 500,
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('dispatchInboundToAiReply — per-chat AI toggle (override)', () => {
+  it('replies despite active automations when the chat is pinned on', async () => {
+    h.state.autoResponders = [{ id: 'auto-1' }]
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 0,
+      ai_autoreply_override: true,
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('replies despite an assigned agent when the chat is pinned on', async () => {
+    h.state.conv = {
+      assigned_agent_id: 'agent-9',
+      ai_autoreply_disabled: false,
+      ai_reply_count: 0,
+      ai_autoreply_override: true,
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+    // The bump allows an assignee for pinned-on chats.
+    expect(h.state.rpcCalls).toEqual([
+      {
+        name: 'bump_ai_reply_count',
+        args: { conversation_id: 'conv-1', allow_assigned: true },
+      },
+    ])
+  })
+
+  it('still stands down in a pinned-on chat when a human took over', async () => {
+    h.state.conv = {
+      assigned_agent_id: 'agent-9',
+      ai_autoreply_disabled: true,
+      ai_reply_count: 0,
+      ai_autoreply_override: true,
+    }
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('treats a missing override column as not pinned on (migration not applied)', async () => {
+    // The row carries no `ai_autoreply_override` at all — the lookup
+    // returns undefined, i.e. false, and the old stand-down applies.
+    h.state.autoResponders = [{ id: 'auto-1' }]
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 0,
     }
     await dispatchInboundToAiReply(ARGS)
     expect(h.engineSendText).not.toHaveBeenCalled()
@@ -358,12 +442,15 @@ describe('dispatchInboundToAiReply — typing indicator (#527)', () => {
 })
 
 describe('dispatchInboundToAiReply — handoff', () => {
-  it('disables auto-reply, writes a summary, and does not send on handoff', async () => {
+  it('disables auto-reply, clears the toggle pin, writes a summary, and does not send on handoff', async () => {
     h.generateReply.mockResolvedValue({ text: '', handoff: true })
     await dispatchInboundToAiReply(ARGS)
     expect(h.engineSendText).not.toHaveBeenCalled()
     expect(h.state.rpcCalls).toHaveLength(0)
-    expect(h.state.updatePayload).toMatchObject({ ai_autoreply_disabled: true })
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+      ai_autoreply_override: false,
+    })
     expect(h.state.updatePayload?.ai_handoff_summary).toContain(
       'AI agent handed off',
     )

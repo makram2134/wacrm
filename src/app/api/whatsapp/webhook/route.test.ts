@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   resumeAwaitingReply: vi.fn(),
   dispatchInboundToFlows: vi.fn(),
   dispatchInboundToAiReply: vi.fn(),
+  isAiOverrideEnabled: vi.fn(),
   isSupportConversation: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
   applyMessageStatus: vi.fn(),
@@ -270,6 +271,7 @@ vi.mock('@/lib/flows/engine', () => ({
 }))
 vi.mock('@/lib/ai/auto-reply', () => ({
   dispatchInboundToAiReply: h.dispatchInboundToAiReply,
+  isAiOverrideEnabled: h.isAiOverrideEnabled,
 }))
 vi.mock('@/lib/ai/support', () => ({
   isSupportConversation: h.isSupportConversation,
@@ -402,6 +404,7 @@ beforeEach(() => {
   h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
   h.resumeAwaitingReply.mockResolvedValue(false)
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
+  h.isAiOverrideEnabled.mockResolvedValue(false)
   h.isSupportConversation.mockResolvedValue(false)
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
   h.applyMessageStatus.mockResolvedValue([])
@@ -1274,6 +1277,36 @@ describe('inbound webhook: support mode', () => {
   })
 
   it('fires content triggers as normal when not in support mode', async () => {
+    await runWebhook()
+
+    expect(triggersFired()).toEqual(
+      expect.arrayContaining(['new_message_received', 'keyword_match']),
+    )
+  })
+})
+
+describe('inbound webhook: per-chat AI toggle (override)', () => {
+  const triggersFired = () =>
+    h.runAutomationsForTrigger.mock.calls.map(
+      (call) => (call[0] as { triggerType: string }).triggerType,
+    )
+
+  it('skips content triggers for a pinned-on chat', async () => {
+    h.isAiOverrideEnabled.mockResolvedValue(true)
+    await runWebhook()
+
+    // No keyword / new-message automation may double-reply next to
+    // Gemini — the dispatcher lifts the stand-down for this chat, so
+    // the triggers are suppressed here just like in support mode.
+    expect(triggersFired()).not.toContain('new_message_received')
+    expect(triggersFired()).not.toContain('keyword_match')
+    // Relationship triggers still fire, and the AI dispatcher is still
+    // invoked — the override gate lives inside it.
+    expect(triggersFired()).toContain('first_inbound_message')
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('fires content triggers as normal when the chat is not pinned on', async () => {
     await runWebhook()
 
     expect(triggersFired()).toEqual(

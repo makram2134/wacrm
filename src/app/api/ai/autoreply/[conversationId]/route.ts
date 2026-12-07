@@ -10,19 +10,28 @@ type Params = { params: Promise<{ conversationId: string }> }
 /**
  * POST /api/ai/autoreply/[conversationId]  (agent+)
  *
- * Toggle the AI auto-reply bot for one conversation from the inbox — the
- * "Take over" / "Resume AI" banner.
+ * Toggle the AI auto-reply bot for one conversation from the inbox —
+ * the "Take over" / "Resume AI" banner and the thread-header AI
+ * switch are the same control through this endpoint (one control,
+ * no second conflicting switch).
  *
  * Body: { paused: boolean, assign_to_me?: boolean }
  *   - paused: true  → pause the bot here (a human is taking over). When
  *                     `assign_to_me` is set, also assign the thread to the
- *                     caller (the usual "Take over" flow). Assignment
- *                     fires the `on_conversation_assigned` trigger.
+ *                     caller (the usual "Take over" flow). Clears the
+ *                     per-chat toggle pin (`ai_autoreply_override`).
+ *                     Assignment fires the `on_conversation_assigned`
+ *                     trigger.
  *   - paused: false → hand the thread back to the bot: clear the pause,
  *                     reset the per-conversation reply count so it gets
  *                     fresh slots, and clear the handoff note. If the
  *                     caller currently owns the thread, unassign it too so
  *                     the bot isn't blocked by the "human owns this" gate.
+ *                     Also SETS the per-chat toggle pin
+ *                     (`ai_autoreply_override`, migration 063): the bot
+ *                     then answers here even while message-level
+ *                     automations are active, like Support mode — that
+ *                     is what "AI ON for this chat" means.
  *
  * Writes go through the RLS-scoped SSR client, so a conversation outside
  * the caller's account simply isn't found (404).
@@ -65,7 +74,13 @@ export async function POST(request: Request, { params }: Params) {
       return NextResponse.json({ error: t('common.conversationNotFound') }, { status: 404 })
     }
 
-    const update: Record<string, unknown> = { ai_autoreply_disabled: paused }
+    const update: Record<string, unknown> = {
+      ai_autoreply_disabled: paused,
+      // The switch and the banner are one control: ON pins AI on for
+      // this chat (lifts the automation stand-down gate), OFF clears
+      // the pin. A [[HANDOFF]] clears it too (see auto-reply.ts).
+      ai_autoreply_override: !paused,
+    }
 
     if (paused) {
       if (assignToMe) update.assigned_agent_id = userId
@@ -81,7 +96,9 @@ export async function POST(request: Request, { params }: Params) {
       // Give the bot a fresh reply budget on this thread. This is a
       // deliberate, manual, rate-limited action (not automatable), so it
       // can't be used to bypass the per-conversation cap at scale — it's
-      // a human choosing to re-engage the assistant.
+      // a human choosing to re-engage the assistant. (The cap itself
+      // was removed 2026-12-07; the reset now just restarts the
+      // observability counter from zero.)
       update.ai_reply_count = 0
       update.ai_handoff_summary = null
     }
@@ -99,7 +116,11 @@ export async function POST(request: Request, { params }: Params) {
       )
     }
 
-    return NextResponse.json({ success: true, paused })
+    return NextResponse.json({
+      success: true,
+      paused,
+      ai_autoreply_override: !paused,
+    })
   } catch (err) {
     return toErrorResponse(err)
   }

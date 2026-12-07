@@ -391,7 +391,13 @@
       "networkError": "네트워크 오류",
       "documentFallback": "문서",
       "you": "나",
-      "lastActive": "마지막 활동 {time}"
+      "lastActive": "마지막 활동 {time}",
+      "aiToggleLabel": "AI 자동 응답",
+      "aiToggleOn": "이 채팅에 AI 자동 응답이 켜져 있습니다",
+      "aiToggleOff": "이 채팅에 AI 자동 응답이 꺼져 있습니다",
+      "aiToggleTurnedOn": "이 채팅에 AI 자동 응답을 켰습니다.",
+      "aiToggleTurnedOff": "이 채팅에 AI 자동 응답을 껐습니다.",
+      "aiToggleUpdateError": "AI 설정을 업데이트할 수 없습니다."
     },
     "sessionTimer": {
       "expired": "만료됨",

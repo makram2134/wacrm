@@ -183,13 +183,14 @@ export const RATE_LIMITS = {
    *  key past the provider's own rate limit. 60/min ≈ three busy agents
    *  drafting flat-out. */
   aiDraftAccount: { limit: 60, windowMs: 60_000 },
-  /** AI auto-reply generation, per account. The per-conversation cap
-   *  (`auto_reply_max_per_conversation`) bounds one thread; this bounds
-   *  the whole account across threads, so a burst of inbound from many
+  /** AI auto-reply generation, per account. This bounds the whole
+   *  account across threads, so a burst of inbound from many
    *  customers at once can't run the BYO key past the provider's limit
-   *  or the owner's budget. 30/min is generous for organic inbound while
-   *  capping a stampede; excess inbounds simply don't get an auto-reply
-   *  (they still land in the inbox for a human). */
+   *  or the owner's budget — it is the remaining brake now the
+   *  per-conversation cap was removed (2026-12-07). 30/min is generous
+   *  for organic inbound while capping a stampede; excess inbounds
+   *  simply don't get an auto-reply (they still land in the inbox for
+   *  a human). */
   aiAutoReplyAccount: { limit: 30, windowMs: 60_000 },
   whatsappAdmin: { limit: 30, windowMs: 60_000 },
   whatsappHealth: { limit: 30, windowMs: 60_000 },

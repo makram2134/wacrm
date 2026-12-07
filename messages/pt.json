@@ -391,7 +391,13 @@
       "networkError": "erro de rede",
       "documentFallback": "Documento",
       "you": "Você",
-      "lastActive": "Última atividade: {time}"
+      "lastActive": "Última atividade: {time}",
+      "aiToggleLabel": "Resposta automática de IA",
+      "aiToggleOn": "A resposta automática de IA está ativada nesta conversa",
+      "aiToggleOff": "A resposta automática de IA está desativada nesta conversa",
+      "aiToggleTurnedOn": "Resposta automática de IA ativada nesta conversa.",
+      "aiToggleTurnedOff": "Resposta automática de IA desativada nesta conversa.",
+      "aiToggleUpdateError": "Não foi possível atualizar a configuração de IA."
     },
     "sessionTimer": {
       "expired": "Expirada",

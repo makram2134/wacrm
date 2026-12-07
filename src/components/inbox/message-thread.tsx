@@ -52,6 +52,8 @@ import {
 import { deleteAccountMedia } from "@/lib/storage/upload-media";
 import { TemplatePicker } from "./template-picker";
 import { AiThreadBanner } from "./ai-thread-banner";
+import { AiToggleSwitch, type AiTogglePatch } from "./ai-toggle-switch";
+import { SUPPORT_TAG_NAME } from "@/lib/ai/support";
 import { buildReplyPreview } from "./reply-quote";
 import {
   renderTemplateBody,
@@ -96,6 +98,14 @@ interface MessageThreadProps {
     conversationId: string,
     assignedAgentId: string | null,
   ) => void;
+  /**
+   * Patches the per-chat AI state (pause flag + toggle pin + assignee)
+   * after the header AI switch or the Take over / Resume AI banner
+   * flips it. The page applies the patch to both its conversation
+   * list and the active thread; the realtime UPDATE reconciles the
+   * exact row either way. Optional so existing callers keep working.
+   */
+  onAiStateChange?: (conversationId: string, patch: AiTogglePatch) => void;
   /**
    * On mobile, the thread is shown full-screen with the conversation list
    * hidden. This callback lets the page deselect the active conversation
@@ -182,6 +192,7 @@ export function MessageThread({
   onUpdateMessage,
   onStatusChange,
   onAssignChange,
+  onAiStateChange,
   onBack,
   resyncToken = 0,
   onRefresh,
@@ -972,6 +983,33 @@ export function MessageThread({
     [conversation, onAssignChange, t],
   );
 
+  // Support mode for the AI switch's effective state: the contact
+  // carries the Support tag (see `src/lib/ai/support.ts`). The bot
+  // answers in these chats even with automations active or a human
+  // assigned, so the switch shows ON there. Defined up here with the
+  // other hooks — the empty-state return below must never sit above
+  // a hook call.
+  const supportMode = useMemo(
+    () =>
+      contact?.tags?.some(
+        (tag) => tag.name.toLowerCase() === SUPPORT_TAG_NAME.toLowerCase(),
+      ) ?? false,
+    [contact],
+  );
+  // One patch path for the header switch and the Take over / Resume
+  // AI banner below: both write the same pause flag + toggle pin,
+  // so the two controls can never disagree about this thread.
+  const handleAiPatch = useCallback(
+    (patch: AiTogglePatch) => {
+      if (!conversation) return;
+      onAiStateChange?.(conversation.id, patch);
+      if ("assigned_agent_id" in patch) {
+        onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
+      }
+    },
+    [conversation, onAiStateChange, onAssignChange],
+  );
+
   // Empty state — same WhatsApp-style doodle background as the active
   // thread below, so swapping between empty/selected doesn't change the
   // pattern under the user's eye.
@@ -1068,6 +1106,21 @@ export function MessageThread({
         </div>
 
         <div className="flex items-center gap-2">
+          {/* Per-chat AI switch — ON answers this chat automatically
+              (even with message-level automations active), OFF hands it
+              to a human. Same control as the Take over / Resume AI
+              banner below; renders nothing when the account has no
+              auto-reply configured. */}
+          <AiToggleSwitch
+            conversationId={conversation.id}
+            disabled={conversation.ai_autoreply_disabled ?? false}
+            override={conversation.ai_autoreply_override ?? false}
+            assignedAgentId={assignedAgentId}
+            supportMode={supportMode}
+            currentUserId={user?.id}
+            onChange={handleAiPatch}
+          />
+
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just
@@ -1306,11 +1359,7 @@ export function MessageThread({
         handoffSummary={conversation.ai_handoff_summary}
         assignedAgentId={assignedAgentId}
         currentUserId={user?.id}
-        onChange={(patch) => {
-          if ("assigned_agent_id" in patch) {
-            onAssignChange(conversation.id, patch.assigned_agent_id ?? null);
-          }
-        }}
+        onChange={handleAiPatch}
       />
 
       {/* Composer */}

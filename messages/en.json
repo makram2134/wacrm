@@ -391,7 +391,13 @@
       "networkError": "network error",
       "documentFallback": "Document",
       "you": "You",
-      "lastActive": "Last active {time}"
+      "lastActive": "Last active {time}",
+      "aiToggleLabel": "AI auto-reply",
+      "aiToggleOn": "AI auto-reply is on for this chat",
+      "aiToggleOff": "AI auto-reply is off for this chat",
+      "aiToggleTurnedOn": "AI auto-reply turned on for this chat.",
+      "aiToggleTurnedOff": "AI auto-reply turned off for this chat.",
+      "aiToggleUpdateError": "Couldn’t update the AI setting."
     },
     "sessionTimer": {
       "expired": "Expired",

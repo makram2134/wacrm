@@ -391,7 +391,13 @@
       "networkError": "error de red",
       "documentFallback": "Documento",
       "you": "Tú",
-      "lastActive": "Última actividad: {time}"
+      "lastActive": "Última actividad: {time}",
+      "aiToggleLabel": "Respuesta automática de IA",
+      "aiToggleOn": "La respuesta automática de IA está activada en este chat",
+      "aiToggleOff": "La respuesta automática de IA está desactivada en este chat",
+      "aiToggleTurnedOn": "Respuesta automática de IA activada en este chat.",
+      "aiToggleTurnedOff": "Respuesta automática de IA desactivada en este chat.",
+      "aiToggleUpdateError": "No se pudo actualizar el ajuste de IA."
     },
     "sessionTimer": {
       "expired": "Expirada",

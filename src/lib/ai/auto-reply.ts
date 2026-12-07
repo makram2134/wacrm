@@ -1,3 +1,4 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
 import { buildConversationContext } from './context'
@@ -40,10 +41,31 @@ interface DispatchArgs {
  * Eligibility gates (any → silent no-op):
  *   - AI off / auto-reply disabled for the account
  *   - a human agent is assigned (they own the thread) — except in
- *     support mode, where the bot is the designated responder
+ *     support mode or a pinned-on chat, where the bot is the
+ *     designated responder
  *   - auto-reply was disabled for this conversation (prior handoff)
- *   - the per-conversation reply cap is reached
  *   - there's nothing to reply to
+ *
+ * There is deliberately NO per-conversation reply cap any more: the
+ * cap (`auto_reply_max_per_conversation`, formerly 3, then 10) was
+ * removed 2026-12-07 — when the toggle is ON for a chat the bot
+ * answers every inbound, even 24 hours straight. `ai_reply_count`
+ * is still incremented per reply, for observability only. The
+ * account-wide rate limit below and the [[HANDOFF]] path (the model
+ * still pauses the bot when unsure) are the remaining brakes.
+ *
+ * Per-chat AI toggle (see `./toggle`): a conversation the user pinned
+ * ON (`conversations.ai_autoreply_override`, migration 063) lifts the
+ * same two gates Support mode lifts — the account-wide stand-down
+ * for message-level automations and the "human owns this thread"
+ * assignment gate — so Gemini can converse there while every other
+ * conversation behaves exactly as before. The webhook likewise skips
+ * the content-level automation triggers for pinned-on conversations,
+ * so the keyword automations can't double-reply next to the bot.
+ * The override lookup is best-effort and fail-open: a missing column
+ * (migration 063 not applied yet) or a failed lookup means "not
+ * pinned on", i.e. today's behaviour — never a crash, never a
+ * silent kill of auto-reply everywhere.
  *
  * Support mode (see `./support`): a contact tagged "Support" is in an
  * AI support chat. The two gates that normally keep the bot quiet —
@@ -88,9 +110,14 @@ export async function dispatchInboundToAiReply(
     // the assignment gate (the Inbound Tag & Route automation assigns
     // every thread to a human). Fail-open: a failed lookup means "not
     // support", i.e. today's behaviour. A human can still take over
-    // mid-chat via `ai_autoreply_disabled`, and the reply cap still
-    // bounds the chat.
+    // mid-chat via `ai_autoreply_disabled`.
     const supportMode = await isSupportConversation(db, accountId, contactId)
+
+    // Per-chat toggle: the user pinned AI ON for this conversation
+    // (inbox header switch / Resume AI). Lifts the same two gates as
+    // support mode. Fail-open like the support lookup above.
+    const aiOverride = await isAiOverrideEnabled(db, conversationId)
+    const gateLifted = supportMode || aiOverride
 
     // Deterministic, user-configured responders win over the LLM — the
     // caller already excludes messages a Flow consumed. Message-level
@@ -98,10 +125,10 @@ export async function dispatchInboundToAiReply(
     // dispatched independently for this same inbound and may send their
     // own reply, so if the account has any active one we stand down to
     // avoid double-texting the customer — unless this is a support
-    // chat, where the webhook already suppressed those automations
-    // and the bot is the responder. (Relationship triggers like
-    // `first_inbound_message` don't count — they're not per-message
-    // auto-responders.)
+    // chat or a pinned-on chat, where the webhook already suppressed
+    // those automations and the bot is the responder. (Relationship
+    // triggers like `first_inbound_message` don't count — they're not
+    // per-message auto-responders.)
     const { data: autoResponders } = await db
       .from('automations')
       .select('id')
@@ -109,22 +136,20 @@ export async function dispatchInboundToAiReply(
       .eq('is_active', true)
       .in('trigger_type', ['new_message_received', 'keyword_match'])
       .limit(1)
-    if (!supportMode && autoResponders && autoResponders.length > 0) return
+    if (!gateLifted && autoResponders && autoResponders.length > 0) return
 
-    if (conv.assigned_agent_id && !supportMode) return // a human owns this thread
+    if (conv.assigned_agent_id && !gateLifted) return // a human owns this thread
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
-    // Cheap early-out; the authoritative cap check is the atomic claim
-    // below (this read can race a concurrent inbound).
-    if (conv.ai_reply_count >= config.autoReplyMaxPerConversation) return
 
     const messages = await buildConversationContext(db, conversationId)
     if (messages.length === 0) return
 
-    // Account-wide throttle on the shared BYO key. The per-conversation
-    // cap bounds one thread; this bounds a burst across many threads (a
-    // marketing blast landing 200 replies at once) so we never run the
-    // owner's key past the provider's rate limit. Over the limit → skip
-    // the auto-reply; the inbound still sits in the inbox for a human.
+    // Account-wide throttle on the shared BYO key. This bounds a burst
+    // across many threads (a marketing blast landing 200 replies at
+    // once) so we never run the owner's key past the provider's rate
+    // limit — it is the remaining brake now the per-conversation cap
+    // is removed. Over the limit → skip the auto-reply; the inbound
+    // still sits in the inbox for a human.
     const acctLimit = checkRateLimit(
       `ai-autoreply:${accountId}`,
       RATE_LIMITS.aiAutoReplyAccount,
@@ -183,18 +208,23 @@ export async function dispatchInboundToAiReply(
     if (handoff || !text) {
       // The model can't (or shouldn't) answer — stop auto-replying on
       // this thread and hand it to a human. We (a) pause the bot here
-      // (sticky until re-enabled), (b) route the conversation to the
-      // configured handoff agent — null leaves it in the shared queue —
-      // and (c) leave a short internal note so whoever picks it up has
-      // context. Assigning fires the `on_conversation_assigned` trigger,
-      // which notifies the agent.
+      // (sticky until re-enabled) and clear the per-chat toggle pin,
+      // so the pin can never resurrect the bot after a handoff, (b)
+      // route the conversation to the configured handoff agent — null
+      // leaves it in the shared queue — and (c) leave a short internal
+      // note so whoever picks it up has context. Assigning fires the
+      // `on_conversation_assigned` trigger, which notifies the agent.
       const summary = buildHandoffSummary({
         messages,
         replyCount: conv.ai_reply_count ?? 0,
       })
       await db
         .from('conversations')
-        .update({ ai_autoreply_disabled: true, ai_handoff_summary: summary })
+        .update({
+          ai_autoreply_disabled: true,
+          ai_autoreply_override: false,
+          ai_handoff_summary: summary,
+        })
         .eq('id', conversationId)
       // Only set the assignee when a target is configured AND the thread
       // isn't already owned — never stomp an existing human assignment.
@@ -215,27 +245,35 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    // Atomically claim a reply slot: the cap check + increment happen in
-    // one UPDATE, so concurrent inbounds can never overshoot the cap. If
-    // another inbound just took the last slot, `claimed` is false and we
-    // skip the send. (We consume a slot slightly before the send lands —
-    // fail-safe: under-reply rather than over-reply.)
-    const { data: claimed, error: claimErr } = await db.rpc(
-      'claim_ai_reply_slot',
+    // Atomically bump the reply counter, with a last-moment guard: if
+    // a human took over (or the bot was paused) between the eligibility
+    // checks above and this send, the UPDATE matches no row and we
+    // skip the send. The counter is observability only now — the
+    // per-conversation reply cap was removed, so there is no slot to
+    // claim and no "last slot" to lose a race for. `allow_assigned`
+    // mirrors the gate-lifting above: in support-mode and pinned-on
+    // chats an assignment must not mute the bot.
+    const { data: bumped, error: bumpErr } = await db.rpc(
+      'bump_ai_reply_count',
       {
         conversation_id: conversationId,
-        max_replies: config.autoReplyMaxPerConversation,
+        allow_assigned: gateLifted,
       },
     )
-    if (claimErr) {
-      // A real error here (vs. losing the cap race) is almost always a
-      // deploy issue — e.g. `claim_ai_reply_slot` not EXECUTE-able by the
-      // service role, or the migration not applied. Log it loudly: a
-      // silent return makes "auto-reply never fires" undiagnosable.
-      console.error('[ai auto-reply] claim_ai_reply_slot failed:', claimErr)
+    if (bumpErr) {
+      // Fail-OPEN on a real error (vs. losing the takeover race below):
+      // the counter is observability only, so a missing function —
+      // e.g. migration 063 not applied yet — must not cost the
+      // customer their reply. Log it loudly: a silent return makes
+      // "auto-reply never fires" undiagnosable, and a missing bump
+      // means the count stops advancing.
+      console.error(
+        '[ai auto-reply] bump_ai_reply_count failed (sending anyway):',
+        bumpErr,
+      )
+    } else if (bumped !== true) {
       return
     }
-    if (claimed !== true) return
 
     await engineSendText({
       accountId,
@@ -247,6 +285,39 @@ export async function dispatchInboundToAiReply(
     })
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
+  }
+}
+
+/**
+ * Whether the user pinned AI auto-reply ON for this conversation
+ * (`conversations.ai_autoreply_override`, migration 063) — the
+ * per-chat toggle in the inbox thread header.
+ *
+ * Read as its own best-effort query, separate from the conversation
+ * row the dispatcher loads: if migration 063 isn't applied yet the
+ * column doesn't exist and a combined select would error out and
+ * kill auto-reply everywhere. A failed lookup (or a missing column)
+ * means "not pinned on", i.e. today's behaviour. Never throws, so it
+ * can be called on the webhook's hot path as well as here.
+ */
+export async function isAiOverrideEnabled(
+  db: SupabaseClient,
+  conversationId: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await db
+      .from('conversations')
+      .select('ai_autoreply_override')
+      .eq('id', conversationId)
+      .maybeSingle()
+    if (error || !data) return false
+    return data.ai_autoreply_override === true
+  } catch (err) {
+    console.warn(
+      '[ai auto-reply] override lookup failed, treating as not pinned on:',
+      err,
+    )
+    return false
   }
 }
 

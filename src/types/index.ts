@@ -184,15 +184,22 @@ export interface Conversation {
   updated_at: string;
   contact?: Contact;
   /**
-   * AI auto-reply state for this thread (migration 029 + 033):
+   * AI auto-reply state for this thread (migration 029 + 033, 063):
    *  - `ai_autoreply_disabled` — the bot is paused here (a human took
    *    over, or the model handed off). Sticky until re-enabled.
-   *  - `ai_reply_count` — how many times the bot has auto-replied,
-   *    checked against the account's per-conversation cap.
+   *  - `ai_autoreply_override` — the user pinned AI ON here (inbox
+   *    header switch / Resume AI). While true the dispatcher lifts
+   *    the automation stand-down and assignment gates, like Support
+   *    mode. Default false: existing conversations keep behaving as
+   *    before until the user flips the switch.
+   *  - `ai_reply_count` — how many times the bot has auto-replied.
+   *    Counted for observability only; the per-conversation cap was
+   *    removed 2026-12-07, so it no longer gates anything.
    *  - `ai_handoff_summary` — short internal note the bot wrote when it
    *    handed off, shown to whoever takes the thread over.
    */
   ai_autoreply_disabled?: boolean;
+  ai_autoreply_override?: boolean;
   ai_reply_count?: number;
   ai_handoff_summary?: string | null;
 }

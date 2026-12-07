@@ -22,6 +22,13 @@ export interface AiConfig {
   systemPrompt: string | null
   isActive: boolean
   autoReplyEnabled: boolean
+  /**
+   * Stored per-account cap, retained for backwards compatibility.
+   * NOT enforced any more: the per-conversation reply cap was removed
+   * 2026-12-07 (`dispatchInboundToAiReply` replies to every inbound
+   * while the toggle is ON). The Settings form still writes this
+   * value; it currently has no effect on dispatch.
+   */
   autoReplyMaxPerConversation: number
   /** Where auto-reply hands a conversation off when the model bails: an
    *  agent's `auth.users.id`, or null to leave it unassigned (drop into

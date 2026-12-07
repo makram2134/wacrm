@@ -1,5 +1,11 @@
 export interface AiAccountStatus {
   autoReplyOn: boolean
+  /** Any active `new_message_received` / `keyword_match` automation
+   *  exists — while one does, the dispatcher stands the bot down in
+   *  every conversation except Support-mode and pinned-on chats. The
+   *  thread-header AI switch uses this to show the *effective*
+   *  per-chat state (see `src/lib/ai/toggle.ts`). */
+  hasActiveMessageAutomations: boolean
 }
 
 export const AI_ACCOUNT_STATUS_TTL_MS = 30_000
@@ -20,14 +26,15 @@ export async function fetchAiAccountStatus(
   if (cached && cached.expiresAt > now()) return cached.status
   try {
     const res = await fetchImpl('/api/ai/config', { cache: 'no-store' })
-    if (!res.ok) return { autoReplyOn: false }
+    if (!res.ok) return { autoReplyOn: false, hasActiveMessageAutomations: false }
     const j = await res.json()
     const status = {
       autoReplyOn: !!(j?.configured && j?.is_active && j?.auto_reply_enabled),
+      hasActiveMessageAutomations: j?.has_active_message_automations === true,
     }
     statusCache.set(accountId, { status, expiresAt: now() + AI_ACCOUNT_STATUS_TTL_MS })
     return status
   } catch {
-    return { autoReplyOn: false }
+    return { autoReplyOn: false, hasActiveMessageAutomations: false }
   }
 }

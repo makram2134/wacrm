@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   stored: null as Record<string, unknown> | null,
+  autoResponders: [] as { id: string }[],
   validateCalls: [] as { provider: string; apiKey: string; baseUrl: string | null }[],
   updates: [] as Record<string, unknown>[],
 }))
@@ -16,9 +17,35 @@ vi.mock('next/server', () => ({
 }))
 
 vi.mock('@/lib/auth/account', () => ({
-  getCurrentAccount: async () => {
-    throw new Error('not used')
-  },
+  getCurrentAccount: async () => ({
+    accountId: 'acc-1',
+    userId: 'user-1',
+    supabase: {
+      from: (table: string) => {
+        if (table === 'automations') {
+          return {
+            select: () => ({
+              eq: () => ({
+                eq: () => ({
+                  in: () => ({
+                    limit: () =>
+                      Promise.resolve({ data: h.autoResponders, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          }
+        }
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({ data: h.stored, error: null }),
+            }),
+          }),
+        }
+      },
+    },
+  }),
   requireRole: async () => ({
     accountId: 'acc-1',
     userId: 'user-1',
@@ -60,8 +87,15 @@ vi.mock('@/lib/ai/embeddings', () => ({
   embedTexts: async () => [],
 }))
 
-import { POST } from './route'
+import { GET, POST } from './route'
 import { __resetRateLimitForTests } from '@/lib/rate-limit'
+
+function get() {
+  return GET() as unknown as Promise<{
+    status: number
+    body: Record<string, unknown>
+  }>
+}
 
 function post(body: Record<string, unknown>) {
   return POST(
@@ -76,6 +110,7 @@ beforeEach(() => {
   __resetRateLimitForTests()
   h.validateCalls = []
   h.updates = []
+  h.autoResponders = []
   h.stored = {
     id: 'cfg-1',
     provider: 'openai_compatible',
@@ -83,6 +118,34 @@ beforeEach(() => {
     base_url: 'https://8.8.8.8/v1',
     api_key: 'enc-key',
   }
+})
+
+describe('GET /api/ai/config automation flag', () => {
+  it('reports no active message automations when none exist', async () => {
+    const res = await get()
+    expect(res.status).toBe(200)
+    expect(res.body).toMatchObject({
+      configured: true,
+      has_active_message_automations: false,
+    })
+    // The encrypted key itself is never returned.
+    expect(res.body).not.toHaveProperty('api_key')
+  })
+
+  it('reports active message automations for the AI switch', async () => {
+    h.autoResponders = [{ id: 'auto-1' }]
+    const res = await get()
+    expect(res.body).toMatchObject({
+      configured: true,
+      has_active_message_automations: true,
+    })
+  })
+
+  it('reports unconfigured when no config row exists', async () => {
+    h.stored = null
+    const res = await get()
+    expect(res.body).toEqual({ configured: false })
+  })
 })
 
 describe('POST /api/ai/config stored key reuse', () => {

@@ -49,6 +49,27 @@ export async function GET() {
     }
 
     if (!data) return NextResponse.json({ configured: false })
+    // Whether any message-level automation would stand the bot down —
+    // the inbox AI switch needs it to show the effective per-chat
+    // state (see `src/lib/ai/toggle.ts`). Fail-open false on a lookup
+    // error: the dispatcher re-checks this itself, so a wrong `false`
+    // here only mis-renders the switch until the next fetch.
+    let hasActiveMessageAutomations = false
+    try {
+      const { data: autoResponders, error: autoErr } = await supabase
+        .from('automations')
+        .select('id')
+        .eq('account_id', accountId)
+        .eq('is_active', true)
+        .in('trigger_type', ['new_message_received', 'keyword_match'])
+        .limit(1)
+      if (!autoErr) {
+        hasActiveMessageAutomations =
+          !!autoResponders && autoResponders.length > 0
+      }
+    } catch {
+      hasActiveMessageAutomations = false
+    }
     // The keys are selected only to derive the has_* flags; neither is
     // returned to the client.
     const { api_key, embeddings_api_key, ...safe } = data
@@ -56,6 +77,7 @@ export async function GET() {
       configured: true,
       has_key: !!api_key,
       has_embeddings_key: !!embeddings_api_key,
+      has_active_message_automations: hasActiveMessageAutomations,
       ...safe,
     })
   } catch (err) {

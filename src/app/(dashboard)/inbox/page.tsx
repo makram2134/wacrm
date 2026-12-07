@@ -580,6 +580,39 @@ function InboxPageInner() {
     [activeConversation]
   );
 
+  // Per-chat AI state (header switch / Take over / Resume AI banner):
+  // the pause flag + the toggle pin, and the assignee when the patch
+  // carries one. The assignment key is applied only when present —
+  // Take over without a signed-in actor carries none, and must not
+  // wipe a stale assignee by accident.
+  const handleAiStateChange = useCallback(
+    (
+      conversationId: string,
+      patch: {
+        ai_autoreply_disabled: boolean;
+        ai_autoreply_override: boolean;
+        assigned_agent_id?: string | null;
+      },
+    ) => {
+      const apply = (c: Conversation): Conversation => {
+        if (c.id !== conversationId) return c;
+        return {
+          ...c,
+          ai_autoreply_disabled: patch.ai_autoreply_disabled,
+          ai_autoreply_override: patch.ai_autoreply_override,
+          ...("assigned_agent_id" in patch
+            ? { assigned_agent_id: patch.assigned_agent_id ?? undefined }
+            : {}),
+        };
+      };
+      setConversations((prev) => prev.map(apply));
+      if (activeConversation?.id === conversationId) {
+        setActiveConversation((prev) => (prev ? apply(prev) : prev));
+      }
+    },
+    [activeConversation],
+  );
+
   // On mobile (<lg) we show a SINGLE pane — either the list or the
   // thread — rather than cramming both side-by-side. Selecting a
   // conversation slides the thread in; the thread's back button pops
@@ -646,6 +679,7 @@ function InboxPageInner() {
             onUpdateMessage={handleUpdateMessage}
             onStatusChange={handleStatusChange}
             onAssignChange={handleAssignChange}
+            onAiStateChange={handleAiStateChange}
             onBack={handleCloseConversation}
             resyncToken={resyncToken}
             onRefresh={handleManualRefresh}

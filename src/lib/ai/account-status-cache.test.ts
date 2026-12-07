@@ -23,7 +23,10 @@ beforeEach(() => {
 describe('fetchAiAccountStatus', () => {
   it('serves a cached status within the TTL', async () => {
     const fetchImpl = vi.fn(async () => configResponse(LIVE)) as unknown as typeof fetch
-    expect(await fetchAiAccountStatus('acc', fetchImpl, now)).toEqual({ autoReplyOn: true })
+    expect(await fetchAiAccountStatus('acc', fetchImpl, now)).toEqual({
+      autoReplyOn: true,
+      hasActiveMessageAutomations: false,
+    })
     clock += AI_ACCOUNT_STATUS_TTL_MS - 1
     await fetchAiAccountStatus('acc', fetchImpl, now)
     expect(fetchImpl).toHaveBeenCalledTimes(1)
@@ -36,7 +39,10 @@ describe('fetchAiAccountStatus', () => {
       .mockResolvedValueOnce(configResponse(OFF)) as unknown as typeof fetch
     await fetchAiAccountStatus('acc', fetchImpl, now)
     clock += AI_ACCOUNT_STATUS_TTL_MS
-    expect(await fetchAiAccountStatus('acc', fetchImpl, now)).toEqual({ autoReplyOn: false })
+    expect(await fetchAiAccountStatus('acc', fetchImpl, now)).toEqual({
+      autoReplyOn: false,
+      hasActiveMessageAutomations: false,
+    })
   })
 
   it('refetches immediately after invalidation', async () => {
@@ -46,19 +52,43 @@ describe('fetchAiAccountStatus', () => {
       .mockResolvedValueOnce(configResponse(OFF)) as unknown as typeof fetch
     await fetchAiAccountStatus('acc', fetchImpl, now)
     invalidateAiAccountStatus()
-    expect(await fetchAiAccountStatus('acc', fetchImpl, now)).toEqual({ autoReplyOn: false })
+    expect(await fetchAiAccountStatus('acc', fetchImpl, now)).toEqual({
+      autoReplyOn: false,
+      hasActiveMessageAutomations: false,
+    })
   })
 
-  it('keeps accounts separate and does not cache failures', async () => {
-    const fetchImpl = vi
+  it('keeps accounts separate and does not cache failures', async () => {    const fetchImpl = vi
       .fn()
       .mockResolvedValueOnce(configResponse({}, false))
       .mockResolvedValueOnce(configResponse(LIVE))
       .mockResolvedValueOnce(configResponse(OFF)) as unknown as typeof fetch
-    expect(await fetchAiAccountStatus('a', fetchImpl, now)).toEqual({ autoReplyOn: false })
-    expect(await fetchAiAccountStatus('a', fetchImpl, now)).toEqual({ autoReplyOn: true })
-    expect(await fetchAiAccountStatus('b', fetchImpl, now)).toEqual({ autoReplyOn: false })
-    expect(await fetchAiAccountStatus('a', fetchImpl, now)).toEqual({ autoReplyOn: true })
+    expect(await fetchAiAccountStatus('a', fetchImpl, now)).toEqual({
+      autoReplyOn: false,
+      hasActiveMessageAutomations: false,
+    })
+    expect(await fetchAiAccountStatus('a', fetchImpl, now)).toEqual({
+      autoReplyOn: true,
+      hasActiveMessageAutomations: false,
+    })
+    expect(await fetchAiAccountStatus('b', fetchImpl, now)).toEqual({
+      autoReplyOn: false,
+      hasActiveMessageAutomations: false,
+    })
+    expect(await fetchAiAccountStatus('a', fetchImpl, now)).toEqual({
+      autoReplyOn: true,
+      hasActiveMessageAutomations: false,
+    })
     expect(fetchImpl).toHaveBeenCalledTimes(3)
+  })
+
+  it('surfaces active message-level automations from the config payload', async () => {
+    const fetchImpl = vi.fn(async () =>
+      configResponse({ ...LIVE, has_active_message_automations: true }),
+    ) as unknown as typeof fetch
+    expect(await fetchAiAccountStatus('acc', fetchImpl, now)).toEqual({
+      autoReplyOn: true,
+      hasActiveMessageAutomations: true,
+    })
   })
 })
