@@ -42,6 +42,45 @@ export function normalizeConversations(
   return rows.map(normalizeConversation);
 }
 
+/**
+ * Re-sync the open thread from a freshly fetched conversation list.
+ *
+ * The inbox keeps the open thread (`activeConversation`) as a separate
+ * copy of the list row, and a list refetch — the only path that
+ * re-reads rows from the DB (mount, realtime reconnect, tab visible,
+ * manual refresh, window focus) — used to replace the list but never
+ * touch the open thread. So a flag flipped elsewhere (another tab,
+ * the AI Chats bulk actions, a dispatcher [[HANDOFF]] pause) left the
+ * thread-header AI switch and banner showing the old state while the
+ * list showed the new one — the 2026-12-07 sync discrepancy, where
+ * the header showed AI ON for a chat the DB (and /ai-chats) had OFF.
+ * Call this on every list load so the header heals with the list.
+ *
+ * Returns the same reference when nothing the thread header shows
+ * changed (no re-render churn, no effect re-fires in the thread);
+ * otherwise the fresh row. The unread badge stays suppressed for the
+ * thread being read, mirroring the realtime UPDATE handler.
+ */
+export function syncActiveConversation(
+  active: Conversation | null,
+  loaded: Conversation[],
+): Conversation | null {
+  if (!active) return null;
+  const fresh = loaded.find((c) => c.id === active.id);
+  if (!fresh) return active;
+  const same = (a: unknown, b: unknown) => (a ?? null) === (b ?? null);
+  if (
+    same(fresh.ai_autoreply_disabled, active.ai_autoreply_disabled) &&
+    same(fresh.ai_autoreply_override, active.ai_autoreply_override) &&
+    same(fresh.assigned_agent_id, active.assigned_agent_id) &&
+    fresh.status === active.status &&
+    same(fresh.ai_handoff_summary, active.ai_handoff_summary)
+  ) {
+    return active;
+  }
+  return { ...fresh, unread_count: 0 };
+}
+
 export interface ContactFilters {
   /** Tag ids; a conversation matches if its contact has ANY of them (OR). */
   tagIds: string[];

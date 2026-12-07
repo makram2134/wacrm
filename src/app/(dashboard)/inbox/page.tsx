@@ -7,6 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 import {
   CONVERSATION_SELECT,
   normalizeConversation,
+  syncActiveConversation,
 } from "@/lib/inbox/conversations";
 import type { Conversation, Message, Contact, ConversationStatus } from "@/types";
 import { useRealtime } from "@/hooks/use-realtime";
@@ -398,6 +399,15 @@ function InboxPageInner() {
    * WS throttled by the browser even without a full disconnect, so a
    * visibilitychange → visible is a reliable signal that we may have
    * missed events. Cheap to fire; the children dedupe on their own.
+   *
+   * `visibilitychange` only fires when the TAB hides/shows — a tab
+   * sitting visible in a background window never fires it, so a
+   * window focus is the other half of "the user is looking at the
+   * inbox again". Without it a long-open tab could keep showing a
+   * toggle state flipped elsewhere (another tab, the AI Chats bulk
+   * actions) until a reconnect happened — the 2026-12-07 sync
+   * discrepancy. Same bump, same dedupe; the double-fire when both
+   * events arrive together is absorbed by the children's refetch.
    */
   useEffect(() => {
     const onVisibility = () => {
@@ -405,9 +415,14 @@ function InboxPageInner() {
         setResyncToken((n) => n + 1);
       }
     };
+    const onFocus = () => {
+      setResyncToken((n) => n + 1);
+    };
     document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("focus", onFocus);
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
@@ -424,6 +439,18 @@ function InboxPageInner() {
   const handleConversationsLoaded = useCallback(
     (loaded: Conversation[]) => {
       setConversations(loaded);
+      // Heal the open thread from the fresh list. Until now a list
+      // refetch (reconnect / tab visible / manual refresh) replaced
+      // the list but never touched `activeConversation`, so a flag
+      // flipped elsewhere — another tab, the AI Chats bulk actions,
+      // a dispatcher [[HANDOFF]] — left the thread-header AI switch
+      // showing the old state while the list showed the new one
+      // (2026-12-07: header showed AI ON while the DB and /ai-chats
+      // had the chat OFF). Syncing here makes the header agree with
+      // the list on every refetch. The functional updater reads the
+      // state after the deep-link selection below, so a just-selected
+      // thread (already the fresh row) is a no-op.
+      setActiveConversation((prev) => syncActiveConversation(prev, loaded));
       // Resolve a pending deep-link here rather than in an effect — this
       // is an event handler, so the setState calls below are allowed by
       // react-hooks/set-state-in-effect. Runs once per ?c=<id> URL value

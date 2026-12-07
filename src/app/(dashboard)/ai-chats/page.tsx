@@ -60,6 +60,25 @@ export default function AiChatsPage() {
     void load();
   }, [load]);
 
+  // A flip in the inbox (or a bulk action in another tab) only reaches
+  // this page when it reloads — it mounts fresh on navigation, but a
+  // tab left open here goes stale and keeps showing the old count/list
+  // (the 2026-12-07 sync discrepancy, seen from this side: the inbox
+  // showed AI ON while this page showed 0). Refetch on return — tab
+  // visible / window focused — so the count/list agree with the DB
+  // whenever the user looks at the page again.
+  useEffect(() => {
+    const onReturn = () => {
+      if (!document.hidden) void load();
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [load]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     if (!q) return chats ?? [];
