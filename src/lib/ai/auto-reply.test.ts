@@ -91,7 +91,7 @@ vi.mock('./admin-client', () => ({
   }),
 }))
 
-import { dispatchInboundToAiReply } from './auto-reply'
+import { dispatchInboundToAiReply, PINNED_ON_HANDOFF_FALLBACK } from './auto-reply'
 
 const ARGS = {
   accountId: 'acct-1',
@@ -478,5 +478,98 @@ describe('dispatchInboundToAiReply — handoff', () => {
     expect(pause?.isNull).toEqual([])
     expect(assign?.payload).toEqual({ assigned_agent_id: 'agent-7' })
     expect(assign?.isNull).toEqual(['assigned_agent_id'])
+  })
+})
+
+describe('dispatchInboundToAiReply — pinned-on handoff (2026-12-07 bug)', () => {
+  function pinnedConv() {
+    h.state.conv = {
+      assigned_agent_id: null,
+      ai_autoreply_disabled: false,
+      ai_reply_count: 1,
+      ai_autoreply_override: true,
+    }
+  }
+
+  it('sends the stripped reply text on handoff and keeps the pin — no pause, no agent, no summary', async () => {
+    pinnedConv()
+    h.loadAiConfig.mockResolvedValue(aiConfig({ handoffAgentId: 'agent-7' }))
+    h.generateReply.mockResolvedValue({
+      text: 'Batayein aapko kaunsa package chahiye?',
+      handoff: true,
+    })
+    await dispatchInboundToAiReply(ARGS)
+    // The reply still goes out, through the normal send path.
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: 'Batayein aapko kaunsa package chahiye?',
+      }),
+    )
+    expect(h.state.rpcCalls).toEqual([
+      {
+        name: 'bump_ai_reply_count',
+        args: { conversation_id: 'conv-1', allow_assigned: true },
+      },
+    ])
+    // Nothing was written to the conversation: pin intact, bot not
+    // disabled, no handoff agent, no summary.
+    expect(h.state.updates).toHaveLength(0)
+    expect(h.state.updatePayload).toBeNull()
+  })
+
+  it('sends the fallback on a marker-only handoff and keeps the pin', async () => {
+    pinnedConv()
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: PINNED_ON_HANDOFF_FALLBACK,
+      }),
+    )
+    expect(PINNED_ON_HANDOFF_FALLBACK).toContain(
+      'https://ah-vision-store.vercel.app/',
+    )
+    expect(h.state.updates).toHaveLength(0)
+    expect(h.state.updatePayload).toBeNull()
+  })
+
+  it('sends the fallback on an empty non-handoff reply in a pinned-on chat', async () => {
+    pinnedConv()
+    h.generateReply.mockResolvedValue({ text: '', handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: PINNED_ON_HANDOFF_FALLBACK,
+      }),
+    )
+    expect(h.state.updates).toHaveLength(0)
+  })
+
+  it('still pauses and does not send on handoff when the chat is NOT pinned on — even with reply text', async () => {
+    h.generateReply.mockResolvedValue({
+      text: 'Batayein aapko kaunsa package chahiye?',
+      handoff: true,
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.rpcCalls).toHaveLength(0)
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+      ai_autoreply_override: false,
+    })
+  })
+
+  it('still hands off in support mode — only the explicit pin overrides handoff', async () => {
+    h.isSupportConversation.mockResolvedValue(true)
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.updatePayload).toMatchObject({
+      ai_autoreply_disabled: true,
+      ai_autoreply_override: false,
+    })
   })
 })

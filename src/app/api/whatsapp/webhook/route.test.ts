@@ -731,6 +731,37 @@ describe('inbound webhook: after() awaits automations (#368)', () => {
   })
 })
 
+describe('inbound webhook: pinned-on chats suppress content triggers', () => {
+  it('does not fire new_message_received / keyword_match while the AI toggle is pinned on', async () => {
+    // The 2026-12-07 bug: a [[HANDOFF]] cleared the pin, so later
+    // inbounds hit the content automations — the Off-Hours Away Reply
+    // fired twice next to the bot. While the pin holds, only the
+    // relationship trigger (first_inbound_message) may fire.
+    h.isAiOverrideEnabled.mockResolvedValue(true)
+    await runWebhook()
+
+    const triggers = h.runAutomationsForTrigger.mock.calls.map(
+      (call) => (call[0] as { triggerType: string }).triggerType,
+    )
+    expect(triggers).toEqual(['first_inbound_message'])
+    expect(triggers).not.toContain('new_message_received')
+    expect(triggers).not.toContain('keyword_match')
+    // The AI dispatcher still gets the message.
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('fires the content triggers again once the pin is gone', async () => {
+    h.isAiOverrideEnabled.mockResolvedValue(false)
+    await runWebhook()
+
+    const triggers = h.runAutomationsForTrigger.mock.calls.map(
+      (call) => (call[0] as { triggerType: string }).triggerType,
+    )
+    expect(triggers).toContain('new_message_received')
+    expect(triggers).toContain('keyword_match')
+  })
+})
+
 // ============================================================
 // Business-scoped user IDs (issue #519)
 //

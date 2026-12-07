@@ -16,6 +16,16 @@ import {
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 
+/**
+ * Fallback reply for a pinned-on chat when the model answers with
+ * only the [[HANDOFF]] marker (empty text after stripping). The user
+ * ordered the bot to keep replying here, so instead of handing off
+ * we ask what exactly they need and point at the website — never
+ * inventing an answer (or a price).
+ */
+export const PINNED_ON_HANDOFF_FALLBACK =
+  'Ji, batayein aapko exactly kya chahiye? Apni requirement tafseel se batayein, ya hamari website par services dekh lein: https://ah-vision-store.vercel.app/'
+
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
   accountId: string
@@ -52,7 +62,9 @@ interface DispatchArgs {
  * answers every inbound, even 24 hours straight. `ai_reply_count`
  * is still incremented per reply, for observability only. The
  * account-wide rate limit below and the [[HANDOFF]] path (the model
- * still pauses the bot when unsure) are the remaining brakes.
+ * still pauses the bot when unsure — EXCEPT in a pinned-on chat,
+ * where a handoff never pauses the bot; see below) are the
+ * remaining brakes.
  *
  * Per-chat AI toggle (see `./toggle`): a conversation the user pinned
  * ON (`conversations.ai_autoreply_override`, migration 063) lifts the
@@ -205,37 +217,55 @@ export async function dispatchInboundToAiReply(
       usage,
     })
 
+    // The model can't (or shouldn't) answer — normally that means stop
+    // auto-replying on this thread and hand it to a human. EXCEPT in a
+    // pinned-on chat: the user explicitly ordered the bot to keep
+    // replying here, so a [[HANDOFF]] (or an empty reply) must NOT
+    // pause the bot, clear the pin, assign a handoff agent, or write
+    // a handoff summary — that is what turned the toggle off after
+    // one reply on 2026-12-07 and let the content automations
+    // double-reply on later messages (the webhook only suppresses
+    // them while the pin holds). Instead the stripped text (when
+    // there is one) goes out through the normal send path below;
+    // when the reply is only the marker, send the fallback asking
+    // what exactly they need. Support-mode chats keep today's
+    // handoff behaviour — only the explicit per-chat pin overrides it.
+    let replyText = text
     if (handoff || !text) {
-      // The model can't (or shouldn't) answer — stop auto-replying on
-      // this thread and hand it to a human. We (a) pause the bot here
-      // (sticky until re-enabled) and clear the per-chat toggle pin,
-      // so the pin can never resurrect the bot after a handoff, (b)
-      // route the conversation to the configured handoff agent — null
-      // leaves it in the shared queue — and (c) leave a short internal
-      // note so whoever picks it up has context. Assigning fires the
-      // `on_conversation_assigned` trigger, which notifies the agent.
-      const summary = buildHandoffSummary({
-        messages,
-        replyCount: conv.ai_reply_count ?? 0,
-      })
-      await db
-        .from('conversations')
-        .update({
-          ai_autoreply_disabled: true,
-          ai_autoreply_override: false,
-          ai_handoff_summary: summary,
+      if (aiOverride) {
+        replyText = text || PINNED_ON_HANDOFF_FALLBACK
+      } else {
+        // The model can't (or shouldn't) answer — stop auto-replying on
+        // this thread and hand it to a human. We (a) pause the bot here
+        // (sticky until re-enabled) and clear the per-chat toggle pin,
+        // so the pin can never resurrect the bot after a handoff, (b)
+        // route the conversation to the configured handoff agent — null
+        // leaves it in the shared queue — and (c) leave a short internal
+        // note so whoever picks it up has context. Assigning fires the
+        // `on_conversation_assigned` trigger, which notifies the agent.
+        const summary = buildHandoffSummary({
+          messages,
+          replyCount: conv.ai_reply_count ?? 0,
         })
-        .eq('id', conversationId)
-      // Only set the assignee when a target is configured AND the thread
-      // isn't already owned — never stomp an existing human assignment.
-      if (config.handoffAgentId) {
         await db
           .from('conversations')
-          .update({ assigned_agent_id: config.handoffAgentId })
+          .update({
+            ai_autoreply_disabled: true,
+            ai_autoreply_override: false,
+            ai_handoff_summary: summary,
+          })
           .eq('id', conversationId)
-          .is('assigned_agent_id', null)
+        // Only set the assignee when a target is configured AND the thread
+        // isn't already owned — never stomp an existing human assignment.
+        if (config.handoffAgentId) {
+          await db
+            .from('conversations')
+            .update({ assigned_agent_id: config.handoffAgentId })
+            .eq('id', conversationId)
+            .is('assigned_agent_id', null)
+        }
+        return
       }
-      return
     }
 
     if (
@@ -280,7 +310,7 @@ export async function dispatchInboundToAiReply(
       userId: configOwnerUserId,
       conversationId,
       contactId,
-      text,
+      text: replyText,
       aiGenerated: true,
     })
   } catch (err) {

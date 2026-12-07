@@ -12,7 +12,9 @@
  * the user can see at a glance which chats have AI on:
  *
  *   - account auto-reply off, or the bot paused here (Take over /
- *     [[HANDOFF]]) → OFF, always.
+ *     [[HANDOFF]] in a non-pinned chat) → OFF, always. A pinned-on
+ *     chat never pauses on [[HANDOFF]] (see `auto-reply.ts`), so the
+ *     pin holds there until the user takes over.
  *   - pinned on (`ai_autoreply_override`, set by the switch itself or
  *     Resume AI) or a Support-mode chat → ON: the dispatcher lifts
  *     the automation stand-down and assignment gates there, so the
