@@ -13,6 +13,9 @@ import type { Conversation, ConversationStatus, Tag } from "@/types";
 import { Search, ChevronDown, X } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { formatLastActive } from "@/lib/time/last-active";
+import { useAuth } from "@/hooks/use-auth";
+import { fetchAiAccountStatus } from "@/lib/ai/account-status-cache";
+import { isSupportContact, resolveAiListStatus } from "@/lib/ai/ai-list-status";
 import { Input } from "@/components/ui/input";
 import {
   DropdownMenu,
@@ -54,7 +57,26 @@ export function ConversationList({
   initialFilter = "all",
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
-  
+  const { accountId } = useAuth();
+
+  // Account-level AI picture, fetched once (30s module cache, shared
+  // with the thread-header switch) — the per-row indicator needs it to
+  // resolve the *effective* state, and it must not be fetched per row.
+  const [aiAccountStatus, setAiAccountStatus] = useState<{
+    autoReplyOn: boolean;
+    hasActiveMessageAutomations: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (!accountId) return;
+    let alive = true;
+    fetchAiAccountStatus(accountId).then(
+      (s) => alive && setAiAccountStatus(s),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [accountId]);
+
   const FILTER_OPTIONS: { label: string; value: InboxFilter }[] = useMemo(() => [
     { label: t("filterAll"), value: "all" },
     { label: t("filterUnread"), value: "unread" },
@@ -417,6 +439,7 @@ export function ConversationList({
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
                 now={now}
+                aiAccountStatus={aiAccountStatus}
                 t={t}
               />
             ))}
@@ -433,6 +456,15 @@ interface ConversationItemProps {
   onSelect: (conversation: Conversation) => void;
   /** Ticks every minute in the parent so "last active" stays fresh. */
   now: number;
+  /**
+   * Account-level AI status (auto-reply on + active message
+   * automations), fetched once by the parent — the indicator resolves
+   * the effective per-chat state from this plus the row's own flags.
+   */
+  aiAccountStatus: {
+    autoReplyOn: boolean;
+    hasActiveMessageAutomations: boolean;
+  } | null;
   t: ReturnType<typeof useTranslations>;
 }
 
@@ -441,6 +473,7 @@ function ConversationItem({
   isActive,
   onSelect,
   now,
+  aiAccountStatus,
   t,
 }: ConversationItemProps) {
   const contact = conversation.contact;
@@ -456,6 +489,19 @@ function ConversationItem({
   // the official API never sends live presence, so this is a
   // last-activity label, not an online indicator.
   const timeAgo = formatLastActive(conversation.last_message_at, now);
+
+  // Effective AI state for this row — the same logic as the thread
+  // header switch (src/lib/ai/toggle.ts), so the list and the header
+  // can never disagree. All row inputs ride on the list query already
+  // (CONVERSATION_SELECT embeds the contact + its tags, and `*`
+  // carries the AI flags); the account-wide automation flag was
+  // fetched once by the parent. No per-row query.
+  const aiStatus = resolveAiListStatus(aiAccountStatus, {
+    disabled: conversation.ai_autoreply_disabled ?? false,
+    assignedAgentId: conversation.assigned_agent_id ?? null,
+    override: conversation.ai_autoreply_override ?? false,
+    supportMode: isSupportContact(conversation.contact?.tags),
+  });
 
   return (
     <button
@@ -484,7 +530,26 @@ function ConversationItem({
           <span className="truncate text-sm font-medium text-foreground">
             {displayName}
           </span>
-          <span className="shrink-0 text-[10px] text-muted-foreground">{timeAgo}</span>
+          <span className="flex shrink-0 items-center gap-1.5">
+            <span className="text-[10px] text-muted-foreground">{timeAgo}</span>
+            {aiStatus === "ai" && (
+              <span
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-primary"
+                title={t("aiOnTitle")}
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                {t("aiOn")}
+              </span>
+            )}
+            {aiStatus === "handover" && (
+              <span
+                className="text-[10px] text-muted-foreground"
+                title={t("aiHandoverTitle")}
+              >
+                {t("aiHandover")}
+              </span>
+            )}
+          </span>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
           <p className="truncate text-xs text-muted-foreground">

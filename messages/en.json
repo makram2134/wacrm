@@ -28,6 +28,7 @@
     "automations": "Automations",
     "flows": "Flows",
     "aiAgents": "AI Agents",
+    "aiChats": "AI Chats",
     "settings": "Settings",
     "beta": "Beta",
     "unreadConversations": "{count} unread {count, plural, =1 {conversation} other {conversations}}",
@@ -352,6 +353,10 @@
       "clearAll": "Clear all",
       "noConversations": "No conversations found",
       "noMessagesYet": "No messages yet",
+      "aiOn": "AI",
+      "aiOnTitle": "AI is handling this chat",
+      "aiHandover": "Handover",
+      "aiHandoverTitle": "AI is paused — a human handles this chat",
       "unknown": "Unknown"
     },
     "messageThread": {
@@ -2816,6 +2821,31 @@
       "headerTooLong": "Interactive headerText exceeds {max} chars.",
       "footerTooLong": "Interactive footerText exceeds {max} chars."
     }
+  },
+  "AiChats": {
+    "title": "AI Chats",
+    "subtitle": "Chats where the AI auto-reply is pinned ON. Turn AI off for the ones you want to handle yourself.",
+    "countOn": "AI is ON in {count} {count, plural, =1 {chat} other {chats}}",
+    "turnOffSelected": "Turn OFF selected",
+    "turnOffAll": "Turn OFF all",
+    "turnOnAll": "Turn ON for all chats",
+    "turnOnToday": "Turn ON for today's messagers",
+    "confirmTurnOnAll": "Turn AI ON for all chats? This pins AI on for up to {limit} conversations, most recently active first.",
+    "confirmTurnOffAll": "Turn AI OFF for all pinned-on chats?",
+    "searchPlaceholder": "Search by name or number...",
+    "selectAll": "Select all",
+    "selectChat": "Select {name}",
+    "noChats": "No chats have AI pinned ON yet. Flip the AI switch ON in a chat to see it here.",
+    "noResults": "No chats match your search.",
+    "unknown": "Unknown",
+    "lastActive": "Last active {time}",
+    "openInInbox": "Open in Inbox",
+    "loadFailed": "Could not load AI chats.",
+    "updateFailed": "Could not update the AI setting.",
+    "bulkDone": "{count, plural, =1 {1 chat} other {# chats}} updated.",
+    "bulkCapped": "Only the first 500 were changed.",
+    "working": "Working...",
+    "hint": "Bulk actions change at most {limit} chats at a time, most recently active first."
   },
   "Api": {
     "common": {
