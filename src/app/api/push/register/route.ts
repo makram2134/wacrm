@@ -12,7 +12,11 @@
 
 import { NextResponse } from 'next/server';
 
-import { getCurrentAccount, toErrorResponse } from '@/lib/auth/account';
+import {
+  getCurrentAccount,
+  toErrorResponse,
+  UnauthorizedError,
+} from '@/lib/auth/account';
 
 function parseToken(request: Request): Promise<string | null> {
   return request
@@ -60,6 +64,13 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ ok: true });
   } catch (err) {
+    if (err instanceof UnauthorizedError) {
+      // Visible in Vercel runtime logs: the app posted without a
+      // session (not signed in yet, or cookies not loaded) — the app
+      // retries after sign-in, so a lone 401 is expected; a steady
+      // stream of them means the app never gets a session.
+      console.warn('[push/register] unauthenticated registration attempt');
+    }
     return toErrorResponse(err);
   }
 }
