@@ -1225,7 +1225,8 @@
         "wait": "Aguardar",
         "condition": "Condição (Se/Senão)",
         "send_webhook": "Enviar webhook",
-        "close_conversation": "Fechar conversa"
+        "close_conversation": "Fechar conversa",
+        "send_media": "Enviar mídia"
       },
       "triggers": {
         "new_message_received": {
