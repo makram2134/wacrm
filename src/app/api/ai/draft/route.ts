@@ -7,6 +7,7 @@ import { retrieveKnowledge } from '@/lib/ai/knowledge'
 import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { latestUserMessage } from '@/lib/ai/query'
+import { maybeTranscribeLatestVoiceNote } from '@/lib/ai/draft-context'
 import { logAiUsage } from '@/lib/ai/usage'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { AiError } from '@/lib/ai/types'
@@ -18,7 +19,11 @@ const t = getT('Api')
  * POST /api/ai/draft  (agent+)
  *
  * Body: { conversation_id }
- * Returns: { draft } — a suggested reply for the agent to edit + send.
+ * Returns: { draft, voice_note } — a suggested reply for the agent to
+ * edit + send. `voice_note` is 'transcribed' when the latest inbound
+ * was a voice note and its transcript fed the draft, 'unheard' when
+ * it was a voice note that could not be transcribed (the draft then
+ * falls back to the text context only), and null otherwise.
  *
  * Uses the account's configured provider/key (BYO). Read-only: it never
  * sends or stores anything, just hands text back to the composer.
@@ -79,7 +84,22 @@ export async function POST(request: Request) {
       )
     }
 
-    const messages = await buildConversationContext(supabase, conversationId)
+    const textMessages = await buildConversationContext(supabase, conversationId)
+
+    // When the latest inbound is a voice note, transcribe it and draft
+    // from the transcript too (Gemini accounts only — other providers
+    // keep the text-only behaviour). A failed transcription never
+    // fails the draft: it falls back to the text context and the
+    // `voice_note: 'unheard'` flag tells the composer to say so.
+    // Runs before the empty check so a voice-note-only thread — no
+    // text messages at all — can still get a draft.
+    const { messages, voiceNote } = await maybeTranscribeLatestVoiceNote({
+      db: supabase,
+      conversationId,
+      config,
+      messages: textMessages,
+    })
+
     // Nothing to draft from — a brand-new thread with no customer text
     // would otherwise produce a nonsensical reply-to-nothing.
     if (messages.length === 0) {
@@ -105,6 +125,9 @@ export async function POST(request: Request) {
       userPrompt: config.systemPrompt,
       mode: 'draft',
       knowledge,
+      // A transcribed voice note is answered in English, per the
+      // owner's rule — same as auto-reply.
+      replyInEnglish: voiceNote === 'transcribed',
     })
 
     const { text, usage } = await generateReply({ config, systemPrompt, messages })
@@ -129,7 +152,7 @@ export async function POST(request: Request) {
       console.error('[ai/draft] usage log skipped:', logErr)
     }
 
-    return NextResponse.json({ draft: text })
+    return NextResponse.json({ draft: text, voice_note: voiceNote })
   } catch (err) {
     if (err instanceof AiError) {
       return NextResponse.json(

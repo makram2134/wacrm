@@ -477,7 +477,9 @@
       "summaryOnlyYou": "Só você pode ver isto — nunca é enviado ao cliente.",
       "summaryFailed": "Não foi possível criar o resumo. Tente novamente.",
       "summaryLoading": "A criar um resumo…",
-      "summaryClose": "Fechar resumo"
+      "summaryClose": "Fechar resumo",
+      "draftVoiceNoteHeard": "Rascunho baseado na mensagem de voz do cliente.",
+      "draftVoiceNoteUnheard": "Não foi possível ouvir a mensagem de voz — este rascunho baseia-se apenas nas mensagens de texto."
     },
     "bubble": {
       "photo": "Foto",
@@ -3125,5 +3127,8 @@
       "conversationIdRequired": "conversation_id é obrigatório",
       "dbDeleteFailed": "Não foi possível excluir a conversa"
     }
+  },
+  "Spam": {
+    "warning": "Por favor, mantenha respeito neste chat. Linguagem ofensiva não é permitida. Se acontecer novamente, seu número será bloqueado."
   }
 }

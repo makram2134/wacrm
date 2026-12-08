@@ -157,6 +157,13 @@ export function MessageComposer({
   const [summarizing, setSummarizing] = useState(false);
   const [summary, setSummary] = useState<string | null>(null);
   const [summaryError, setSummaryError] = useState<string | null>(null);
+  // Whether the last AI draft was based on a transcribed voice note
+  // ('transcribed') or the voice note could not be heard so the draft
+  // fell back to the text messages only ('unheard'). Null when the
+  // latest inbound was not a voice note. Agent-facing only.
+  const [draftVoiceNote, setDraftVoiceNote] = useState<
+    "transcribed" | "unheard" | null
+  >(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Enter-to-send only on devices with a mouse/keyboard (fine pointer).
@@ -303,6 +310,7 @@ export function MessageComposer({
   const handleDraft = useCallback(async () => {
     if (drafting) return;
     setDrafting(true);
+    setDraftVoiceNote(null);
     try {
       const res = await fetch("/api/ai/draft", {
         method: "POST",
@@ -317,6 +325,12 @@ export function MessageComposer({
           toast.error(data.error ?? t("draftFailed"));
         }
         return;
+      }
+      // Surface whether the draft heard the customer's voice note:
+      // the route flags 'transcribed' when the transcript fed the
+      // draft and 'unheard' when it fell back to text only.
+      if (data.voice_note === "transcribed" || data.voice_note === "unheard") {
+        setDraftVoiceNote(data.voice_note);
       }
       const draftText = typeof data.draft === "string" ? data.draft.trim() : "";
       if (!draftText) {
@@ -384,6 +398,7 @@ export function MessageComposer({
   useEffect(() => {
     setSummary(null);
     setSummaryError(null);
+    setDraftVoiceNote(null);
   }, [conversationId]);
 
   const openInteractiveBuilder = useCallback(
@@ -1036,6 +1051,24 @@ export function MessageComposer({
       {!draft && !recording && (
         <p className="mt-1 pl-1 text-[10px] text-muted-foreground sm:pl-[5.5rem]">
           {t("draftHint")}
+        </p>
+      )}
+
+      {/* Voice-note note for the AI draft above — agent-facing only.
+          Shows whether the draft heard the customer's voice note or
+          fell back to the text messages because it could not be heard. */}
+      {draftVoiceNote !== null && (
+        <p
+          className={cn(
+            "mt-1 pl-1 text-[10px] sm:pl-[5.5rem]",
+            draftVoiceNote === "unheard"
+              ? "text-amber-400"
+              : "text-muted-foreground",
+          )}
+        >
+          {draftVoiceNote === "transcribed"
+            ? t("draftVoiceNoteHeard")
+            : t("draftVoiceNoteUnheard")}
         </p>
       )}
 

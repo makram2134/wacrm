@@ -477,7 +477,9 @@
       "summaryOnlyYou": "Only you can see this — it is never sent to the customer.",
       "summaryFailed": "Couldn't make a summary — please try again.",
       "summaryLoading": "Making a summary…",
-      "summaryClose": "Close summary"
+      "summaryClose": "Close summary",
+      "draftVoiceNoteHeard": "Draft based on the customer's voice note.",
+      "draftVoiceNoteUnheard": "Couldn't hear the voice note — this draft is based on the text messages only."
     },
     "bubble": {
       "photo": "Photo",
@@ -3125,5 +3127,8 @@
       "conversationIdRequired": "conversation_id is required",
       "dbDeleteFailed": "Failed to delete conversation"
     }
+  },
+  "Spam": {
+    "warning": "Please keep this chat respectful. Abusive language is not allowed here. If it happens again, your number will be blocked."
   }
 }
