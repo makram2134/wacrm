@@ -203,6 +203,60 @@ export function getNotificationPermission(): BrowserNotifyPermission {
   return window.Notification.permission;
 }
 
+// ---------------------------------------------------------------------
+// WA CRM Inbox app bridge (Android WebView).
+//
+// The app injects `window.WacrmApp` (see AppBridge.java) before the page
+// loads. When it is present the page runs inside the app, where the
+// browser Notification API does not exist — alerts go through the bridge
+// to a native Android notification instead. The same localStorage opt-in
+// drives both paths, so the Settings toggle works in the browser and in
+// the app with no second preference to keep in sync.
+// ---------------------------------------------------------------------
+
+/** The JavaScript bridge the WA CRM Inbox Android app injects. */
+export interface WacrmAppBridge {
+  showNotification(title: string, body: string, conversationId: string): void;
+}
+
+declare global {
+  interface Window {
+    WacrmApp?: WacrmAppBridge;
+  }
+}
+
+/** The app bridge when the page runs inside the WA CRM Inbox app. */
+export function getAppBridge(): WacrmAppBridge | null {
+  if (typeof window === "undefined") return null;
+  const bridge = window.WacrmApp;
+  if (!bridge || typeof bridge.showNotification !== "function") return null;
+  return bridge;
+}
+
+export function isAppBridgeAvailable(): boolean {
+  return getAppBridge() !== null;
+}
+
+/**
+ * Show a native app notification via the bridge. Returns false when the
+ * bridge is absent (not in the app) or the call throws — callers fall
+ * back to the browser Notification API.
+ */
+export function showAppNotification(
+  title: string,
+  body: string,
+  conversationId: string,
+): boolean {
+  const bridge = getAppBridge();
+  if (!bridge) return false;
+  try {
+    bridge.showNotification(title, body, conversationId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Device-scoped opt-in. Defaults to off; a bad/absent value reads as off. */
 export function readBrowserNotifyPref(): boolean {
   if (typeof window === "undefined") return false;

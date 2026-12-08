@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Bell, BellRing, CircleAlert, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTranslations } from 'next-intl';
@@ -18,6 +18,8 @@ import { useBrowserNotifyPref } from '@/hooks/use-browser-notifications';
 import {
   BROWSER_NOTIFY_CHANGE_EVENT,
   getNotificationPermission,
+  isAppBridgeAvailable,
+  showAppNotification,
   writeBrowserNotifyPref,
   type BrowserNotifyPermission,
 } from '@/lib/notifications/browser-notify';
@@ -44,6 +46,11 @@ const serverPermission = (): BrowserNotifyPermission => 'unsupported';
  * alerts about new customer messages (issue #516). Persistence is
  * localStorage; the browser's own permission grant is the real gate,
  * so the switch reads as off whenever that grant is missing.
+ *
+ * Inside the WA CRM Inbox app the browser Notification API does not
+ * exist, so the same card becomes "App notifications": the toggle is
+ * the opt-in and alerts go through the app bridge to a native Android
+ * notification (and a toast while the app is open).
  */
 export function BrowserNotificationsCard({ className }: { className?: string }) {
   const t = useTranslations('Settings.browserNotifications');
@@ -54,13 +61,25 @@ export function BrowserNotificationsCard({ className }: { className?: string }) 
     serverPermission,
   );
   const [requesting, setRequesting] = useState(false);
+  // The app bridge is injected before the page loads, so its presence
+  // is stable — but it only exists on the client, never in SSR.
+  const [isApp, setIsApp] = useState(false);
+  useEffect(() => {
+    setIsApp(isAppBridgeAvailable());
+  }, []);
 
-  const supported = permission !== 'unsupported';
-  const checked = enabled && permission === 'granted';
+  const supported = isApp || permission !== 'unsupported';
+  const checked = isApp ? enabled : enabled && permission === 'granted';
 
   const onToggle = async (next: boolean) => {
     if (!next) {
       writeBrowserNotifyPref(false);
+      return;
+    }
+    // In the app there is no browser permission to request — the toggle
+    // itself is the opt-in.
+    if (isApp) {
+      writeBrowserNotifyPref(true);
       return;
     }
     if (permission === 'granted') {
@@ -85,6 +104,13 @@ export function BrowserNotificationsCard({ className }: { className?: string }) 
   };
 
   const sendTest = () => {
+    if (isApp) {
+      // Empty conversation id: tapping the test alert opens the inbox.
+      if (!showAppNotification(t('testTitle'), t('testBody'), '')) {
+        toast.error(t('unsupported'));
+      }
+      return;
+    }
     try {
       new Notification(t('testTitle'), {
         body: t('testBody'),
@@ -108,9 +134,11 @@ export function BrowserNotificationsCard({ className }: { className?: string }) 
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-foreground">
           <Bell className="size-4 text-muted-foreground" />
-          {t('title')}
+          {isApp ? t('appTitle') : t('title')}
         </CardTitle>
-        <CardDescription>{t('description')}</CardDescription>
+        <CardDescription>
+          {isApp ? t('appDescription') : t('description')}
+        </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         {!supported ? (
@@ -125,7 +153,9 @@ export function BrowserNotificationsCard({ className }: { className?: string }) 
                 <p className="text-sm font-medium text-foreground">
                   {t('toggleLabel')}
                 </p>
-                <p className="text-xs text-muted-foreground">{t('toggleDesc')}</p>
+                <p className="text-xs text-muted-foreground">
+                  {isApp ? t('appToggleDesc') : t('toggleDesc')}
+                </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 {requesting && (
@@ -134,15 +164,21 @@ export function BrowserNotificationsCard({ className }: { className?: string }) 
                 <Switch
                   checked={checked}
                   onCheckedChange={(next) => void onToggle(next)}
-                  disabled={requesting || permission === 'denied'}
+                  disabled={requesting || (!isApp && permission === 'denied')}
                   aria-label={t('toggleLabel')}
                 />
               </div>
             </div>
 
-            <p className="text-xs text-muted-foreground">{t(statusKey)}</p>
+            <p className="text-xs text-muted-foreground">
+              {isApp
+                ? enabled
+                  ? t('appStatusOn')
+                  : t('appStatusOff')
+                : t(statusKey)}
+            </p>
 
-            {permission === 'denied' && (
+            {!isApp && permission === 'denied' && (
               <p className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
                 <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
                 <span>{t('deniedHint')}</span>

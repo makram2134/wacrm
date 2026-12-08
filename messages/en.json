@@ -2120,6 +2120,11 @@
     "browserNotifications": {
       "title": "Browser notifications",
       "description": "Get a desktop alert for every new customer message, even while you're on another page. Saved to this device.",
+      "appTitle": "App notifications",
+      "appDescription": "Get an alert in the WA CRM Inbox app for every new customer message, even while you're on another page. Saved to this device.",
+      "appToggleDesc": "Works only while the app is open.",
+      "appStatusOn": "On — the app will alert you about new customer messages.",
+      "appStatusOff": "Turn this on to get alerts in the app when a customer messages.",
       "toggleLabel": "Notify me about new customer messages",
       "toggleDesc": "Works only while the app is open in a browser tab.",
       "statusGranted": "Allowed by your browser.",

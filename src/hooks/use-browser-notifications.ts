@@ -10,9 +10,11 @@ import {
   buildNotificationContent,
   conversationHref,
   getNotificationPermission,
+  isAppBridgeAvailable,
   pickContactDisplayName,
   readBrowserNotifyPref,
   shouldNotifyForMessage,
+  showAppNotification,
   subscribeBrowserNotifyPref,
   viewedConversationFromLocation,
   type NotificationLabels,
@@ -75,7 +77,13 @@ export function useBrowserNotifications(): void {
 
   useEffect(() => {
     if (!enabled) return;
-    if (getNotificationPermission() === "unsupported") return;
+    // Inside the WA CRM Inbox app the browser Notification API does not
+    // exist, so alerts go through the app bridge instead. The bridge is
+    // injected before the page loads, so its presence is stable here.
+    // (Without the bridge, an "unsupported" permission means there is no
+    // way to show an alert at all, so the listener stays off.)
+    const useApp = isAppBridgeAvailable();
+    if (!useApp && getNotificationPermission() === "unsupported") return;
 
     const supabase = createClient();
     let cancelled = false;
@@ -98,6 +106,14 @@ export function useBrowserNotifications(): void {
         pickContactDisplayName(contact),
         labelsRef.current,
       );
+
+      // In the app the bridge shows a native Android notification (and a
+      // toast while the app is open); tapping it opens the conversation.
+      // The bridge call is the permission — the toggle is the opt-in.
+      if (useApp) {
+        showAppNotification(title, body, msg.conversation_id);
+        return;
+      }
 
       try {
         const notification = new Notification(title, {
@@ -126,8 +142,9 @@ export function useBrowserNotifications(): void {
         { event: "INSERT", schema: "public", table: "messages" },
         (payload) => {
           // Re-check every time: the user can revoke permission in the
-          // browser without the preference flipping.
-          if (getNotificationPermission() !== "granted") return;
+          // browser without the preference flipping. (In the app there is
+          // no browser permission — the toggle is the opt-in.)
+          if (!useApp && getNotificationPermission() !== "granted") return;
           const msg = payload.new as Message;
           const shouldNotify = shouldNotifyForMessage(msg, {
             documentVisible: document.visibilityState === "visible",

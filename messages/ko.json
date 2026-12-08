@@ -2120,6 +2120,11 @@
     "browserNotifications": {
       "title": "브라우저 알림",
       "description": "다른 페이지를 보고 있어도 새 고객 메시지마다 데스크톱 알림을 받습니다. 이 기기에 저장됩니다.",
+ "appTitle": "App notifications",
+ "appDescription": "Get an alert in the WA CRM Inbox app for every new customer message, even while you're on another page. Saved to this device.",
+ "appToggleDesc": "Works only while the app is open.",
+ "appStatusOn": "On — the app will alert you about new customer messages.",
+ "appStatusOff": "Turn this on to get alerts in the app when a customer messages.",
       "toggleLabel": "새 고객 메시지 알림 받기",
       "toggleDesc": "브라우저 탭에 앱이 열려 있는 동안에만 작동합니다.",
       "statusGranted": "브라우저에서 허용됨.",

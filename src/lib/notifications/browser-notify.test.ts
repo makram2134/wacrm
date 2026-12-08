@@ -7,10 +7,13 @@ import {
   DEFAULT_NOTIFICATION_LABELS,
   buildNotificationContent,
   conversationHref,
+  getAppBridge,
   getNotificationPermission,
+  isAppBridgeAvailable,
   pickContactDisplayName,
   readBrowserNotifyPref,
   shouldNotifyForMessage,
+  showAppNotification,
   truncateBody,
   viewedConversationFromLocation,
   writeBrowserNotifyPref,
@@ -313,5 +316,56 @@ describe("browser-only helpers without a window", () => {
   it("report unsupported when window lacks Notification", () => {
     vi.stubGlobal("window", {});
     expect(getNotificationPermission()).toBe("unsupported");
+  });
+});
+
+describe("app bridge (WA CRM Inbox WebView)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is absent without a window and without the bridge", () => {
+    expect(typeof window).toBe("undefined");
+    expect(getAppBridge()).toBeNull();
+    expect(isAppBridgeAvailable()).toBe(false);
+    expect(showAppNotification("t", "b", "c1")).toBe(false);
+  });
+
+  it("is absent when window has no WacrmApp", () => {
+    vi.stubGlobal("window", {});
+    expect(getAppBridge()).toBeNull();
+    expect(isAppBridgeAvailable()).toBe(false);
+    expect(showAppNotification("t", "b", "c1")).toBe(false);
+  });
+
+  it("is absent when WacrmApp lacks showNotification", () => {
+    vi.stubGlobal("window", { WacrmApp: {} });
+    expect(getAppBridge()).toBeNull();
+    expect(isAppBridgeAvailable()).toBe(false);
+  });
+
+  it("calls the bridge with title, body and conversation id", () => {
+    const calls: Array<[string, string, string]> = [];
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: (t: string, b: string, c: string) => {
+          calls.push([t, b, c]);
+        },
+      },
+    });
+    expect(isAppBridgeAvailable()).toBe(true);
+    expect(showAppNotification("Ali", "Hi there", "c1")).toBe(true);
+    expect(calls).toEqual([["Ali", "Hi there", "c1"]]);
+  });
+
+  it("returns false when the bridge throws", () => {
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: () => {
+          throw new Error("bridge down");
+        },
+      },
+    });
+    expect(showAppNotification("t", "b", "c1")).toBe(false);
   });
 });
