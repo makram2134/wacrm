@@ -100,13 +100,13 @@ export const NODE_META: Record<
   start: {
     slugSeed: 'Start',
     icon: PlayCircle,
-    color: 'text-emerald-400',
+    color: 'text-emerald-600',
     category: 'flow',
   },
   send_message: {
     slugSeed: 'Send message',
     icon: MessageCircle,
-    color: 'text-sky-400',
+    color: 'text-sky-600',
     category: 'messaging',
   },
   send_buttons: {
@@ -118,37 +118,37 @@ export const NODE_META: Record<
   send_list: {
     slugSeed: 'Send list',
     icon: ListPlus,
-    color: 'text-indigo-400',
+    color: 'text-blue-600',
     category: 'messaging',
   },
   send_media: {
     slugSeed: 'Send media',
     icon: Paperclip,
-    color: 'text-cyan-400',
+    color: 'text-cyan-600',
     category: 'messaging',
   },
   collect_input: {
     slugSeed: 'Collect input',
     icon: Inbox,
-    color: 'text-teal-400',
+    color: 'text-teal-600',
     category: 'logic',
   },
   condition: {
     slugSeed: 'If / else',
     icon: GitFork,
-    color: 'text-fuchsia-400',
+    color: 'text-orange-600',
     category: 'logic',
   },
   set_tag: {
     slugSeed: 'Tag contact',
     icon: Tag,
-    color: 'text-pink-400',
+    color: 'text-[#008069]',
     category: 'logic',
   },
   handoff: {
     slugSeed: 'Handoff to agent',
     icon: UserPlus,
-    color: 'text-amber-400',
+    color: 'text-amber-600',
     category: 'flow',
   },
   end: {
@@ -188,9 +188,9 @@ export function groupNodeTypesByCategory(
 
 const NODE_HUE: Record<NodeType, { l: number; c: number; h: number }> = {
   start: { l: 0.62, c: 0.13, h: 162 }, // emerald — the start, echoes WhatsApp green
-  send_message: { l: 0.6, c: 0.18, h: 293 }, // violet — the workhorse
+  send_message: { l: 0.6, c: 0.18, h: 155 }, // WhatsApp green — the workhorse
   send_buttons: { l: 0.62, c: 0.16, h: 254 }, // cobalt
-  send_list: { l: 0.62, c: 0.15, h: 277 }, // indigo
+  send_list: { l: 0.62, c: 0.15, h: 200 }, // blue
   send_media: { l: 0.65, c: 0.12, h: 210 }, // sky
   collect_input: { l: 0.65, c: 0.1, h: 185 }, // teal — capture
   condition: { l: 0.72, c: 0.15, h: 65 }, // amber — a fork in the road

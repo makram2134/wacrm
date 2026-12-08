@@ -110,8 +110,12 @@ export function AiChatbotToggle() {
   return (
     <div
       className={cn(
-        "flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium",
-        isActive ? "text-primary" : "text-muted-foreground",
+        // WhatsApp-style pill (see reference inbox): light-green when
+        // the bot is on, neutral grey when off; smooth transitions.
+        "flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors duration-150",
+        isActive
+          ? "border-primary/30 bg-primary/10 text-[#008069]"
+          : "border-border bg-muted/60 text-muted-foreground",
       )}
     >
       <button

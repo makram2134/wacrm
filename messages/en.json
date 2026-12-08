@@ -605,7 +605,10 @@
       "downloadFailed": "Couldn't download the attachment",
       "viewImage": "View image",
       "expandVideo": "Expand video",
-      "imageAlt": "Shared image"
+      "imageAlt": "Shared image",
+      "playVoice": "Play voice message",
+      "pauseVoice": "Pause voice message",
+      "voiceSpeed": "Playback speed"
     },
     "mediaViewer": {
       "counter": "{index} of {total}",
@@ -664,6 +667,10 @@
     },
     "sidebar": {
       "contactInfo": "Contact info",
+      "about": "About",
+      "viewAll": "View all",
+      "call": "Call",
+      "more": "More",
       "tags": "Tags",
       "notes": "Notes",
       "deals": "Deals",
@@ -704,7 +711,8 @@
       "tookOver": "You’ve taken over this chat.",
       "resumed": "AI resumed.",
       "updateError": "Couldn’t update the AI assistant.",
-      "networkError": "Couldn’t reach the server."
+      "networkError": "Couldn’t reach the server.",
+      "draftHint": "Tap the ✨ to draft a reply"
     },
     "snooze": {
       "allSnoozed": "All chats are snoozed",
@@ -2349,7 +2357,7 @@
     },
     "appearance": {
       "title": "Appearance",
-      "description": "Set the mode and accent colour used across the app. Saved to this device — try it, it changes live.",
+      "description": "The app uses the WhatsApp light theme — white surfaces with WhatsApp green accents. Saved to this device.",
       "mode": "Mode",
       "colorMode": "Color mode",
       "useMode": "Use {mode} mode",
@@ -2381,6 +2389,10 @@
         "rose": {
           "name": "Rose",
           "tagline": "Bold and modern — D2C, creator-economy, lifestyle."
+        },
+        "whatsapp": {
+          "name": "WhatsApp",
+          "tagline": "White surfaces with WhatsApp green — the only theme."
         }
       }
     },

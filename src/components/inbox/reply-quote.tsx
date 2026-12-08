@@ -33,19 +33,19 @@ export function ReplyQuote({
     <div
       className={cn(
         "flex items-start gap-2 border-l-2 px-2 py-1",
-        onPrimary ? "border-primary-foreground/50" : "border-primary",
+        onPrimary ? "border-[#008069]" : "border-[#00A884]",
         isChip
-          ? "rounded-md bg-muted/80"
+          ? "rounded-md bg-[#F0F2F5]"
           : onPrimary
-            ? "mb-1.5 rounded-md bg-primary-foreground/15"
-            : "mb-1.5 rounded-md bg-background/20",
+            ? "mb-1.5 rounded-md bg-black/5"
+            : "mb-1.5 rounded-md bg-[#F0F2F5]",
       )}
     >
       <div className="min-w-0 flex-1 overflow-hidden">
         <div
           className={cn(
             "truncate text-[11px] font-medium",
-            onPrimary ? "text-primary-foreground" : "text-primary",
+            onPrimary ? "text-[#008069]" : "text-[#008069]",
           )}
         >
           {authorLabel}
@@ -57,7 +57,7 @@ export function ReplyQuote({
          *  layout wider, shoving the contact sidebar off-screen.
          *  `break-words` also wraps long URLs that have no whitespace
          *  to break on. Issue #165. */}
-        <div className="whitespace-pre-wrap break-words text-xs text-foreground/80">
+        <div className="whitespace-pre-wrap break-words text-xs text-[#111B21]/80">
           {preview}
         </div>
       </div>
@@ -66,7 +66,7 @@ export function ReplyQuote({
           type="button"
           onClick={onDismiss}
           aria-label={t("cancelReply")}
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#667781] hover:bg-[#E9EDEF] hover:text-[#111B21]"
         >
           <X className="h-3.5 w-3.5" />
         </button>

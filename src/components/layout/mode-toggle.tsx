@@ -14,6 +14,12 @@ import { useTranslations } from "next-intl";
  * the destination so screen-reader users hear what the click does.
  *
  * 40×40 hit target to match the header's other touch controls.
+ *
+ * RETAINED BUT UNUSED (redesign, 2026-12-08): the app is locked to
+ * WhatsApp light and the toggle was removed from the header. The
+ * file stays in place because the snapshot push cannot delete files
+ * and the i18n tests still render it; dark mode resolves to the
+ * same light surfaces in globals.css either way.
  */
 export function ModeToggle({ className }: { className?: string }) {
   const t = useTranslations("ModeToggle");

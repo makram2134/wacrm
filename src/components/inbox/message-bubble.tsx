@@ -1,6 +1,7 @@
 "use client";
 
 import { cn } from "@/lib/utils";
+import { WA_BUBBLE_IN_CLASSES, WA_BUBBLE_OUT_CLASSES } from "./wa-theme";
 import type {
   Message,
   MessageReaction,
@@ -42,6 +43,10 @@ import { useTranslations } from "next-intl";
 
 interface MessageBubbleProps {
   message: Message;
+  /** Contact avatar shown beside a voice-note waveform. */
+  avatarUrl?: string | null;
+  /** Initial shown when the contact has no avatar image. */
+  avatarLabel?: string;
   template?: MessageTemplate | null;
   /** Pre-computed quote info for messages that reply to another. */
   reply?: { authorLabel: string; preview: string } | null;
@@ -144,13 +149,13 @@ function StatusIcon({
 }) {
   switch (status) {
     case "sending":
-      return <Clock className="h-3 w-3 text-muted-foreground" />;
+      return <Clock className="h-3 w-3 text-[#8696A0]" />;
     case "sent":
-      return <Check className="h-3 w-3 text-muted-foreground" />;
+      return <Check className="h-3 w-3 text-[#8696A0]" />;
     case "delivered":
-      return <CheckCheck className="h-3 w-3 text-muted-foreground" />;
+      return <CheckCheck className="h-3 w-3 text-[#8696A0]" />;
     case "read":
-      return <CheckCheck className="h-3 w-3 text-blue-400" />;
+      return <CheckCheck className="h-3 w-3 text-[#53BDEB]" />;
     case "failed":
       return (
         <span className="inline-flex" title={title ?? undefined}>
@@ -168,6 +173,8 @@ function MessageContent({
   t,
   isAgent,
   onOpenMedia,
+  avatarUrl,
+  avatarLabel,
 }: {
   message: Message;
   template: MessageTemplate | null;
@@ -175,6 +182,8 @@ function MessageContent({
   /** Outbound bubbles sit on the primary fill — badges must invert. */
   isAgent: boolean;
   onOpenMedia?: (messageId: string) => void;
+  avatarUrl?: string | null;
+  avatarLabel?: string;
 }) {
   // Passed to the media bubbles as a no-arg callback; `undefined` when the
   // parent wired up no viewer, which is what makes them non-clickable.
@@ -224,7 +233,13 @@ function MessageContent({
       return (
         <div>
           {message.media_url ? (
-            <MediaAudioBubble message={message} t={t} />
+            <MediaAudioBubble
+              message={message}
+              t={t}
+              avatarUrl={avatarUrl}
+              avatarLabel={avatarLabel}
+              isOutgoing={isAgent}
+            />
           ) : (
             <MediaUnavailable label={t("audio")} t={t} />
           )}
@@ -252,8 +267,8 @@ function MessageContent({
             className={cn(
               "mb-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium",
               isAgent
-                ? "bg-primary-foreground/20 text-primary-foreground"
-                : "bg-primary/20 text-primary",
+                ? "bg-[#008069]/15 text-[#008069]"
+                : "bg-[#00A884]/10 text-[#008069]",
             )}
           >
             <LayoutTemplate className="h-3 w-3" />
@@ -277,7 +292,7 @@ function MessageContent({
             <p
               className={cn(
                 "mt-1 break-words text-[11px]",
-                isAgent ? "text-primary-foreground/70" : "text-muted-foreground",
+                isAgent ? "text-[#667781]" : "text-[#667781]",
               )}
             >
               {view.footer}
@@ -287,7 +302,7 @@ function MessageContent({
             <div
               className={cn(
                 "mt-2 flex flex-col border-t",
-                isAgent ? "border-primary-foreground/20" : "border-border",
+                isAgent ? "border-[#111B21]/10" : "border-[#E9EDEF]",
               )}
             >
               {view.buttons.map((button, i) => {
@@ -298,8 +313,8 @@ function MessageContent({
                     className={cn(
                       "flex items-center justify-center gap-1.5 border-t py-1.5 text-sm font-medium first:border-t-0",
                       isAgent
-                        ? "border-primary-foreground/20 text-primary-foreground"
-                        : "border-border text-primary",
+                        ? "border-[#111B21]/10 text-[#008069]"
+                        : "border-[#E9EDEF] text-[#008069]",
                     )}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -316,7 +331,7 @@ function MessageContent({
     case "location":
       return (
         <div className="flex items-center gap-2 text-sm">
-          <MapPin className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <MapPin className="h-4 w-4 shrink-0 text-[#667781]" />
           <span>{message.content_text || t("locationShared")}</span>
         </div>
       );
@@ -337,7 +352,7 @@ function MessageContent({
       if (message.sender_type === "customer") {
         return (
           <div className="flex flex-col gap-0.5">
-            <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+            <span className="inline-flex items-center gap-1 text-[10px] font-medium uppercase tracking-wide text-[#667781]">
               <CornerDownLeft className="h-3 w-3" />
               {t("buttonReply")}
             </span>
@@ -374,6 +389,8 @@ function MessageContent({
 
 export function MessageBubble({
   message,
+  avatarUrl,
+  avatarLabel,
   template = null,
   reply,
   reactions,
@@ -397,10 +414,8 @@ export function MessageBubble({
     >
       <div
         className={cn(
-          "relative rounded-2xl px-3 py-2",
-          isAgent
-            ? "rounded-br-md bg-primary text-primary-foreground"
-            : "rounded-bl-md bg-muted text-foreground",
+          "relative px-3 py-2 text-[#111B21]",
+          isAgent ? WA_BUBBLE_OUT_CLASSES : WA_BUBBLE_IN_CLASSES,
         )}
       >
         {reply && (
@@ -416,6 +431,8 @@ export function MessageBubble({
           t={t}
           isAgent={isAgent}
           onOpenMedia={onOpenMedia}
+          avatarUrl={avatarUrl}
+          avatarLabel={avatarLabel}
         />
         <div
           className={cn(
@@ -429,7 +446,7 @@ export function MessageBubble({
               glance. */}
           {message.ai_generated && (
             <span
-              className="inline-flex items-center gap-0.5 rounded-full bg-primary-foreground/20 px-1.5 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-primary-foreground"
+              className="inline-flex items-center gap-0.5 rounded-full bg-[#008069]/15 px-1.5 py-px text-[9px] font-semibold uppercase leading-none tracking-wide text-[#008069]"
               title={t("aiBadgeTitle")}
             >
               <Sparkles className="h-2.5 w-2.5" />
@@ -443,7 +460,7 @@ export function MessageBubble({
               // timestamp must read against that (not the neutral
               // foreground) — otherwise it goes low-contrast in light
               // mode. Inbound bubbles use the muted surface.
-              isAgent ? "text-primary-foreground/70" : "text-muted-foreground",
+              isAgent ? "text-[#667781]" : "text-[#667781]",
             )}
           >
             {time}

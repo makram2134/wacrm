@@ -124,7 +124,7 @@ export default function TvPage() {
                 <CardTitle className="text-2xl font-medium">
                   {card.label}
                 </CardTitle>
-                <card.icon className="h-8 w-8 text-muted-foreground" />
+                <card.icon className="h-8 w-8 text-[#00A884]" />
               </CardHeader>
               <CardContent>
                 <div className="text-7xl font-bold tabular-nums">

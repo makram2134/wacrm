@@ -16,7 +16,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { ModeToggle } from "@/components/layout/mode-toggle";
 import { AiChatbotToggle } from "@/components/layout/ai-chatbot-toggle";
 
 const pageTitles: Record<string, string> = {
@@ -76,7 +75,6 @@ export function Header({ onOpenSidebar }: HeaderProps) {
 
       <div className="flex items-center gap-1 sm:gap-2">
         <AiChatbotToggle />
-        <ModeToggle />
 
         <DropdownMenu>
         <DropdownMenuTrigger

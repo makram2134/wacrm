@@ -51,7 +51,7 @@ export function ActivityFeed({ items, loading }: ActivityFeedProps) {
     i === 0 || totalLoaded > PAGE_SIZES[i - 1]
 
   return (
-    <section className="overflow-hidden rounded-xl bg-card ring-1 ring-foreground/10">
+    <section className="overflow-hidden rounded-xl border border-[#E9EDEF] bg-card shadow-sm">
       <header className="flex items-center justify-between border-b border-border px-5 py-4">
         <h2 className="text-base font-medium text-foreground">{t('title')}</h2>
         <Link

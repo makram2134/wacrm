@@ -10,10 +10,10 @@ import type { Order, OrderStatus } from "@/lib/orders/types";
 import { formatOrderTotal } from "@/lib/orders/format";
 
 const STATUS_BADGE: Record<OrderStatus, string> = {
-  order_placed: "bg-sky-500/15 text-sky-500",
-  payment_done: "bg-amber-500/15 text-amber-500",
-  delivered: "bg-green-500/15 text-green-500",
-  cancelled: "bg-muted text-muted-foreground",
+  order_placed: "bg-[#53BDEB]/10 text-sky-700",
+  payment_done: "bg-amber-500/10 text-amber-700",
+  delivered: "bg-[#E7F8F3] text-[#008069]",
+  cancelled: "bg-red-500/10 text-red-600",
 };
 
 interface OrderCardProps {

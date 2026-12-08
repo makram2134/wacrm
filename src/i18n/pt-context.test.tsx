@@ -110,18 +110,19 @@ describe('Portuguese messages in their UI context', () => {
     }
   );
 
-  it('renders localized theme names, descriptions and accessible mode labels', () => {
+  it('renders only the WhatsApp theme, with no mode picker', () => {
     const html = renderToStaticMarkup(
       <NextIntlClientProvider locale="pt" messages={messages} timeZone="UTC">
         <AppearancePanel />
       </NextIntlClientProvider>
     );
-    expect(html).toContain('aria-label="Usar o modo claro"');
-    expect(html).toContain('aria-label="Usar o modo escuro"');
-    expect(html).toContain('Usar o tema Azul-cobalto');
+    expect(html).toContain('Usar o tema WhatsApp');
     expect(html).toContain(
-      'O padrão — transmite confiança com um toque descontraído.'
+      'Superfícies brancas com verde WhatsApp — o único tema.'
     );
+    expect(html).not.toContain('Usar o modo claro');
+    expect(html).not.toContain('Usar o modo escuro');
+    expect(html).not.toContain('Usar o tema Azul-cobalto');
     expect(html).not.toMatch(/Growth-coded|product-y|Use light|Use dark/);
   });
 

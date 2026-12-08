@@ -84,7 +84,7 @@ export default function ScheduledPage() {
       {loading ? (
         <Loader2 className="text-primary h-5 w-5 animate-spin" />
       ) : error ? (
-        <p className="text-sm text-red-400">{error}</p>
+        <p className="text-sm text-red-600">{error}</p>
       ) : broadcasts.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t('noScheduledYet')}</p>
       ) : (

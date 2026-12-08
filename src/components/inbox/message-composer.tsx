@@ -50,6 +50,7 @@ import {
 } from "@/lib/storage/upload-media";
 import { isAppBridgeAvailable } from "@/lib/notifications/browser-notify";
 import { ReplyQuote } from "./reply-quote";
+import { VoiceMessagePlayer } from "./voice-message-player";
 import { useTranslations } from "next-intl";
 import {
   InteractiveBuilder,
@@ -830,7 +831,7 @@ export function MessageComposer({
   // ---- Render --------------------------------------------------------
 
   return (
-    <div className="border-t border-border bg-card p-3">
+    <div className="border-t border-[#E9EDEF] bg-white p-3">
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
@@ -842,13 +843,13 @@ export function MessageComposer({
       )}
       {sessionExpired && (
         <div className="mb-2 flex items-center justify-between rounded-lg bg-amber-500/10 px-3 py-2">
-          <p className="text-xs text-amber-400">
+          <p className="text-xs text-amber-600">
             {t("sessionExpiredHint")}
           </p>
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 text-xs text-amber-400 hover:text-amber-300"
+            className="h-7 text-xs text-amber-600 hover:text-amber-700"
             onClick={onOpenTemplates}
           >
             <LayoutTemplate className="mr-1 h-3 w-3" />
@@ -892,10 +893,10 @@ export function MessageComposer({
       {/* AI summary panel — for the agent only. Sits inside the thread
           above the composer; it is never sent to the customer. */}
       {(summarizing || summary !== null || summaryError !== null) && (
-        <div className="mb-2 rounded-xl border border-border bg-muted/40 p-3">
+        <div className="mb-2 rounded-xl border border-[#E9EDEF] bg-[#F0F2F5] p-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-              <ScrollText className="h-3.5 w-3.5 text-primary" />
+            <p className="flex items-center gap-1.5 text-xs font-medium text-[#111B21]">
+              <ScrollText className="h-3.5 w-3.5 text-[#008069]" />
               {t("summaryTitle")}
             </p>
             <button
@@ -906,26 +907,26 @@ export function MessageComposer({
               }}
               aria-label={t("summaryClose")}
               title={t("summaryClose")}
-              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              className="rounded p-1 text-[#667781] hover:bg-[#E9EDEF] hover:text-[#111B21]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
           {summarizing ? (
-            <p className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
+            <p className="mt-2 flex items-center gap-2 text-sm text-[#667781]">
               <Loader2 className="h-4 w-4 animate-spin" />
               {t("summaryLoading")}
             </p>
           ) : summaryError !== null ? (
-            <p className="mt-2 text-sm text-muted-foreground">
+            <p className="mt-2 text-sm text-[#667781]">
               {summaryError}
             </p>
           ) : (
             <>
-              <p className="mt-2 text-sm leading-relaxed text-foreground">
+              <p className="mt-2 text-sm leading-relaxed text-[#111B21]">
                 {summary}
               </p>
-              <p className="mt-2 text-[11px] text-muted-foreground">
+              <p className="mt-2 text-[11px] text-[#667781]">
                 {t("summaryOnlyYou")}
               </p>
             </>
@@ -945,22 +946,35 @@ export function MessageComposer({
         />
       ) : recording ? (
         // Recording bar — replaces the composer while the mic is live.
-        <div className="flex items-center gap-3 rounded-xl border border-border bg-muted px-4 py-2.5">
+        <div className="flex items-center gap-3 rounded-xl border border-[#E9EDEF] bg-[#F0F2F5] px-4 py-2.5">
           <span className="flex h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-500" />
-          <span className="flex-1 text-sm text-foreground">
+          {/* Live waveform animation while recording. */}
+          <span className="flex h-5 shrink-0 items-center gap-0.5" aria-hidden>
+            {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+              <span
+                key={i}
+                className="w-0.5 animate-pulse rounded-full bg-[#00A884]"
+                style={{
+                  height: `${8 + ((i * 7) % 12)}px`,
+                  animationDelay: `${i * 130}ms`,
+                }}
+              />
+            ))}
+          </span>
+          <span className="flex-1 text-sm text-[#111B21]">
             {t("recording", { current: formatDuration(recordSeconds), max: formatDuration(MAX_RECORDING_SECONDS) })}
           </span>
           <button
             type="button"
             onClick={cancelRecording}
-            className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-card hover:text-foreground"
+            className="rounded-md px-2 py-1 text-xs text-[#667781] hover:bg-white hover:text-[#111B21]"
           >
             {t("cancel")}
           </button>
           <Button
             size="sm"
             onClick={stopRecording}
-            className="h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90"
+            className="h-9 w-9 shrink-0 bg-[#00A884] p-0 hover:bg-[#008069]"
             title={t("stopAndAttach")}
           >
             <Square className="h-4 w-4" />
@@ -983,15 +997,15 @@ export function MessageComposer({
                     ? undefined
                     : t("attachMedia")
               }
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-[#667781] hover:text-[#111B21] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {busy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
-                <Paperclip className="h-4 w-4" />
+                <Paperclip className="h-[18px] w-[18px]" />
               )}
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="border-border bg-popover">
+            <DropdownMenuContent align="start" className="border-[#E9EDEF] bg-white">
               <DropdownMenuItem onClick={() => imageInputRef.current?.click()}>
                 <ImageIcon className="mr-2 h-4 w-4" />
                 {t("photo")}
@@ -1023,11 +1037,11 @@ export function MessageComposer({
                     ? undefined
                     : t("moreActions")
               }
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-[#667781] hover:text-[#111B21] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-[18px] w-[18px]" />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="border-border bg-popover">
+            <DropdownMenuContent align="start" className="border-[#E9EDEF] bg-white">
               <DropdownMenuItem onClick={() => openInteractiveBuilder()}>
                 <MessageSquareDashed className="mr-2 h-4 w-4" />
                 {t("interactiveMessage")}
@@ -1045,10 +1059,10 @@ export function MessageComposer({
             canAct={!readOnly}
             gateReason={tGate("reasons.sendMessages")}
             title={readOnly ? undefined : t("sendTemplate")}
-            className="h-9 w-9 shrink-0 p-0 text-muted-foreground hover:text-foreground"
+            className="h-9 w-9 shrink-0 p-0 text-[#667781] hover:text-[#111B21]"
             onClick={onOpenTemplates}
           >
-            <LayoutTemplate className="h-4 w-4" />
+            <LayoutTemplate className="h-[18px] w-[18px]" />
           </GatedButton>
 
           <GatedButton
@@ -1058,13 +1072,13 @@ export function MessageComposer({
             gateReason={tGate("reasons.sendMessages")}
             disabled={drafting}
             title={readOnly ? undefined : t("draftWithAI")}
-            className="h-9 w-9 shrink-0 p-0 text-muted-foreground hover:text-primary"
+            className="h-9 w-9 shrink-0 p-0 text-[#667781] hover:text-[#008069]"
             onClick={handleDraft}
           >
             {drafting ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <Sparkles className="h-4 w-4" />
+              <Sparkles className="h-[18px] w-[18px]" />
             )}
           </GatedButton>
 
@@ -1082,13 +1096,13 @@ export function MessageComposer({
             aria-pressed={sendAsVoice}
             onClick={handleToggleSendAsVoice}
             className={cn(
-              "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50",
+              "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 hover:text-[#008069] disabled:cursor-not-allowed disabled:opacity-50",
               sendAsVoice
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground",
+                ? "bg-[#00A884]/10 text-[#008069]"
+                : "text-[#667781]",
             )}
           >
-            <AudioLines className="h-4 w-4" />
+            <AudioLines className="h-[18px] w-[18px]" />
           </button>
 
           {/* AI summary — one paragraph about this chat, for the agent
@@ -1101,12 +1115,12 @@ export function MessageComposer({
             title={t("summary")}
             aria-label={t("summary")}
             onClick={handleSummary}
-            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-muted-foreground hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 text-[#667781] hover:text-[#008069] disabled:cursor-not-allowed disabled:opacity-50"
           >
             {summarizing ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <ScrollText className="h-4 w-4" />
+              <ScrollText className="h-[18px] w-[18px]" />
             )}
           </button>
           </div>
@@ -1130,7 +1144,7 @@ export function MessageComposer({
             // The placeholder text also surfaces the read-only state.
             title={readOnly ? t("readOnlyTitle") : undefined}
             className={cn(
-              "order-1 min-w-0 flex-1 resize-none rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50 sm:order-2",
+              "order-1 min-w-0 flex-1 resize-none rounded-3xl border border-transparent bg-[#F0F2F5] px-4 py-2.5 text-sm text-[#111B21] placeholder:text-[#667781] outline-none transition-colors focus:border-[#00A884]/40 sm:order-2",
               (sessionExpired || readOnly) && "cursor-not-allowed opacity-50"
             )}
           />
@@ -1150,9 +1164,9 @@ export function MessageComposer({
               onContextMenu={(e) => e.preventDefault()}
               title={readOnly ? t("readOnlyTitle") : t("voiceNote")}
               aria-label={t("voiceNote")}
-              className="order-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary p-0 text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40 sm:order-3"
+              className="order-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#00A884] p-0 text-white hover:bg-[#008069] disabled:cursor-not-allowed disabled:opacity-40 sm:order-3"
             >
-              <Mic className="h-4 w-4" />
+              <Mic className="h-[18px] w-[18px]" />
             </button>
           ) : (
             <GatedButton
@@ -1165,9 +1179,9 @@ export function MessageComposer({
               // GatedButton puts className on the inner button, which
               // can't order the span (it used to land on the left).
               wrapperClassName="order-1 shrink-0 sm:order-3"
-              className="h-9 w-9 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40"
+              className="h-9 w-9 bg-[#00A884] p-0 hover:bg-[#008069] disabled:opacity-40"
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-[18px] w-[18px]" />
             </GatedButton>
           )}
         </div>
@@ -1177,7 +1191,7 @@ export function MessageComposer({
           `items-end` buttons below the textarea. Indented to line up
           under the textarea left edge. */}
       {!draft && !recording && (
-        <p className="mt-1 pl-1 text-[10px] text-muted-foreground sm:pl-[5.5rem]">
+        <p className="mt-1 pl-1 text-[10px] text-[#667781] sm:pl-[5.5rem]">
           {t("draftHint")}
         </p>
       )}
@@ -1186,7 +1200,7 @@ export function MessageComposer({
           provider is configured this says so plainly instead of
           letting the agent believe the reply will go out spoken. */}
       {sendAsVoice && !draft && !recording && (
-        <p className="mt-1 pl-1 text-[10px] text-amber-400 sm:pl-[5.5rem]">
+        <p className="mt-1 pl-1 text-[10px] text-amber-600 sm:pl-[5.5rem]">
           {ttsAvailable === false ? t("ttsNotConfigured") : t("sendAsVoiceHint")}
         </p>
       )}
@@ -1199,7 +1213,7 @@ export function MessageComposer({
           className={cn(
             "mt-1 pl-1 text-[10px] sm:pl-[5.5rem]",
             draftVoiceNote === "unheard"
-              ? "text-amber-400"
+              ? "text-amber-600"
               : "text-muted-foreground",
           )}
         >
@@ -1234,7 +1248,7 @@ export function MessageComposer({
               )}
               {t("saveAsQuickReply")}
             </Button>
-            <Button onClick={sendInteractive}>
+            <Button onClick={sendInteractive} className="bg-[#00A884] text-white hover:bg-[#008069]">
               <Send className="mr-1 h-4 w-4" />
               {t("send")}
             </Button>
@@ -1277,7 +1291,7 @@ function MediaDraftPreview({
 }) {
   const tGate = useTranslations("GatedButton");
   return (
-    <div className="rounded-xl border border-border bg-muted/40 p-3">
+    <div className="rounded-xl border border-[#E9EDEF] bg-[#F0F2F5] p-3">
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
           {draft.kind === "image" && (
@@ -1292,11 +1306,11 @@ function MediaDraftPreview({
             <video src={draft.mediaUrl} controls className="max-h-40 rounded-lg" />
           )}
           {draft.kind === "audio" && (
-            <audio src={draft.mediaUrl} controls className="w-full" />
+            <VoiceMessagePlayer src={draft.mediaUrl} compact />
           )}
           {draft.kind === "document" && (
-            <div className="flex items-center gap-2 text-sm text-foreground">
-              <FileText className="h-5 w-5 shrink-0 text-muted-foreground" />
+            <div className="flex items-center gap-2 text-sm text-[#111B21]">
+              <FileText className="h-5 w-5 shrink-0 text-[#667781]" />
               <span className="truncate">{draft.filename}</span>
             </div>
           )}
@@ -1324,7 +1338,7 @@ function MediaDraftPreview({
               }
             }}
             placeholder={t("addCaption")}
-            className="flex-1 rounded-xl border border-border bg-muted px-4 py-2.5 text-sm text-foreground placeholder-muted-foreground outline-none transition-colors focus:border-primary/50"
+            className="flex-1 rounded-full border border-[#E9EDEF] bg-white px-4 py-2.5 text-sm text-[#111B21] placeholder:text-[#667781] outline-none transition-colors focus:border-[#00A884]/40"
           />
         )}
         <GatedButton
@@ -1336,9 +1350,9 @@ function MediaDraftPreview({
           // `ml-auto` (audio has no caption input) belongs on the wrapper
           // span — the inner button can't push the span right.
           wrapperClassName={cn("shrink-0", draft.kind === "audio" && "ml-auto")}
-          className="h-9 w-9 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40"
+          className="h-9 w-9 bg-[#00A884] p-0 hover:bg-[#008069] disabled:opacity-40"
         >
-          <Send className="h-4 w-4" />
+          <Send className="h-[18px] w-[18px]" />
         </GatedButton>
       </div>
     </div>

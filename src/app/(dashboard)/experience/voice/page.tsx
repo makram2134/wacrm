@@ -319,7 +319,7 @@ export default function VoiceSettingsPage() {
                   className={
                     ttsStatus.configured
                       ? "text-sm text-foreground"
-                      : "text-sm text-amber-400"
+                      : "text-sm text-amber-600"
                   }
                 >
                   {ttsStatus.message}

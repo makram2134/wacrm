@@ -6,11 +6,11 @@
  * theme tokens into. This module only carries the metadata the UI
  * (settings picker, no-flash boot script) needs.
  *
- * Adding a new theme is a two-step change:
- *   1. Append the new `html[data-theme="<id>"]` block in globals.css
- *      with every token from an existing theme (use violet as the
- *      shape reference).
- *   2. Add an entry below. The order here drives the picker grid.
+ * LOCKED to WhatsApp light (redesign, 2026-12-08): every accent
+ * block in globals.css resolves to the same WhatsApp-green tokens,
+ * and dark mode resolves to the same light surfaces. The ids below
+ * stay registered (other code and tests reference THEME_IDS /
+ * MODES) — only the resolved colors changed.
  */
 
 export const THEME_IDS = [
@@ -34,11 +34,11 @@ export const STORAGE_KEY = "wacrm.theme";
  * The CSS variables live in `src/app/globals.css` under
  * `html[data-mode="..."]` blocks (neutral surfaces only). Applied
  * at runtime via `document.documentElement.dataset.mode`. Light is
- * the default (warm off-white Neumorphic theme); dark stays
- * selectable for anyone who prefers it.
+ * the default; dark is LOCKED to the same light surfaces (redesign,
+ * 2026-12-08), so the app always renders WhatsApp light.
  *
  * Persisted under its own localStorage key so it composes freely
- * with the accent choice (you can run Violet-light or Violet-dark).
+ * with the accent choice.
  */
 export const MODES = ["light", "dark"] as const;
 
@@ -72,37 +72,42 @@ export const THEMES: ReadonlyArray<ThemeMeta> = [
     id: "violet",
     name: "Violet",
     tagline: "The default — confident, slightly playful.",
-    swatch: "oklch(0.526 0.247 293)",
+    // Locked: resolves to WhatsApp green (see globals.css).
+    swatch: "#00a884",
   },
   {
     id: "emerald",
     name: "Emerald",
     tagline: "Growth-coded, nods at messaging without copying WhatsApp green.",
-    swatch: "oklch(0.62 0.16 162)",
+    // Locked: resolves to WhatsApp green (see globals.css).
+    swatch: "#00a884",
   },
   {
     id: "cobalt",
     name: "Cobalt",
     tagline: "Clean B2B-SaaS blue — calm and product-y.",
-    swatch: "oklch(0.585 0.2 254)",
+    // Locked: resolves to WhatsApp green (see globals.css).
+    swatch: "#00a884",
   },
   {
     id: "amber",
     name: "Amber",
     tagline: "Warm and friendly — feels good for SMB teams.",
-    swatch: "oklch(0.745 0.16 65)",
+    // Locked: resolves to WhatsApp green (see globals.css).
+    swatch: "#00a884",
   },
   {
     id: "rose",
     name: "Rose",
     tagline: "Bold and modern — D2C, creator-economy, lifestyle.",
-    swatch: "oklch(0.645 0.22 16)",
+    // Locked: resolves to WhatsApp green (see globals.css).
+    swatch: "#00a884",
   },
   {
     id: "whatsapp",
     name: "WhatsApp",
-    tagline: "Warm green, WhatsApp-style — the default for the soft UI.",
-    swatch: "oklch(0.72 0.17 155)",
+    tagline: "White surfaces with WhatsApp green — the only theme.",
+    swatch: "#00a884",
   },
 ];
 

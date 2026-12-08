@@ -136,7 +136,7 @@ export function AiToggleSwitch({
       className="inline-flex cursor-pointer items-center gap-1.5"
       title={on ? t("aiToggleOn") : t("aiToggleOff")}
     >
-      <span className="hidden text-xs font-medium text-muted-foreground sm:inline">
+      <span className="hidden text-xs font-medium text-[#667781] sm:inline">
         {t("aiToggleLabel")}
       </span>
       <Switch
@@ -144,6 +144,7 @@ export function AiToggleSwitch({
         disabled={busy}
         onCheckedChange={(next) => void flip(next)}
         aria-label={t("aiToggleLabel")}
+        className="data-[checked]:bg-[#00A884] data-[unchecked]:bg-[#D9DDE0]"
       />
     </label>
   );

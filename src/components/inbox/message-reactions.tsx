@@ -31,8 +31,8 @@ export function MessageReactions({
           className={cn(
             "inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[11px] leading-none transition-colors",
             g.byBusiness
-              ? "border-primary/60 bg-primary/15 text-primary hover:bg-primary/25"
-              : "border-border bg-muted/80 text-foreground hover:bg-muted",
+              ? "border-[#00A884]/60 bg-[#00A884]/10 text-[#008069] hover:bg-[#00A884]/20"
+              : "border-[#E9EDEF] bg-white text-[#111B21] shadow-sm hover:bg-[#F5F6F6]",
           )}
         >
           <span className="text-sm leading-none">{g.emoji}</span>

@@ -62,142 +62,151 @@
 }
 
 /* ============================================================
- * THEMING — two orthogonal dimensions
+ * THEMING — LOCKED to WhatsApp light (redesign, 2026-12-08)
  *
  *   1. MODE   (light / dark)  → neutral surfaces. Selected with
- *      `document.documentElement.dataset.mode`. Defaults to dark.
+ *      `document.documentElement.dataset.mode`.
  *   2. ACCENT (violet / …)    → the primary color only. Selected
  *      with `document.documentElement.dataset.theme`.
  *
- * The two compose: any accent works in either mode. Neutral
- * tokens (background / card / border / muted / sidebar surfaces /
- * neutral charts / radius) live in the MODE blocks below; accent
- * tokens (--primary*, --ring, --chart-1, --sidebar-primary*,
- * --sidebar-ring) live in the ACCENT blocks. They set disjoint
- * variables, so cascade order between them doesn't matter.
+ * LOCK: both dimensions are neutralized below. Every accent block
+ * resolves to the same WhatsApp-green tokens, and
+ * `html[data-mode="dark"]` resolves to the same light surfaces as
+ * `html[data-mode="light"]` — so whatever a user previously saved
+ * in localStorage, the app renders WhatsApp light. The machinery
+ * (THEME_IDS / MODES / boot script / useTheme) is kept intact so
+ * other code and tests that reference it keep working; only the
+ * resolved values changed.
  *
- * `:root` carries the dark-mode + violet defaults so a visitor
- * renders correctly before JS runs; the boot script in
- * layout.tsx replays the saved mode + accent before first paint.
+ * `:root` carries the WhatsApp light defaults so a visitor renders
+ * correctly before JS runs; the boot script in layout.tsx replays
+ * the saved mode + accent before first paint.
  *
  * The three `--primary-*` extras (hover / soft / soft-2) feed
  * hovered primary buttons and tinted-primary surfaces (sidebar
  * active pill, validation badges).
- *
- * Token shapes come straight from the design handoff at
- * project/Color Themes.html — change one, change the other.
  * ============================================================ */
 
 /* ---- MODE: neutral surfaces ---- */
 
-/* :root carries the NEW defaults — warm light mode + WhatsApp accent —
- * so a visitor renders correctly before JS runs; the boot script in
- * layout.tsx replays the saved mode + accent before first paint.
- * (Previously dark + violet; the warm Neumorphic theme is now the
- * default. Dark mode and the other accents stay selectable.) */
+/* :root carries the WhatsApp light defaults — pure white surfaces,
+ * charcoal text, #E9EDEF borders — so a visitor renders correctly
+ * before JS runs; the boot script in layout.tsx replays the saved
+ * mode + accent before first paint. */
 :root {
-  --background: oklch(0.975 0.012 85);
-  --foreground: oklch(0.22 0.015 85);
-  --card: oklch(1 0.004 85);
-  --card-2: oklch(0.965 0.01 85);
-  --card-foreground: oklch(0.22 0.015 85);
-  --popover: oklch(1 0.004 85);
-  --popover-foreground: oklch(0.22 0.015 85);
-  --secondary: oklch(0.955 0.012 85);
-  --secondary-foreground: oklch(0.25 0.015 85);
-  --muted: oklch(0.95 0.012 85);
-  --muted-foreground: oklch(0.5 0.015 85);
-  --accent: oklch(0.94 0.012 85);
-  --accent-foreground: oklch(0.25 0.015 85);
+  --background: #ffffff;
+  --foreground: #111b21;
+  --card: #ffffff;
+  --card-2: #f0f2f5;
+  --card-foreground: #111b21;
+  --popover: #ffffff;
+  --popover-foreground: #111b21;
+  --secondary: #f0f2f5;
+  --secondary-foreground: #111b21;
+  --muted: #f0f2f5;
+  --muted-foreground: #667781;
+  --accent: #f0f2f5;
+  --accent-foreground: #111b21;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.9 0.012 85);
-  --input: oklch(0.9 0.012 85);
-  --chart-2: oklch(0.6 0.1 160);
-  --chart-3: oklch(0.7 0.06 160);
-  --chart-4: oklch(0.8 0.04 160);
-  --chart-5: oklch(0.87 0.03 160);
+  --border: #e9edef;
+  --input: #e9edef;
+  --chart-2: #25d366;
+  --chart-3: #53bdeb;
+  --chart-4: #8696a0;
+  --chart-5: #d9fdd3;
   --radius: 0.875rem;
-  --sidebar: oklch(0.965 0.01 85);
-  --sidebar-foreground: oklch(0.22 0.015 85);
-  --sidebar-accent: oklch(0.94 0.012 85);
-  --sidebar-accent-foreground: oklch(0.25 0.015 85);
-  --sidebar-border: oklch(0.9 0.012 85);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #111b21;
+  --sidebar-accent: #f0f2f5;
+  --sidebar-accent-foreground: #111b21;
+  --sidebar-border: #e9edef;
   --status-good: #0b7f0b;
   --status-warning: #946100;
   --status-serious: #c2532a;
   --status-critical: #c43232;
-  --primary: oklch(0.72 0.17 155);
-  --primary-foreground: oklch(0.18 0.03 155);
-  --primary-hover: oklch(0.78 0.16 155);
-  --primary-soft: oklch(0.72 0.17 155 / 0.12);
-  --primary-soft-2: oklch(0.72 0.17 155 / 0.22);
-  --ring: oklch(0.72 0.17 155);
-  --chart-1: oklch(0.72 0.17 155);
-  --sidebar-primary: oklch(0.72 0.17 155);
-  --sidebar-primary-foreground: oklch(0.18 0.03 155);
-  --sidebar-ring: oklch(0.72 0.17 155);
+  --primary: #00a884;
+  --primary-foreground: #ffffff;
+  --primary-hover: #008069;
+  --primary-soft: rgb(0 168 132 / 0.12);
+  --primary-soft-2: rgb(0 168 132 / 0.22);
+  --ring: #00a884;
+  --chart-1: #00a884;
+  --sidebar-primary: #00a884;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #00a884;
+  /* WhatsApp palette — Worker B (inbox) contract. */
+  --wa-green: #00a884;
+  --wa-green-dark: #008069;
+  --wa-chat-bg: #efe7dd;
+  --wa-bubble-out: #d9fdd3;
+  --wa-text: #111b21;
+  --wa-text-2: #667781;
+  --wa-border: #e9edef;
+  --wa-tick: #53bdeb;
 }
 
+/* Dark mode is LOCKED to the same light surfaces as light mode:
+ * no dark surfaces anywhere in the app. */
 html[data-mode="dark"] {
-  --background: oklch(0.13 0.01 260);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.18 0.01 260);
-  --card-2: oklch(0.205 0.01 260);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.18 0.01 260);
-  --popover-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.22 0.01 260);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.22 0.01 260);
-  --muted-foreground: oklch(0.65 0.01 260);
-  --accent: oklch(0.22 0.01 260);
-  --accent-foreground: oklch(0.985 0 0);
+  --background: #ffffff;
+  --foreground: #111b21;
+  --card: #ffffff;
+  --card-2: #f0f2f5;
+  --card-foreground: #111b21;
+  --popover: #ffffff;
+  --popover-foreground: #111b21;
+  --secondary: #f0f2f5;
+  --secondary-foreground: #111b21;
+  --muted: #f0f2f5;
+  --muted-foreground: #667781;
+  --accent: #f0f2f5;
+  --accent-foreground: #111b21;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.28 0.01 260);
-  --input: oklch(0.28 0.01 260);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.16 0.01 260);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.22 0.01 260);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(0.28 0.01 260);
-  --status-good: #0ca30c;
-  --status-warning: #fab219;
-  --status-serious: #ec835a;
-  --status-critical: #e05252;
+  --border: #e9edef;
+  --input: #e9edef;
+  --chart-2: #25d366;
+  --chart-3: #53bdeb;
+  --chart-4: #8696a0;
+  --chart-5: #d9fdd3;
+  --radius: 0.875rem;
+  --sidebar: #ffffff;
+  --sidebar-foreground: #111b21;
+  --sidebar-accent: #f0f2f5;
+  --sidebar-accent-foreground: #111b21;
+  --sidebar-border: #e9edef;
+  --status-good: #0b7f0b;
+  --status-warning: #946100;
+  --status-serious: #c2532a;
+  --status-critical: #c43232;
 }
 
 html[data-mode="light"] {
-  --background: oklch(0.975 0.012 85);
-  --foreground: oklch(0.22 0.015 85);
-  --card: oklch(1 0.004 85);
-  --card-2: oklch(0.965 0.01 85);
-  --card-foreground: oklch(0.22 0.015 85);
-  --popover: oklch(1 0.004 85);
-  --popover-foreground: oklch(0.22 0.015 85);
-  --secondary: oklch(0.955 0.012 85);
-  --secondary-foreground: oklch(0.25 0.015 85);
-  --muted: oklch(0.95 0.012 85);
-  --muted-foreground: oklch(0.5 0.015 85);
-  --accent: oklch(0.94 0.012 85);
-  --accent-foreground: oklch(0.25 0.015 85);
+  --background: #ffffff;
+  --foreground: #111b21;
+  --card: #ffffff;
+  --card-2: #f0f2f5;
+  --card-foreground: #111b21;
+  --popover: #ffffff;
+  --popover-foreground: #111b21;
+  --secondary: #f0f2f5;
+  --secondary-foreground: #111b21;
+  --muted: #f0f2f5;
+  --muted-foreground: #667781;
+  --accent: #f0f2f5;
+  --accent-foreground: #111b21;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.9 0.012 85);
-  --input: oklch(0.9 0.012 85);
-  --chart-2: oklch(0.6 0.1 160);
-  --chart-3: oklch(0.7 0.06 160);
-  --chart-4: oklch(0.8 0.04 160);
-  --chart-5: oklch(0.87 0.03 160);
+  --border: #e9edef;
+  --input: #e9edef;
+  --chart-2: #25d366;
+  --chart-3: #53bdeb;
+  --chart-4: #8696a0;
+  --chart-5: #d9fdd3;
   --radius: 0.875rem;
-  --sidebar: oklch(0.965 0.01 85);
-  --sidebar-foreground: oklch(0.22 0.015 85);
-  --sidebar-accent: oklch(0.94 0.012 85);
-  --sidebar-accent-foreground: oklch(0.25 0.015 85);
-  --sidebar-border: oklch(0.9 0.012 85);
+  --sidebar: #ffffff;
+  --sidebar-foreground: #111b21;
+  --sidebar-accent: #f0f2f5;
+  --sidebar-accent-foreground: #111b21;
+  --sidebar-border: #e9edef;
   --status-good: #0b7f0b;
   --status-warning: #946100;
   --status-serious: #c2532a;
@@ -206,90 +215,96 @@ html[data-mode="light"] {
 
 /* ---- ACCENT: primary color ---- */
 
+/* LOCKED: every accent id resolves to the same WhatsApp-green
+ * tokens (#00A884, white foreground, #008069 hover). The blocks
+ * stay one-per-id so the boot script / picker machinery that
+ * references THEME_IDS keeps working — only the resolved values
+ * changed. */
+
 html[data-theme="violet"] {
-  --primary: oklch(0.526 0.247 293);
-  --primary-foreground: oklch(0.985 0 0);
-  --primary-hover: oklch(0.6 0.22 293);
-  --primary-soft: oklch(0.526 0.247 293 / 0.12);
-  --primary-soft-2: oklch(0.526 0.247 293 / 0.2);
-  --ring: oklch(0.526 0.247 293);
-  --chart-1: oklch(0.526 0.247 293);
-  --sidebar-primary: oklch(0.526 0.247 293);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-ring: oklch(0.526 0.247 293);
+  --primary: #00a884;
+  --primary-foreground: #ffffff;
+  --primary-hover: #008069;
+  --primary-soft: rgb(0 168 132 / 0.12);
+  --primary-soft-2: rgb(0 168 132 / 0.22);
+  --ring: #00a884;
+  --chart-1: #00a884;
+  --chart-2: #25d366;
+  --sidebar-primary: #00a884;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #00a884;
 }
 
 html[data-theme="emerald"] {
-  --primary: oklch(0.62 0.16 162);
-  --primary-foreground: oklch(0.16 0.02 162);
-  --primary-hover: oklch(0.68 0.15 162);
-  --primary-soft: oklch(0.62 0.16 162 / 0.12);
-  --primary-soft-2: oklch(0.62 0.16 162 / 0.22);
-  --ring: oklch(0.62 0.16 162);
-  --chart-1: oklch(0.62 0.16 162);
-  --chart-2: oklch(0.7 0.14 195);
-  --sidebar-primary: oklch(0.62 0.16 162);
-  --sidebar-primary-foreground: oklch(0.16 0.02 162);
-  --sidebar-ring: oklch(0.62 0.16 162);
+  --primary: #00a884;
+  --primary-foreground: #ffffff;
+  --primary-hover: #008069;
+  --primary-soft: rgb(0 168 132 / 0.12);
+  --primary-soft-2: rgb(0 168 132 / 0.22);
+  --ring: #00a884;
+  --chart-1: #00a884;
+  --chart-2: #25d366;
+  --sidebar-primary: #00a884;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #00a884;
 }
 
 html[data-theme="cobalt"] {
-  --primary: oklch(0.585 0.2 254);
-  --primary-foreground: oklch(0.985 0 0);
-  --primary-hover: oklch(0.66 0.18 254);
-  --primary-soft: oklch(0.585 0.2 254 / 0.12);
-  --primary-soft-2: oklch(0.585 0.2 254 / 0.22);
-  --ring: oklch(0.585 0.2 254);
-  --chart-1: oklch(0.585 0.2 254);
-  --chart-2: oklch(0.7 0.15 220);
-  --sidebar-primary: oklch(0.585 0.2 254);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-ring: oklch(0.585 0.2 254);
+  --primary: #00a884;
+  --primary-foreground: #ffffff;
+  --primary-hover: #008069;
+  --primary-soft: rgb(0 168 132 / 0.12);
+  --primary-soft-2: rgb(0 168 132 / 0.22);
+  --ring: #00a884;
+  --chart-1: #00a884;
+  --chart-2: #25d366;
+  --sidebar-primary: #00a884;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #00a884;
 }
 
 html[data-theme="amber"] {
-  --primary: oklch(0.745 0.16 65);
-  --primary-foreground: oklch(0.18 0.03 65);
-  --primary-hover: oklch(0.8 0.15 65);
-  --primary-soft: oklch(0.745 0.16 65 / 0.12);
-  --primary-soft-2: oklch(0.745 0.16 65 / 0.22);
-  --ring: oklch(0.745 0.16 65);
-  --chart-1: oklch(0.745 0.16 65);
-  --chart-2: oklch(0.7 0.15 35);
-  --sidebar-primary: oklch(0.745 0.16 65);
-  --sidebar-primary-foreground: oklch(0.18 0.03 65);
-  --sidebar-ring: oklch(0.745 0.16 65);
+  --primary: #00a884;
+  --primary-foreground: #ffffff;
+  --primary-hover: #008069;
+  --primary-soft: rgb(0 168 132 / 0.12);
+  --primary-soft-2: rgb(0 168 132 / 0.22);
+  --ring: #00a884;
+  --chart-1: #00a884;
+  --chart-2: #25d366;
+  --sidebar-primary: #00a884;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #00a884;
 }
 
 html[data-theme="rose"] {
-  --primary: oklch(0.645 0.22 16);
-  --primary-foreground: oklch(0.985 0 0);
-  --primary-hover: oklch(0.71 0.2 16);
-  --primary-soft: oklch(0.645 0.22 16 / 0.12);
-  --primary-soft-2: oklch(0.645 0.22 16 / 0.22);
-  --ring: oklch(0.645 0.22 16);
-  --chart-1: oklch(0.645 0.22 16);
-  --chart-2: oklch(0.7 0.18 340);
-  --sidebar-primary: oklch(0.645 0.22 16);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-ring: oklch(0.645 0.22 16);
+  --primary: #00a884;
+  --primary-foreground: #ffffff;
+  --primary-hover: #008069;
+  --primary-soft: rgb(0 168 132 / 0.12);
+  --primary-soft-2: rgb(0 168 132 / 0.22);
+  --ring: #00a884;
+  --chart-1: #00a884;
+  --chart-2: #25d366;
+  --sidebar-primary: #00a884;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #00a884;
 }
 
-/* WhatsApp green (#25D366) — the default accent for the warm
- * Neumorphic theme. Dark text on the green keeps button labels
- * readable (white on #25D366 is ~2:1). */
+/* WhatsApp green (#00A884) — the only accent. White text on the
+ * green, as WhatsApp Web does; #008069 is the hover/darker green. */
 html[data-theme="whatsapp"] {
-  --primary: oklch(0.72 0.17 155);
-  --primary-foreground: oklch(0.18 0.03 155);
-  --primary-hover: oklch(0.78 0.16 155);
-  --primary-soft: oklch(0.72 0.17 155 / 0.12);
-  --primary-soft-2: oklch(0.72 0.17 155 / 0.22);
-  --ring: oklch(0.72 0.17 155);
-  --chart-1: oklch(0.72 0.17 155);
-  --chart-2: oklch(0.65 0.14 195);
-  --sidebar-primary: oklch(0.72 0.17 155);
-  --sidebar-primary-foreground: oklch(0.18 0.03 155);
-  --sidebar-ring: oklch(0.72 0.17 155);
+  --primary: #00a884;
+  --primary-foreground: #ffffff;
+  --primary-hover: #008069;
+  --primary-soft: rgb(0 168 132 / 0.12);
+  --primary-soft-2: rgb(0 168 132 / 0.22);
+  --ring: #00a884;
+  --chart-1: #00a884;
+  --chart-2: #25d366;
+  --sidebar-primary: #00a884;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-ring: #00a884;
 }
 
 @layer base {
@@ -308,65 +323,71 @@ html[data-theme="whatsapp"] {
 }
 
 /* ============================================================
- * NEUMORPHIC SOFT UI — warm, premium, WhatsApp-style
+ * SOFT UI — WhatsApp-style
  *
  * Additive utilities on top of the token theme above: soft
- * embossed surfaces built from paired outer shadows (light mode)
- * or a muted version of the same idea (dark mode). They only add
+ * embossed surfaces built from paired outer shadows. They only add
  * shadows — backgrounds, borders and radii still come from the
  * tokens, so unstyled surfaces keep working exactly as before.
+ *
+ * Shadows are neutral charcoal-tinted (rgb(17 27 33), the WhatsApp
+ * text color) — the old warm-brown tints (rgb(93 64 28)) are gone.
+ * Dark mode is locked to the same light surfaces, so the
+ * `html[data-mode="dark"]` overrides below repeat the light
+ * shadows instead of the old black ones.
  * ============================================================ */
 @layer components {
   /* Raised card / panel — soft outer shadow, no radius change. */
   .neu-raised {
     box-shadow:
-      6px 6px 14px rgb(93 64 28 / 0.08),
+      6px 6px 14px rgb(17 27 33 / 0.07),
       -6px -6px 14px rgb(255 255 255 / 0.9);
   }
   html[data-mode="dark"] .neu-raised {
     box-shadow:
-      6px 6px 14px rgb(0 0 0 / 0.35),
-      -6px -6px 14px rgb(255 255 255 / 0.04);
+      6px 6px 14px rgb(17 27 33 / 0.07),
+      -6px -6px 14px rgb(255 255 255 / 0.9);
   }
 
   /* Pressed / inset surface — for inputs and toggled states. */
   .neu-pressed {
     box-shadow:
-      inset 3px 3px 7px rgb(93 64 28 / 0.1),
+      inset 3px 3px 7px rgb(17 27 33 / 0.08),
       inset -3px -3px 7px rgb(255 255 255 / 0.9);
   }
   html[data-mode="dark"] .neu-pressed {
     box-shadow:
-      inset 3px 3px 7px rgb(0 0 0 / 0.4),
-      inset -3px -3px 7px rgb(255 255 255 / 0.05);
+      inset 3px 3px 7px rgb(17 27 33 / 0.08),
+      inset -3px -3px 7px rgb(255 255 255 / 0.9);
   }
 
   /* Embossed button — soft outer shadow plus a top highlight so
-   * the button reads as raised off the warm background. Applied
+   * the button reads as raised off the white background. Applied
    * to the shared Button's default / outline / secondary variants. */
   .neu-btn {
     box-shadow:
-      3px 3px 7px rgb(93 64 28 / 0.14),
+      3px 3px 7px rgb(17 27 33 / 0.1),
       -2px -2px 5px rgb(255 255 255 / 0.85),
       inset 1px 1px 2px rgb(255 255 255 / 0.5);
   }
   html[data-mode="dark"] .neu-btn {
     box-shadow:
-      3px 3px 7px rgb(0 0 0 / 0.4),
-      -2px -2px 5px rgb(255 255 255 / 0.05);
+      3px 3px 7px rgb(17 27 33 / 0.1),
+      -2px -2px 5px rgb(255 255 255 / 0.85),
+      inset 1px 1px 2px rgb(255 255 255 / 0.5);
   }
   .neu-btn:active {
     box-shadow:
-      inset 2px 2px 5px rgb(93 64 28 / 0.16),
+      inset 2px 2px 5px rgb(17 27 33 / 0.12),
       inset -2px -2px 5px rgb(255 255 255 / 0.7);
   }
 
   /* Top bar — a soft shadow underneath instead of a hard border. */
   .neu-bar {
-    box-shadow: 0 6px 16px rgb(93 64 28 / 0.07);
+    box-shadow: 0 6px 16px rgb(17 27 33 / 0.05);
   }
   html[data-mode="dark"] .neu-bar {
-    box-shadow: 0 6px 16px rgb(0 0 0 / 0.3);
+    box-shadow: 0 6px 16px rgb(17 27 33 / 0.05);
   }
 
   /* Glassmorphism — translucent card over whatever is behind it. */
@@ -374,5 +395,34 @@ html[data-theme="whatsapp"] {
     background: color-mix(in oklch, var(--card) 78%, transparent);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
+  }
+
+  /* ============================================================
+   * WHATSAPP CHAT SURFACES — Worker B (inbox) contract.
+   * Do not change these class names: the inbox worker styles its
+   * message list with them.
+   * ============================================================ */
+
+  /* Chat window background: cream #EFE7DD plus a faint doodle
+   * pattern (chat bubbles, phone, stars — ~5% opacity grey). */
+  .wa-chat-bg {
+    background-color: var(--wa-chat-bg);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cg fill='none' stroke='%23667781' stroke-opacity='0.05' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='18' y='26' width='36' height='24' rx='10'/%3E%3Cpath d='M26 50l-4 8 10-2'/%3E%3Ccircle cx='142' cy='38' r='12'/%3E%3Cpath d='M142 32v12M136 38h12'/%3E%3Cpath d='M28 118l5 11 11 5-11 5-5 11-5-11-11-5 11-5z'/%3E%3Crect x='118' y='108' width='24' height='40' rx='7'/%3E%3Ccircle cx='130' cy='140' r='3'/%3E%3Ccircle cx='62' cy='152' r='10'/%3E%3Cpath d='M56 152h12'/%3E%3C/g%3E%3C/svg%3E");
+  }
+
+  /* Outgoing bubble: light green #D9FDD3, rounded-lg with the
+   * top-right (tail) corner square — WhatsApp Web style:
+   * rounded-tl-lg rounded-tr-none rounded-bl-lg rounded-br-lg. */
+  .wa-bubble-out {
+    background-color: var(--wa-bubble-out);
+    border-radius: 0.5rem 0.125rem 0.5rem 0.5rem;
+    box-shadow: 0 1px 1px rgb(17 27 33 / 0.08);
+  }
+
+  /* Incoming bubble: white, mirrored rounding (tail top-left). */
+  .wa-bubble-in {
+    background-color: #ffffff;
+    border-radius: 0.125rem 0.5rem 0.5rem 0.5rem;
+    box-shadow: 0 1px 1px rgb(17 27 33 / 0.08);
   }
 }

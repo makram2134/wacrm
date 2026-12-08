@@ -605,7 +605,10 @@
       "downloadFailed": "Não foi possível baixar o anexo",
       "viewImage": "Ver imagem",
       "expandVideo": "Expandir vídeo",
-      "imageAlt": "Imagem compartilhada"
+      "imageAlt": "Imagem compartilhada",
+      "playVoice": "Reproduzir mensagem de voz",
+      "pauseVoice": "Pausar mensagem de voz",
+      "voiceSpeed": "Velocidade de reprodução"
     },
     "mediaViewer": {
       "counter": "{index} de {total}",
@@ -664,6 +667,10 @@
     },
     "sidebar": {
       "contactInfo": "Informações do contato",
+      "about": "Sobre",
+      "viewAll": "Ver tudo",
+      "call": "Ligar",
+      "more": "Mais",
       "tags": "Tags",
       "notes": "Notas",
       "deals": "Negócios",
@@ -704,7 +711,8 @@
       "tookOver": "Você assumiu esta conversa.",
       "resumed": "IA retomada.",
       "updateError": "Não foi possível atualizar o assistente de IA.",
-      "networkError": "Não foi possível conectar ao servidor."
+      "networkError": "Não foi possível conectar ao servidor.",
+      "draftHint": "Toque em ✨ para redigir uma resposta"
     },
     "snooze": {
       "allSnoozed": "Todas as conversas estão silenciadas",
@@ -2349,7 +2357,7 @@
     },
     "appearance": {
       "title": "Aparência",
-      "description": "Defina o modo e a cor de destaque usados no app. As preferências são salvas neste dispositivo e aplicadas imediatamente.",
+      "description": "O app usa o tema claro do WhatsApp — superfícies brancas com detalhes em verde WhatsApp. Salvo neste dispositivo.",
       "mode": "Modo",
       "colorMode": "Modo de cor",
       "useMode": "Usar o modo {mode}",
@@ -2381,6 +2389,10 @@
         "rose": {
           "name": "Rosa",
           "tagline": "Marcante e moderno — para marcas de consumo, criadores de conteúdo e estilo de vida."
+        },
+        "whatsapp": {
+          "name": "WhatsApp",
+          "tagline": "Superfícies brancas com verde WhatsApp — o único tema."
         }
       }
     },

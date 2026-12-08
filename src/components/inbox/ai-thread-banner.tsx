@@ -108,18 +108,21 @@ export function AiThreadBanner({
   if (!autoReplyOn) return null;
 
   // Paused here (a human took over, or the model handed off).
+  // Light theme: white bar, charcoal text, green accent — the hint
+  // below the title points at the composer's AI-draft button.
   if (paused) {
     return (
       <Banner tone="muted">
         <div className="min-w-0 flex-1">
-          <p className="font-medium text-foreground">{t("pausedTitle")}</p>
+          <p className="font-medium text-[#111B21]">{t("pausedTitle")}</p>
           {handoffSummary && (
-            <p className="truncate text-muted-foreground" title={handoffSummary}>
+            <p className="truncate text-[#667781]" title={handoffSummary}>
               {handoffSummary}
             </p>
           )}
+          <p className="mt-0.5 text-[#667781]">{t("draftHint")}</p>
         </div>
-        <BannerButton onClick={() => toggle(false)} busy={busy} icon={Undo2}>
+        <BannerButton onClick={() => toggle(false)} busy={busy} icon={Undo2} primary>
           {t("resume")}
         </BannerButton>
       </Banner>
@@ -133,8 +136,8 @@ export function AiThreadBanner({
   return (
     <Banner tone="primary">
       <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
-        <span className="truncate font-medium text-foreground">
+        <Sparkles className="h-3.5 w-3.5 flex-shrink-0 text-[#008069]" />
+        <span className="truncate font-medium text-[#111B21]">
           {t("activeText")}
         </span>
       </div>
@@ -157,8 +160,8 @@ function Banner({
       className={cn(
         "flex items-center gap-3 border-b px-3 py-2 text-xs sm:px-4",
         tone === "primary"
-          ? "border-primary/20 bg-primary/5"
-          : "border-border bg-muted/40",
+          ? "border-[#00A884]/30 bg-[#E7F8F3]"
+          : "border-[#E9EDEF] bg-white",
       )}
     >
       {children}
@@ -171,18 +174,26 @@ function BannerButton({
   busy,
   icon: Icon,
   children,
+  primary = false,
 }: {
   onClick: () => void;
   busy: boolean;
   icon: typeof Hand;
   children: React.ReactNode;
+  /** Green filled button (Resume AI) vs white bordered (Take over). */
+  primary?: boolean;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={busy}
-      className="inline-flex flex-shrink-0 items-center gap-1 rounded-md border border-border bg-card px-2.5 py-1 font-medium text-foreground transition-colors hover:bg-muted disabled:opacity-60"
+      className={cn(
+        "inline-flex flex-shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 font-medium transition-colors disabled:opacity-60",
+        primary
+          ? "border-transparent bg-[#00A884] text-white hover:bg-[#008069]"
+          : "border-[#E9EDEF] bg-white text-[#111B21] hover:bg-[#F5F6F6]",
+      )}
     >
       {busy ? (
         <Loader2 className="h-3 w-3 animate-spin" />

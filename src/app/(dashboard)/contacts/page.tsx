@@ -769,7 +769,7 @@ export default function ContactsPage() {
                       {contact.name || <span className="text-muted-foreground italic">{t('unnamed')}</span>}
                       {isVipContact(contact) && (
                         <span
-                          className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+                          className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600"
                           title={tBadges('vip')}
                         >
                           <Crown className="size-3" />

@@ -274,7 +274,7 @@ export default function RecurringPage() {
       {loading ? (
         <Loader2 className="text-primary h-5 w-5 animate-spin" />
       ) : error ? (
-        <p className="text-sm text-red-400">{error}</p>
+        <p className="text-sm text-red-600">{error}</p>
       ) : rows.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t('noRecurringYet')}</p>
       ) : (
@@ -326,7 +326,7 @@ export default function RecurringPage() {
                     size="sm"
                     disabled={deletingId === row.id}
                     onClick={() => handleDelete(row.id)}
-                    className="text-red-400"
+                    className="text-red-600"
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>

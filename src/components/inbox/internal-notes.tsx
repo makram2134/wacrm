@@ -78,7 +78,7 @@ function NoteBody({
         part.startsWith("@") ? (
           <span
             key={i}
-            className="rounded bg-[var(--hatch-widget-accent)]/15 px-1 font-medium text-[var(--hatch-widget-accent)]"
+            className="rounded bg-[#00A884]/15 px-1 font-medium text-[#008069]"
           >
             {part}
           </span>
@@ -160,24 +160,24 @@ export function InternalNotes({
   return (
     <section
       aria-label={t("title")}
-      className="border-t border-[var(--hatch-widget-border)] px-4 py-3"
+      className="px-4 py-3"
     >
       <div className="mb-2 flex items-center gap-2">
-        <StickyNote className="h-4 w-4 text-[var(--hatch-widget-muted)]" />
-        <h3 className="text-sm font-semibold text-[var(--hatch-widget-text)]">
+        <StickyNote className="h-4 w-4 text-[#667781]" />
+        <h3 className="text-sm font-semibold text-[#111B21]">
           {t("title")}
         </h3>
-        <span className="text-xs text-[var(--hatch-widget-muted)]">
+        <span className="text-xs text-[#667781]">
           {t("privateHint")}
         </span>
       </div>
 
       {loading ? (
-        <p className="py-2 text-sm text-[var(--hatch-widget-muted)]">
+        <p className="py-2 text-sm text-[#667781]">
           {t("loading")}
         </p>
       ) : notes.length === 0 ? (
-        <p className="py-2 text-sm text-[var(--hatch-widget-muted)]">
+        <p className="py-2 text-sm text-[#667781]">
           {t("empty")}
         </p>
       ) : (
@@ -185,20 +185,20 @@ export function InternalNotes({
           {notes.map((note) => (
             <li
               key={note.id}
-              className="rounded-lg bg-[var(--hatch-widget-surface-muted)] px-3 py-2"
+              className="rounded-lg bg-[#F0F2F5] px-3 py-2"
             >
               <div className="mb-0.5 flex items-baseline gap-2">
-                <span className="text-xs font-semibold text-[var(--hatch-widget-text)]">
+                <span className="text-xs font-semibold text-[#111B21]">
                   {note.author_name || t("unknownAuthor")}
                 </span>
-                <span className="text-xs text-[var(--hatch-widget-muted)]">
+                <span className="text-xs text-[#667781]">
                   {formatDistanceToNow(new Date(note.created_at), {
                     addSuffix: true,
                     locale: dateLocale,
                   })}
                 </span>
               </div>
-              <p className="whitespace-pre-wrap text-sm text-[var(--hatch-widget-text)]">
+              <p className="whitespace-pre-wrap text-sm text-[#111B21]">
                 <NoteBody body={note.body} members={members} />
               </p>
             </li>
@@ -221,18 +221,18 @@ export function InternalNotes({
           rows={2}
           placeholder={t("composerPlaceholder")}
           aria-label={t("composerPlaceholder")}
-          className="w-full resize-y rounded-lg border border-[var(--hatch-widget-border)] bg-[var(--hatch-widget-surface)] px-3 py-2 text-sm text-[var(--hatch-widget-text)] outline-none focus:border-[var(--hatch-widget-focus)]"
+          className="w-full resize-y rounded-lg border border-[#E9EDEF] bg-white px-3 py-2 text-sm text-[#111B21] outline-none placeholder:text-[#667781] focus:border-[#00A884]"
         />
         {pickerQuery !== null && pickerMatches.length > 0 && (
-          <ul className="absolute bottom-full left-0 z-10 mb-1 w-64 overflow-hidden rounded-lg border border-[var(--hatch-widget-border)] bg-[var(--hatch-widget-surface)] shadow-[var(--hatch-widget-shadow)]">
+          <ul className="absolute bottom-full left-0 z-10 mb-1 w-64 overflow-hidden rounded-lg border border-[#E9EDEF] bg-white shadow-lg">
             {pickerMatches.map((member) => (
               <li key={member.user_id}>
                 <button
                   type="button"
                   onClick={() => pickMember(member)}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[var(--hatch-widget-text)] hover:bg-[var(--hatch-widget-surface-muted)]"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-[#111B21] hover:bg-[#F5F6F6]"
                 >
-                  <AtSign className="h-3.5 w-3.5 text-[var(--hatch-widget-muted)]" />
+                  <AtSign className="h-3.5 w-3.5 text-[#667781]" />
                   {member.full_name}
                 </button>
               </li>
@@ -242,7 +242,7 @@ export function InternalNotes({
       </div>
 
       {mentionedIds.length > 0 && (
-        <p className="mt-1 text-xs text-[var(--hatch-widget-muted)]">
+        <p className="mt-1 text-xs text-[#667781]">
           {t("mentioning", {
             names: mentionedIds
               .map(
@@ -264,6 +264,7 @@ export function InternalNotes({
           size="sm"
           disabled={!text.trim() || submitting}
           onClick={() => void handleSubmit()}
+          className="bg-[#00A884] text-white hover:bg-[#008069]"
         >
           {submitting ? (
             <Loader2 className="h-4 w-4 animate-spin" />

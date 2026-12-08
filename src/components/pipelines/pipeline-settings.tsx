@@ -42,17 +42,18 @@ import {
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 
+// WhatsApp palette only — greens, read-tick blue, greys + semantic amber/red.
 const STAGE_COLORS = [
+  "#00A884",
+  "#008069",
+  "#25D366",
+  "#53BDEB",
   "#3b82f6",
-  "#6366f1",
-  "#8b5cf6",
-  "#ec4899",
-  "#f43f5e",
   "#f97316",
   "#eab308",
   "#22c55e",
   "#14b8a6",
-  "#06b6d4",
+  "#667781",
 ];
 
 interface PipelineSettingsProps {
@@ -230,9 +231,9 @@ export function PipelineSettings({
         {showDeleteConfirm ? (
           <div className="py-4">
             <div className="flex items-center gap-3 rounded-lg border border-red-500/30 bg-red-500/10 p-4">
-              <AlertTriangle className="h-5 w-5 shrink-0 text-red-400" />
+              <AlertTriangle className="h-5 w-5 shrink-0 text-red-600" />
               <div>
-                <p className="text-sm font-medium text-red-400">
+                <p className="text-sm font-medium text-red-600">
                   {t("deletePipeline")}
                 </p>
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -435,7 +436,7 @@ function SortableStageRow({
         variant="ghost"
         size="icon-xs"
         onClick={onRemove}
-        className="text-muted-foreground hover:text-red-400"
+        className="text-muted-foreground hover:text-red-600"
       >
         <Trash2 className="h-3 w-3" />
       </Button>

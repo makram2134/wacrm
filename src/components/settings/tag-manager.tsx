@@ -34,8 +34,8 @@ const PRESET_COLORS = [
   { name: 'emerald', value: '#10b981' },
   { name: 'cyan', value: '#06b6d4' },
   { name: 'blue', value: '#3b82f6' },
-  { name: 'violet', value: '#8b5cf6' },
-  { name: 'pink', value: '#ec4899' },
+  { name: 'whatsapp', value: '#00A884' },
+  { name: 'lightgreen', value: '#25D366' },
 ];
 
 /**
@@ -183,7 +183,7 @@ export function TagManager() {
                       type="button"
                       onClick={() => confirmDelete(tag)}
                       aria-label={t('deleteAria', { name: tag.name })}
-                      className="ml-0.5 rounded-full p-0.5 opacity-60 transition-opacity hover:bg-black/10 hover:opacity-100 dark:hover:bg-white/10"
+                      className="ml-0.5 rounded-full p-0.5 opacity-60 transition-opacity hover:bg-[#111B21]/10 hover:opacity-100"
                     >
                       <X className="size-3" />
                     </button>

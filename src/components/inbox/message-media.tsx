@@ -16,6 +16,7 @@ import type { Message } from "@/types";
 import { downloadMediaMessage } from "@/lib/media/download";
 import { shouldDownloadDocumentClick } from "@/lib/media/document-click";
 import { useMediaBlobUrl } from "@/hooks/use-media-blob-url";
+import { VoiceMessagePlayer } from "./voice-message-player";
 
 /**
  * The media renderers behind `<MessageBubble>`'s image / video / audio /
@@ -42,8 +43,8 @@ export function MediaUnavailable({
   t: Translator;
 }) {
   return (
-    <div className="flex items-center gap-2 rounded-lg bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
-      <ImageOff className="h-4 w-4 shrink-0 text-muted-foreground" />
+    <div className="flex items-center gap-2 rounded-lg bg-black/5 px-3 py-2 text-xs text-[#667781]">
+      <ImageOff className="h-4 w-4 shrink-0 text-[#667781]" />
       <span>{t("unavailable", { label })}</span>
     </div>
   );
@@ -106,7 +107,7 @@ function MediaActionButton({
 
 function MediaPlaceholder({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-40 w-60 items-center justify-center rounded-lg bg-muted">
+    <div className="flex h-40 w-60 items-center justify-center rounded-lg bg-[#F0F2F5]">
       {children}
     </div>
   );
@@ -138,7 +139,7 @@ export function MediaImageBubble({
   if (status !== "ready" || !src) {
     return (
       <MediaPlaceholder>
-        <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+        <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#00A884] border-t-transparent" />
       </MediaPlaceholder>
     );
   }
@@ -227,15 +228,30 @@ export function MediaVideoBubble({
 export function MediaAudioBubble({
   message,
   t,
+  avatarUrl,
+  avatarLabel,
+  isOutgoing = false,
 }: {
   message: Message;
   t: Translator;
+  /** Contact avatar shown beside the waveform. */
+  avatarUrl?: string | null;
+  /** Initial shown when the contact has no avatar image. */
+  avatarLabel?: string;
+  /** Outgoing (agent) voice note. */
+  isOutgoing?: boolean;
 }) {
   const { downloading, download } = useMediaDownload(message, t);
 
   return (
     <div className="flex items-center gap-2">
-      <audio src={message.media_url} controls className="max-w-60" />
+      {/* Custom WhatsApp-style player — no generic <audio controls>. */}
+      <VoiceMessagePlayer
+        src={message.media_url ?? ""}
+        avatarUrl={avatarUrl}
+        avatarLabel={avatarLabel}
+        isOutgoing={isOutgoing}
+      />
       <MediaActionButton
         icon={Download}
         label={t("download")}
@@ -267,9 +283,9 @@ export function MediaDocumentBubble({
           void download();
         }}
         aria-busy={downloading || undefined}
-        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-muted/50 px-3 py-2 text-sm hover:bg-muted"
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg bg-[#F0F2F5] px-3 py-2 text-sm text-[#111B21] hover:bg-[#E9EDEF]"
       >
-        <FileText className="h-5 w-5 shrink-0 text-muted-foreground" />
+        <FileText className="h-5 w-5 shrink-0 text-[#667781]" />
         <span className="truncate">{message.content_text || t("document")}</span>
       </a>
       <MediaActionButton

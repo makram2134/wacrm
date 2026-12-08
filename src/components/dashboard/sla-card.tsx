@@ -97,7 +97,7 @@ export function SlaCard() {
                   <span className="text-foreground min-w-0 font-medium">
                     {breach.contact_name ?? t('unknownContact')}
                   </span>
-                  <span className="shrink-0 text-amber-600 dark:text-amber-400">
+                  <span className="shrink-0 text-amber-600">
                     {breach.state === 'waiting'
                       ? t('waitingMinutes', { minutes: breach.waited_minutes })
                       : t('answeredLateMinutes', {

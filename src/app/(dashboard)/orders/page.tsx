@@ -246,7 +246,7 @@ function OrderExtras({
           </span>
         )}
         {overdue && (
-          <span className="font-medium text-amber-600 dark:text-amber-400">
+          <span className="font-medium text-amber-600">
             {t('deliveryOverdue', {
               date: new Date(
                 overdue.expected_delivery_at

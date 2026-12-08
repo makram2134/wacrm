@@ -605,7 +605,10 @@
       "downloadFailed": "첨부파일을 다운로드할 수 없습니다",
       "viewImage": "이미지 보기",
       "expandVideo": "동영상 확대",
-      "imageAlt": "공유된 이미지"
+      "imageAlt": "공유된 이미지",
+      "playVoice": "음성 메시지 재생",
+      "pauseVoice": "음성 메시지 일시 중지",
+      "voiceSpeed": "재생 속도"
     },
     "mediaViewer": {
       "counter": "{total}개 중 {index}번째",
@@ -664,6 +667,10 @@
     },
     "sidebar": {
       "contactInfo": "연락처 정보",
+      "about": "소개",
+      "viewAll": "전체 보기",
+      "call": "전화",
+      "more": "더보기",
       "tags": "태그",
       "notes": "메모",
       "deals": "딜",
@@ -704,7 +711,8 @@
       "tookOver": "이 대화를 직접 처리하기 시작했습니다.",
       "resumed": "AI가 재개되었습니다.",
       "updateError": "AI 어시스턴트를 업데이트하지 못했습니다.",
-      "networkError": "서버에 연결할 수 없습니다."
+      "networkError": "서버에 연결할 수 없습니다.",
+      "draftHint": "✨를 눌러 답장을 작성하세요"
     },
     "snooze": {
       "allSnoozed": "모든 채팅이 숨김 상태입니다",
@@ -2349,7 +2357,7 @@
     },
     "appearance": {
       "title": "화면 설정",
-      "description": "앱 전체에서 사용할 모드와 강조 색상을 설정합니다. 이 기기에 저장되며, 바로 적용되니 자유롭게 시도해보세요.",
+      "description": "앱은 WhatsApp 라이트 테마를 사용합니다 — 흰색 배경에 WhatsApp 녹색 강조 색상. 이 기기에 저장됩니다.",
       "mode": "모드",
       "colorMode": "색상 모드",
       "useMode": "{mode} 모드 사용",
@@ -2381,6 +2389,10 @@
         "rose": {
           "name": "로즈",
           "tagline": "소비자 브랜드, 크리에이터, 라이프스타일에 어울리는 대담하고 현대적인 색상입니다."
+        },
+        "whatsapp": {
+          "name": "WhatsApp",
+          "tagline": "흰색 배경에 WhatsApp 녹색 — 유일한 테마입니다."
         }
       }
     },

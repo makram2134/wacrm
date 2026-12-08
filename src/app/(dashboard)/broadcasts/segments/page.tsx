@@ -326,7 +326,7 @@ export default function SegmentsPage() {
       {loading ? (
         <Loader2 className="text-primary h-5 w-5 animate-spin" />
       ) : error ? (
-        <p className="text-sm text-red-400">{error}</p>
+        <p className="text-sm text-red-600">{error}</p>
       ) : segments.length === 0 ? (
         <p className="text-muted-foreground text-sm">{t('noSegmentsYet')}</p>
       ) : (
@@ -382,7 +382,7 @@ export default function SegmentsPage() {
                     size="sm"
                     disabled={deletingId === segment.id}
                     onClick={() => handleDelete(segment.id)}
-                    className="text-red-400"
+                    className="text-red-600"
                   >
                     <Trash2 className="h-4 w-4" />
                   </Button>

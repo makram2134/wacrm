@@ -2,7 +2,7 @@
 // Tremor chartColors [v0.1.0] — copied from tremorlabs/tremor.
 //
 // The Tremor charts source uses these helpers to map a category
-// name to a stable Tailwind color class (`bg-violet-500`,
+// name to a stable Tailwind color class (`bg-emerald-500`,
 // `fill-blue-500`, …). Tremor's "Raw" distribution is copy-paste
 // — there is no `@tremor/raw` npm package — so the canonical
 // approach is to vendor the file unchanged and customise locally.
@@ -26,11 +26,12 @@ export const chartColors = {
     fill: "fill-emerald-500",
     text: "text-emerald-500",
   },
+  // WhatsApp redesign: no purple/violet/pink series — remapped to green/grey.
   violet: {
-    bg: "bg-violet-500",
-    stroke: "stroke-violet-500",
-    fill: "fill-violet-500",
-    text: "text-violet-500",
+    bg: "bg-emerald-600",
+    stroke: "stroke-emerald-600",
+    fill: "fill-emerald-600",
+    text: "text-emerald-600",
   },
   amber: {
     bg: "bg-amber-500",
@@ -50,11 +51,12 @@ export const chartColors = {
     fill: "fill-cyan-500",
     text: "text-cyan-500",
   },
+  // WhatsApp redesign: no purple/violet/pink series — remapped to green/grey.
   pink: {
-    bg: "bg-pink-500",
-    stroke: "stroke-pink-500",
-    fill: "fill-pink-500",
-    text: "text-pink-500",
+    bg: "bg-teal-600",
+    stroke: "stroke-teal-600",
+    fill: "fill-teal-600",
+    text: "text-teal-600",
   },
   lime: {
     bg: "bg-lime-500",
@@ -62,11 +64,12 @@ export const chartColors = {
     fill: "fill-lime-500",
     text: "text-lime-500",
   },
+  // WhatsApp redesign: no purple/violet/pink series — remapped to green/grey.
   fuchsia: {
-    bg: "bg-fuchsia-500",
-    stroke: "stroke-fuchsia-500",
-    fill: "fill-fuchsia-500",
-    text: "text-fuchsia-500",
+    bg: "bg-muted",
+    stroke: "stroke-muted-foreground",
+    fill: "fill-muted-foreground",
+    text: "text-muted-foreground",
   },
   teal: {
     bg: "bg-teal-600",

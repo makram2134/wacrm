@@ -48,6 +48,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { MessageBubble } from "./message-bubble";
+import { WA_CHAT_BG_CLASSES } from "./wa-theme";
+import { VoiceMessagePlayer } from "./voice-message-player";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
 import { collectMediaGallery } from "@/lib/media/gallery";
@@ -214,14 +216,14 @@ function ThreadTabButton({
       className={cn(
         "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
         active
-          ? "bg-muted text-foreground"
-          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+          ? "bg-[#00A884]/10 text-[#008069]"
+          : "text-[#667781] hover:bg-[#F5F6F6] hover:text-[#111B21]",
       )}
     >
       {icon}
       {label}
       {typeof count === "number" && (
-        <span className="rounded-full bg-muted px-1.5 py-px text-[10px] tabular-nums text-muted-foreground">
+        <span className="rounded-full bg-[#00A884] px-1.5 py-px text-[10px] tabular-nums text-white">
           {count}
         </span>
       )}
@@ -242,15 +244,15 @@ function GalleryImageThumb({
 
   if (status === "error" || broken) {
     return (
-      <div className="flex aspect-square items-center justify-center bg-muted">
-        <ImageIcon className="h-6 w-6 text-muted-foreground" />
+      <div className="flex aspect-square items-center justify-center bg-[#F0F2F5]">
+        <ImageIcon className="h-6 w-6 text-[#667781]" />
       </div>
     );
   }
   if (status !== "ready" || !src) {
     return (
-      <div className="flex aspect-square items-center justify-center bg-muted">
-        <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      <div className="flex aspect-square items-center justify-center bg-[#F0F2F5]">
+        <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#00A884] border-t-transparent" />
       </div>
     );
   }
@@ -286,7 +288,7 @@ function ThreadMediaGallery({
   if (items.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-12">
-        <p className="text-sm text-muted-foreground">{t("mediaEmpty")}</p>
+        <p className="text-sm text-[#667781]">{t("mediaEmpty")}</p>
       </div>
     );
   }
@@ -305,10 +307,10 @@ function ThreadMediaGallery({
         const when = format(new Date(m.created_at), "MMM d, HH:mm");
         const caption = (
           <div className="min-w-0 px-2 py-1.5">
-            <p className="truncate text-xs font-medium text-foreground">
+            <p className="truncate text-xs font-medium text-[#111B21]">
               {label}
             </p>
-            <p className="text-[10px] tabular-nums text-muted-foreground">
+            <p className="text-[10px] tabular-nums text-[#667781]">
               {when}
             </p>
           </div>
@@ -317,7 +319,7 @@ function ThreadMediaGallery({
           return (
             <div
               key={m.id}
-              className="overflow-hidden rounded-lg border border-border bg-card"
+              className="overflow-hidden rounded-lg border border-[#E9EDEF] bg-white"
             >
               <GalleryImageThumb
                 message={m}
@@ -331,13 +333,13 @@ function ThreadMediaGallery({
           return (
             <div
               key={m.id}
-              className="overflow-hidden rounded-lg border border-border bg-card"
+              className="overflow-hidden rounded-lg border border-[#E9EDEF] bg-white"
             >
               <button
                 type="button"
                 onClick={() => onOpenMedia(m.id)}
                 aria-label={tBubble("expandVideo")}
-                className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-muted text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+                className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-[#F0F2F5] text-[#667781] transition-colors hover:bg-[#E9EDEF] hover:text-[#111B21]"
               >
                 <Video className="h-7 w-7" />
                 <span className="text-[10px]">{tBubble("video")}</span>
@@ -350,16 +352,16 @@ function ThreadMediaGallery({
           return (
             <div
               key={m.id}
-              className="overflow-hidden rounded-lg border border-border bg-card"
+              className="overflow-hidden rounded-lg border border-[#E9EDEF] bg-white"
             >
-              <div className="flex aspect-square flex-col items-center justify-center gap-2 bg-muted px-2">
-                <Music className="h-7 w-7 text-muted-foreground" />
-                {/* Plain URL, not a blob — streams instead of buffering. */}
-                <audio
-                  src={m.media_url}
-                  controls
-                  preload="none"
-                  className="w-full max-w-44"
+              <div className="flex aspect-square flex-col items-center justify-center gap-2 bg-[#F0F2F5] px-2">
+                <Music className="h-7 w-7 text-[#667781]" />
+                {/* Plain URL, not a blob — streams instead of buffering.
+                    Custom player, no generic <audio controls>. */}
+                <VoiceMessagePlayer
+                  src={m.media_url ?? ""}
+                  compact
+                  isOutgoing={m.sender_type !== "customer"}
                 />
               </div>
               {caption}
@@ -376,7 +378,7 @@ function ThreadMediaGallery({
               href={m.media_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex aspect-square flex-col items-center justify-center gap-1 bg-muted text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+              className="flex aspect-square flex-col items-center justify-center gap-1 bg-[#F0F2F5] text-[#667781] transition-colors hover:bg-[#E9EDEF] hover:text-[#111B21]"
             >
               <FileText className="h-7 w-7" />
               <span className="text-[10px]">{tBubble("document")}</span>
@@ -390,22 +392,14 @@ function ThreadMediaGallery({
 }
 
 const STATUS_OPTIONS: { label: string; value: ConversationStatus; color: string }[] = [
-  { label: "Open", value: "open", color: "text-primary" },
-  { label: "Pending", value: "pending", color: "text-amber-400" },
-  { label: "Closed", value: "closed", color: "text-muted-foreground" },
+  { label: "Open", value: "open", color: "text-[#008069]" },
+  { label: "Pending", value: "pending", color: "text-amber-500" },
+  { label: "Closed", value: "closed", color: "text-[#667781]" },
 ];
 
-/**
- * WhatsApp-style doodle background applied to the chat area (both the
- * active thread and the empty state). The SVG tile lives at
- * `/public/inbox-doodle.svg`; the slate-950 colour sits underneath so
- * the doodles read as a subtle pattern rather than a stark grid.
- *
- * Defined once at module scope so the two render paths can't drift —
- * if we ever switch the asset, both spots update together.
- */
-const DOODLE_BG_CLASSES =
-  "bg-background bg-[url('/inbox-doodle.svg')] bg-repeat";
+// Cream WhatsApp chat background + faint doodle tile (see
+// ./wa-theme.ts). Shared by the active thread and the empty state so
+// swapping between them doesn't change the pattern under the eye.
 
 export function MessageThread({
   conversation,
@@ -1722,14 +1716,14 @@ export function MessageThread({
   // pattern under the user's eye.
   if (!conversation || !contact) {
     return (
-      <div className={cn("flex flex-1 flex-col items-center justify-center", DOODLE_BG_CLASSES)}>
-        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-muted">
-          <MessageSquare className="h-8 w-8 text-muted-foreground" />
+      <div className={cn("flex flex-1 flex-col items-center justify-center", WA_CHAT_BG_CLASSES)}>
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#F0F2F5]">
+          <MessageSquare className="h-8 w-8 text-[#667781]" />
         </div>
-        <h3 className="mt-4 text-sm font-medium text-muted-foreground">
+        <h3 className="mt-4 text-sm font-medium text-[#667781]">
           {t("selectConversation")}
         </h3>
-        <p className="mt-1 text-xs text-muted-foreground">
+        <p className="mt-1 text-xs text-[#667781]">
           {t("selectConversationHint")}
         </p>
       </div>
@@ -1772,10 +1766,10 @@ export function MessageThread({
     // clipped and the hover toolbar overlaps the Tags panel. Letting the
     // root shrink lets the bubbles' break-words / max-w caps apply.
     // Issue #257.
-    <div className={cn("flex min-w-0 flex-1 flex-col", DOODLE_BG_CLASSES)}>
+    <div className={cn("flex min-w-0 flex-1 flex-col", WA_CHAT_BG_CLASSES)}>
       {/* Header — solid card surface sits on top of the doodle so the
           name/avatar/dropdowns stay legible. */}
-      <div className="neu-raised flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-3 sm:px-4">
+      <div className="flex items-center justify-between gap-2 border-b border-[#E9EDEF] bg-white px-3 py-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           {/* Back-to-list button — mobile only. Hidden on lg+ where the
               conversation list is always visible next to the thread. */}
@@ -1784,12 +1778,12 @@ export function MessageThread({
               type="button"
               onClick={onBack}
               aria-label={t("backToConversations")}
-              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground lg:hidden"
+              className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-md text-[#667781] hover:bg-[#F0F2F5] hover:text-[#111B21] lg:hidden"
             >
               <ArrowLeft className="h-5 w-5" />
             </button>
           )}
-          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted text-sm font-medium text-foreground">
+          <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#F0F2F5] text-sm font-medium text-[#111B21]">
             {contact?.avatar_url ? (
               <img
                 src={contact.avatar_url}
@@ -1801,8 +1795,8 @@ export function MessageThread({
             )}
           </div>
           <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-foreground">{displayName}</h2>
-            <p className="truncate text-xs text-muted-foreground">
+            <h2 className="truncate text-sm font-semibold text-[#111B21]">{displayName}</h2>
+            <p className="truncate text-xs text-[#667781]">
               {contactHandle(contact)}
               {lastActive && (
                 <> · {t("lastActive", { time: lastActive })}</>
@@ -1814,8 +1808,8 @@ export function MessageThread({
           <Badge
             variant="outline"
             className={cn(
-              "ml-1 hidden gap-1 border-border text-[10px] sm:inline-flex sm:ml-2",
-              sessionInfo.expired ? "text-red-400" : "text-primary"
+              "ml-1 hidden gap-1 border-[#E9EDEF] text-[10px] sm:inline-flex sm:ml-2",
+              sessionInfo.expired ? "text-red-500" : "text-[#008069]"
             )}
           >
             <Clock className="h-3 w-3" />
@@ -1828,7 +1822,7 @@ export function MessageThread({
             <span className="ml-1 hidden items-center gap-1 sm:inline-flex">
               <Badge
                 variant="outline"
-                className="gap-1 border-red-500/50 text-[10px] text-red-400"
+                className="gap-1 border-red-500/50 text-[10px] text-red-500"
                 title={t("angryAlertHint", { score: angryAlert.score })}
               >
                 <AlertTriangle className="h-3 w-3" />
@@ -1837,7 +1831,7 @@ export function MessageThread({
               <button
                 type="button"
                 onClick={() => void handleAcknowledgeAlert()}
-                className="rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                className="rounded px-1 py-0.5 text-[10px] text-[#667781] hover:bg-[#F0F2F5] hover:text-[#111B21]"
               >
                 {t("angryAlertAcknowledge")}
               </button>
@@ -1876,8 +1870,8 @@ export function MessageThread({
               title={contactPanelOpen ? t("hideContact") : t("showContact")}
               aria-pressed={contactPanelOpen}
               className={cn(
-                "hidden h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground lg:inline-flex",
-                contactPanelOpen ? "text-primary" : "text-muted-foreground",
+                "hidden h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[#F0F2F5] hover:text-[#111B21] lg:inline-flex",
+                contactPanelOpen ? "text-[#008069]" : "text-[#667781]",
               )}
             >
               {contactPanelOpen ? (
@@ -1901,7 +1895,7 @@ export function MessageThread({
               aria-label={t("refreshConversation")}
               title={t("refresh")}
               className={cn(
-                "inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60",
+                "inline-flex h-7 w-7 items-center justify-center rounded-md text-[#667781] transition-colors hover:bg-[#F0F2F5] hover:text-[#111B21] disabled:opacity-60",
               )}
             >
               <RefreshCw
@@ -1913,15 +1907,15 @@ export function MessageThread({
           {/* Status dropdown */}
           <DropdownMenu>
             <DropdownMenuTrigger className={cn(
-                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                  currentStatus?.color ?? "text-muted-foreground"
+                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-[#F0F2F5]",
+                  currentStatus?.color ?? "text-[#667781]"
                 )}>
                 {currentStatus ? t(`status${currentStatus.label}`) : t("status")}
                 <ChevronDown className="h-3 w-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="border-border bg-popover"
+              className="border-[#E9EDEF] bg-white"
             >
               {STATUS_OPTIONS.map((opt) => (
                 <DropdownMenuItem
@@ -1941,8 +1935,8 @@ export function MessageThread({
           <DropdownMenu>
             <DropdownMenuTrigger
               className={cn(
-                "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
-                assignedAgentId ? "text-primary" : "text-muted-foreground"
+                "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-[#F0F2F5]",
+                assignedAgentId ? "text-[#008069]" : "text-[#667781]"
               )}
             >
               <UserPlus className="h-3 w-3" />
@@ -1951,7 +1945,7 @@ export function MessageThread({
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              className="border-border bg-popover"
+              className="border-[#E9EDEF] bg-white"
             >
               {assignableProfiles.length === 0 ? (
                 <DropdownMenuItem disabled className="text-sm text-muted-foreground">
@@ -1967,7 +1961,7 @@ export function MessageThread({
                       onClick={() => handleAssignChange(p.user_id)}
                       className={cn(
                         "text-sm",
-                        isSelected ? "text-primary" : "text-popover-foreground"
+                        isSelected ? "text-[#008069]" : "text-[#111B21]"
                       )}
                     >
                       <PresenceDot
@@ -1993,7 +1987,7 @@ export function MessageThread({
                   <DropdownMenuSeparator className="bg-border" />
                   <DropdownMenuItem
                     onClick={() => handleAssignChange(null)}
-                    className="text-sm text-muted-foreground"
+                    className="text-sm text-[#667781]"
                   >
                     {t("unassign")}
                   </DropdownMenuItem>
@@ -2007,7 +2001,7 @@ export function MessageThread({
 
       {/* Messages / Media tabs (feature 11) — the gallery replaces the
           message list; header, AI banner and composer stay put. */}
-      <div className="flex items-center gap-1 border-b border-border bg-card px-3 py-1.5">
+      <div className="flex items-center gap-1 border-b border-[#E9EDEF] bg-white px-3 py-1.5">
         <ThreadTabButton
           active={threadTab === "messages"}
           onClick={() => setThreadTab("messages")}
@@ -2041,15 +2035,18 @@ export function MessageThread({
             onAddNote={handleAddNote}
           />
         ) : threadTab === "media" ? (
-          <ThreadMediaGallery items={threadMedia} onOpenMedia={handleMediaChange} />
+          <ThreadMediaGallery
+            items={threadMedia}
+            onOpenMedia={handleMediaChange}
+          />
         ) : loading ? (
           <div className="flex items-center justify-center py-12">
-            <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#00A884] border-t-transparent" />
           </div>
         ) : messages.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12">
-            <p className="text-sm text-muted-foreground">{t("noMessagesYet")}</p>
-            <p className="text-xs text-muted-foreground">
+            <p className="text-sm text-[#667781]">{t("noMessagesYet")}</p>
+            <p className="text-xs text-[#667781]">
               {t("sendTemplateHint")}
             </p>
           </div>
@@ -2062,6 +2059,7 @@ export function MessageThread({
                   size="sm"
                   onClick={() => void loadOlderMessages()}
                   disabled={loadingOlder}
+                  className="border-[#E9EDEF] bg-white text-[#008069] hover:bg-[#F5F6F6] hover:text-[#008069]"
                 >
                   {loadingOlder ? t("loadingOlder") : t("loadOlder")}
                 </Button>
@@ -2071,7 +2069,7 @@ export function MessageThread({
               <div key={group.date}>
                 {/* Date separator */}
                 <div className="mb-4 flex items-center justify-center">
-                  <span className="rounded-full bg-muted px-3 py-1 text-[10px] font-medium text-muted-foreground">
+                  <span className="rounded-lg bg-white px-3 py-1.5 text-[11px] font-medium text-[#667781] shadow-sm">
                     {formatDateSeparator(group.date, t, locale)}
                   </span>
                 </div>
@@ -2119,6 +2117,8 @@ export function MessageThread({
                       >
                         <MessageBubble
                           message={msg}
+                          avatarUrl={contact?.avatar_url}
+                          avatarLabel={displayName}
                           template={
                             msg.content_type === "template"
                               ? matchMessageTemplate(msg, sentTemplates)
@@ -2138,16 +2138,16 @@ export function MessageThread({
                           result so it is never re-transcribed. */}
                       {msg.content_type === "audio" &&
                         msg.sender_type === "customer" && (
-                          <div className="mt-1 max-w-md rounded-md border border-border bg-card px-2.5 py-2">
+                          <div className="mt-1 max-w-md rounded-md border border-[#E9EDEF] bg-white px-2.5 py-2 shadow-sm">
                             {transcripts[msg.id] ? (
-                              <p className="whitespace-pre-wrap break-words text-xs text-foreground">
-                                <span className="font-medium text-muted-foreground">
+                              <p className="whitespace-pre-wrap break-words text-xs text-[#111B21]">
+                                <span className="font-medium text-[#667781]">
                                   {t("transcriptLabel")}{" "}
                                 </span>
                                 {transcripts[msg.id]}
                               </p>
                             ) : transcribingIds.has(msg.id) ? (
-                              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <p className="flex items-center gap-1.5 text-xs text-[#667781]">
                                 <Loader2 className="h-3 w-3 animate-spin" />
                                 {t("transcribing")}
                               </p>
@@ -2156,12 +2156,12 @@ export function MessageThread({
                                 <button
                                   type="button"
                                   onClick={() => void handleTranscribe(msg.id)}
-                                  className="text-xs font-medium text-primary hover:underline"
+                                  className="text-xs font-medium text-[#008069] hover:underline"
                                 >
                                   {t("transcribeVoiceNote")}
                                 </button>
                                 {transcriptFailedIds.has(msg.id) && (
-                                  <span className="text-[11px] text-red-400">
+                                  <span className="text-[11px] text-red-500">
                                     {t("transcriptFailed")}
                                   </span>
                                 )}
@@ -2221,15 +2221,15 @@ export function MessageThread({
         latestCustomerMessageId &&
         (smartRepliesLoading ||
           (smartReplies && smartReplies.length > 0)) && (
-          <div className="border-t border-border bg-card px-3 py-2">
+          <div className="border-t border-[#E9EDEF] bg-white px-3 py-2">
             {smartRepliesLoading ? (
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+              <p className="flex items-center gap-1.5 text-xs text-[#667781]">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {t("smartRepliesLoading")}
               </p>
             ) : (
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-xs text-muted-foreground">
+                <span className="text-xs text-[#667781]">
                   {t("smartRepliesLabel")}
                 </span>
                 {smartReplies?.map((suggestion, i) => (
@@ -2239,7 +2239,7 @@ export function MessageThread({
                     onClick={() =>
                       setComposerFill({ text: suggestion, nonce: Date.now() })
                     }
-                    className="max-w-full truncate rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-primary transition-colors hover:bg-primary/20"
+                    className="max-w-full truncate rounded-full border border-[#00A884]/40 bg-[#00A884]/10 px-2.5 py-1 text-xs text-[#008069] transition-colors hover:bg-[#00A884]/20"
                   >
                     {suggestion}
                   </button>

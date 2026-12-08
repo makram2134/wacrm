@@ -76,7 +76,7 @@ export default function NumberSwitcher({
                 </div>
               </div>
               {isActive ? (
-                <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-800">
+                <span className="rounded-full bg-[#E7F8F3] px-2 py-1 text-xs font-medium text-[#008069]">
                   {t('active')}
                 </span>
               ) : (
@@ -102,7 +102,7 @@ export default function NumberSwitcher({
                 {primaryPhoneNumberId}
               </div>
             </div>
-            <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-medium text-emerald-800">
+            <span className="rounded-full bg-[#E7F8F3] px-2 py-1 text-xs font-medium text-[#008069]">
               {t('active')}
             </span>
           </li>

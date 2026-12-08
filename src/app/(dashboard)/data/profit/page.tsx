@@ -95,7 +95,7 @@ export default function ProfitPage() {
           {t('profitTitle')}
         </h1>
         <p className="text-muted-foreground">{t('profitDescription')}</p>
-        <p className="mt-1 text-sm font-medium text-amber-600 dark:text-amber-400">
+        <p className="mt-1 text-sm font-medium text-amber-600">
           {t('profitManualCostsNote')}
         </p>
       </div>

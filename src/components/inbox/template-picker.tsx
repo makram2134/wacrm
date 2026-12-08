@@ -195,10 +195,10 @@ export function TemplatePicker({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="border-border bg-popover sm:max-w-lg">
+      <DialogContent className="border-[#E9EDEF] bg-white sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-popover-foreground">
-            <LayoutTemplate className="h-4 w-4 text-primary" />
+          <DialogTitle className="flex items-center gap-2 text-[#111B21]">
+            <LayoutTemplate className="h-4 w-4 text-[#008069]" />
             {selected ? selected.name : t("sendTemplate")}
           </DialogTitle>
           <DialogDescription className="text-muted-foreground">
@@ -212,7 +212,7 @@ export function TemplatePicker({
           <div className="max-h-[60vh] space-y-2 overflow-y-auto">
             {loading ? (
               <div className="flex items-center justify-center py-8">
-                <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <Loader2 className="h-5 w-5 animate-spin text-[#008069]" />
               </div>
             ) : templates.length === 0 ? (
               <div className="rounded-md border border-border bg-background/50 p-6 text-center">
@@ -227,15 +227,15 @@ export function TemplatePicker({
                   key={t.id}
                   type="button"
                   onClick={() => pickTemplate(t)}
-                  className="w-full rounded-md border border-border bg-background/50 p-3 text-left transition-colors hover:border-primary/40 hover:bg-popover"
+                  className="w-full rounded-md border border-[#E9EDEF] bg-white p-3 text-left transition-colors hover:border-[#00A884]/40 hover:bg-[#F5F6F6]"
                 >
                   <div className="flex items-start gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className="truncate text-sm font-medium text-popover-foreground">
+                        <p className="truncate text-sm font-medium text-[#111B21]">
                           {t.name}
                         </p>
-                        <Badge className="border border-primary/30 bg-primary/20 text-[10px] text-primary">
+                        <Badge className="border border-[#00A884]/30 bg-[#00A884]/10 text-[10px] text-[#008069]">
                           {t.category}
                         </Badge>
                         {t.language && (
@@ -256,9 +256,9 @@ export function TemplatePicker({
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="rounded-md border border-border bg-background/50 p-3">
+            <div className="rounded-md border border-[#E9EDEF] bg-[#F0F2F5] p-3">
               <p className="mb-1 text-xs text-muted-foreground">{t("preview")}</p>
-              <p className="whitespace-pre-wrap text-sm text-popover-foreground">
+              <p className="whitespace-pre-wrap text-sm text-[#111B21]">
                 {renderBodyPreview(selected.body_text, params)}
               </p>
               {selected.footer_text && (
@@ -269,20 +269,20 @@ export function TemplatePicker({
             </div>
             {slots?.headerVar && (
               <div className="space-y-1">
-                <Label className="text-xs text-popover-foreground">
+                <Label className="text-xs text-[#111B21]">
                   {t("headerVarLabel", { var: `{{${slots.headerVar}}}` })}
                 </Label>
                 <Input
                   value={headerText}
                   onChange={(e) => setHeaderText(e.target.value)}
                   placeholder={t("headerValuePlaceholder")}
-                  className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
+                  className="border-[#E9EDEF] bg-[#F0F2F5] text-[#111B21] placeholder:text-[#667781]"
                 />
               </div>
             )}
             {slots?.bodyVars.map((v, i) => (
               <div key={v} className="space-y-1">
-                <Label className="text-xs text-popover-foreground">{t("bodyVarLabel", { var: `{{${v}}}` })}</Label>
+                <Label className="text-xs text-[#111B21]">{t("bodyVarLabel", { var: `{{${v}}}` })}</Label>
                 <Input
                   value={params[i] ?? ""}
                   onChange={(e) => {
@@ -291,13 +291,13 @@ export function TemplatePicker({
                     setParams(next);
                   }}
                   placeholder={t("bodyValuePlaceholder", { val: `{{${v}}}` })}
-                  className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
+                  className="border-[#E9EDEF] bg-[#F0F2F5] text-[#111B21] placeholder:text-[#667781]"
                 />
               </div>
             ))}
             {slots?.urlButtonSlots.map((slot) => (
               <div key={slot.index} className="space-y-1">
-                <Label className="text-xs text-popover-foreground">
+                <Label className="text-xs text-[#111B21]">
                   {t("urlButtonVarLabel", { text: slot.text, var: "{{1}}" })}
                 </Label>
                 <Input
@@ -309,7 +309,7 @@ export function TemplatePicker({
                     }))
                   }
                   placeholder={t("urlSuffixValuePlaceholder")}
-                  className="border-border bg-muted text-foreground placeholder:text-muted-foreground"
+                  className="border-[#E9EDEF] bg-[#F0F2F5] text-[#111B21] placeholder:text-[#667781]"
                 />
                 <p className="text-[10px] text-muted-foreground break-all">
                   {t("finalUrl", { url: slot.url.replace(/\{\{1\}\}/g, buttonParams[slot.index] || "{{1}}") })}
@@ -325,7 +325,7 @@ export function TemplatePicker({
               <Button
                 variant="outline"
                 onClick={resetSelection}
-                className="border-border text-popover-foreground hover:bg-muted"
+                className="border-[#E9EDEF] text-[#111B21] hover:bg-[#F5F6F6]"
               >
                 <ArrowLeft className="h-4 w-4" />
                 {t("back")}
@@ -333,7 +333,7 @@ export function TemplatePicker({
               <Button
                 disabled={!canConfirm}
                 onClick={confirm}
-                className="bg-primary text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                className="bg-[#00A884] text-white hover:bg-[#008069] disabled:opacity-50"
               >
                 {t("send")}
               </Button>
@@ -342,7 +342,7 @@ export function TemplatePicker({
             <Button
               variant="outline"
               onClick={() => handleOpenChange(false)}
-              className="border-border text-popover-foreground hover:bg-muted"
+              className="border-[#E9EDEF] text-[#111B21] hover:bg-[#F5F6F6]"
             >
               {t("cancel")}
             </Button>

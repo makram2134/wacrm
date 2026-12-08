@@ -288,7 +288,7 @@ export function SalesBundles() {
                 <span
                   className={
                     b.is_active
-                      ? "shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400"
+                      ? "shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-600"
                       : "shrink-0 rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
                   }
                 >
@@ -303,7 +303,7 @@ export function SalesBundles() {
                       variant="ghost"
                       size="icon-sm"
                       onClick={() => deactivate(b)}
-                      className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                      className="text-red-600 hover:bg-red-500/10 hover:text-red-700"
                     >
                       <Trash2 className="h-4 w-4" />
                     </Button>

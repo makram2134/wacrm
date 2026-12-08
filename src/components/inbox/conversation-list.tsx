@@ -56,9 +56,9 @@ interface ConversationListProps {
 }
 
 const STATUS_COLORS: Record<ConversationStatus, string> = {
-  open: "bg-primary",
+  open: "bg-[#00A884]",
   pending: "bg-amber-500",
-  closed: "bg-muted-foreground",
+  closed: "bg-[#8696A0]",
 };
 
 
@@ -396,28 +396,47 @@ export function ConversationList({
     // w-full on mobile so the list occupies the whole viewport when it's
     // the single pane showing; fixed 320px on desktop where it shares the
     // row with the thread + contact sidebar.
-    <div className="neu-raised flex h-full w-full flex-col border-r border-border bg-card lg:w-80">
+    <div className="flex h-full w-full flex-col border-r border-[#E9EDEF] bg-white lg:w-80">
       {/* Search + Filter */}
-      <div className="space-y-2 border-b border-border p-3">
+      <div className="space-y-2 border-b border-[#E9EDEF] p-3">
         <div className="relative">
-          <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-[#667781]" />
           <Input
             value={search}
             onChange={handleSearchChange}
             placeholder={t("searchPlaceholder")}
-            className="border-border bg-muted pl-9 text-sm text-foreground placeholder-muted-foreground focus:border-primary/50"
+            className="rounded-full border-transparent bg-[#F0F2F5] pl-10 text-sm text-[#111B21] placeholder:text-[#667781] focus:border-[#00A884]/50 focus-visible:ring-0"
+          />
+        </div>
+
+        {/* WhatsApp-style quick tabs. All / Unread are real filters wired
+            to the existing filter state. Groups / Business have no
+            backing data in the conversation model (no group or business
+            flag), so they are deliberately not rendered as dead tabs. */}
+        <div className="flex items-center gap-4 px-1 pt-1">
+          <QuickTab
+            active={filter === "all"}
+            onClick={() => setFilter("all")}
+            label={t("filterAll")}
+            count={conversations.length}
+          />
+          <QuickTab
+            active={filter === "unread"}
+            onClick={() => setFilter("unread")}
+            label={t("filterUnread")}
+            count={conversations.filter((c) => c.unread_count > 0).length}
           />
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
           <DropdownMenu>
-            <DropdownMenuTrigger className="inline-flex items-center justify-center h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground rounded-md hover:bg-muted">
+            <DropdownMenuTrigger className="inline-flex items-center justify-center h-7 gap-1 px-2 text-xs text-[#667781] hover:text-[#111B21] rounded-md hover:bg-[#F5F6F6]">
                 {activeFilter?.label ?? t("filterAll")}
                 <ChevronDown className="h-3 w-3" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
-              className="border-border bg-popover"
+              className="border-[#E9EDEF] bg-white"
             >
               {FILTER_OPTIONS.map((opt) => (
                 <DropdownMenuItem
@@ -426,8 +445,8 @@ export function ConversationList({
                   className={cn(
                     "text-sm",
                     filter === opt.value
-                      ? "text-primary"
-                      : "text-popover-foreground"
+                      ? "text-[#008069]"
+                      : "text-[#111B21]"
                   )}
                 >
                   {opt.label}
@@ -440,15 +459,15 @@ export function ConversationList({
             <DropdownMenu>
               <DropdownMenuTrigger
                 className={cn(
-                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                  "inline-flex items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-[#F5F6F6]",
                   selectedTagIds.length > 0
-                    ? "text-primary"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "text-[#008069]"
+                    : "text-[#667781] hover:text-[#111B21]"
                 )}
               >
                 {t("tags")}
                 {selectedTagIds.length > 0 && (
-                  <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+                  <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#00A884] px-1 text-[10px] font-bold text-white">
                     {selectedTagIds.length}
                   </span>
                 )}
@@ -456,14 +475,14 @@ export function ConversationList({
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="start"
-                className="max-h-64 w-56 border-border bg-popover"
+                className="max-h-64 w-56 border-[#E9EDEF] bg-white"
               >
                 {tags.map((t) => (
                   <DropdownMenuCheckboxItem
                     key={t.id}
                     checked={selectedTagIds.includes(t.id)}
                     onCheckedChange={() => toggleTag(t.id)}
-                    className="text-sm text-popover-foreground"
+                    className="text-sm text-[#111B21]"
                   >
                     <span className="flex items-center gap-2">
                       <span
@@ -482,10 +501,10 @@ export function ConversationList({
             <DropdownMenu>
               <DropdownMenuTrigger
                 className={cn(
-                  "inline-flex max-w-40 items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-muted",
+                  "inline-flex max-w-40 items-center justify-center h-7 gap-1 px-2 text-xs rounded-md hover:bg-[#F5F6F6]",
                   selectedCompany
-                    ? "text-primary"
-                    : "text-muted-foreground hover:text-foreground"
+                    ? "text-[#008069]"
+                    : "text-[#667781] hover:text-[#111B21]"
                 )}
               >
                 <span className="truncate">{selectedCompany ?? t("company")}</span>
@@ -493,15 +512,15 @@ export function ConversationList({
               </DropdownMenuTrigger>
               <DropdownMenuContent
                 align="start"
-                className="max-h-64 w-56 border-border bg-popover"
+                className="max-h-64 w-56 border-[#E9EDEF] bg-white"
               >
                 <DropdownMenuItem
                   onClick={() => setSelectedCompany(null)}
                   className={cn(
                     "text-sm",
                     selectedCompany === null
-                      ? "text-primary"
-                      : "text-popover-foreground"
+                      ? "text-[#008069]"
+                      : "text-[#111B21]"
                   )}
                 >
                   {t("allCompanies")}
@@ -513,8 +532,8 @@ export function ConversationList({
                     className={cn(
                       "text-sm",
                       selectedCompany === co
-                        ? "text-primary"
-                        : "text-popover-foreground"
+                        ? "text-[#008069]"
+                        : "text-[#111B21]"
                     )}
                   >
                     <span className="truncate">{co}</span>
@@ -533,7 +552,7 @@ export function ConversationList({
                 <button
                   key={id}
                   onClick={() => toggleTag(id)}
-                  className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-[11px] text-foreground hover:bg-muted/70"
+                  className="inline-flex items-center gap-1 rounded-full bg-[#F0F2F5] px-2 py-0.5 text-[11px] text-[#111B21] hover:bg-[#E9EDEF]"
                 >
                   <span
                     className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -555,7 +574,7 @@ export function ConversationList({
             )}
             <button
               onClick={clearContactFilters}
-              className="px-1 text-[11px] text-muted-foreground hover:text-foreground"
+              className="px-1 text-[11px] text-[#667781] hover:text-[#111B21]"
             >
               {t("clearAll")}
             </button>
@@ -572,18 +591,18 @@ export function ConversationList({
       <ScrollArea className="min-h-0 flex-1">
         {loading ? (
           <div className="flex items-center justify-center py-12">
-            <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+            <div className="h-5 w-5 animate-spin rounded-full border-2 border-[#00A884] border-t-transparent" />
           </div>
         ) : visibleConversations.length === 0 &&
           snoozedConversations.length === 0 ? (
           <div className="px-4 py-12 text-center">
-            <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
+            <p className="text-sm text-[#667781]">{t("noConversations")}</p>
           </div>
         ) : (
           <div className="flex flex-col">
             {visibleConversations.length === 0 ? (
               <div className="px-4 py-8 text-center">
-                <p className="text-sm text-muted-foreground">
+                <p className="text-sm text-[#667781]">
                   {st("allSnoozed")}
                 </p>
               </div>
@@ -611,7 +630,7 @@ export function ConversationList({
               <>
                 <button
                   onClick={() => setShowSnoozed((v) => !v)}
-                  className="flex items-center gap-1.5 border-t border-border px-3 py-2 text-xs text-muted-foreground hover:text-foreground"
+                  className="flex items-center gap-1.5 border-t border-[#E9EDEF] px-3 py-2 text-xs text-[#667781] hover:text-[#111B21]"
                 >
                   <Clock className="h-3.5 w-3.5" />
                   {showSnoozed
@@ -648,6 +667,43 @@ export function ConversationList({
         )}
       </ScrollArea>
     </div>
+  );
+}
+
+/** WhatsApp-style filter tab with a green underline + count badge. */
+function QuickTab({
+  active,
+  onClick,
+  label,
+  count,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  count: number;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "flex items-center gap-1.5 border-b-2 pb-1 pt-0.5 text-sm font-medium transition-colors",
+        active
+          ? "border-[#00A884] text-[#008069]"
+          : "border-transparent text-[#667781] hover:text-[#111B21]",
+      )}
+    >
+      {label}
+      <span
+        className={cn(
+          "rounded-full px-1.5 py-px text-[11px] font-semibold tabular-nums",
+          active ? "bg-[#00A884] text-white" : "bg-[#F0F2F5] text-[#667781]",
+        )}
+      >
+        {count}
+      </span>
+    </button>
   );
 }
 
@@ -820,17 +876,17 @@ function ConversationItem({
         }
       }}
       className={cn(
-        "group/row relative flex w-full cursor-pointer items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
-        isActive && "border-l-2 border-primary bg-muted/70"
+        "group/row relative flex w-full cursor-pointer items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-[#F5F6F6]",
+        isActive && "bg-[#E7F8F3]"
       )}
     >
       {/* Avatar */}
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-muted text-sm font-medium text-foreground">
+      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[#F0F2F5] text-sm font-medium text-[#111B21]">
         {contact?.avatar_url ? (
           <img
             src={contact.avatar_url}
             alt={displayName}
-            className="h-10 w-10 rounded-full object-cover"
+            className="h-12 w-12 rounded-full object-cover"
           />
         ) : (
           initials
@@ -841,7 +897,7 @@ function ConversationItem({
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-1.5">
-            <span className="truncate text-sm font-medium text-foreground">
+            <span className="truncate text-sm font-medium text-[#111B21]">
               {displayName}
             </span>
             {isVipContact(contact) && (
@@ -855,7 +911,7 @@ function ConversationItem({
             )}
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
-            <span className="text-[10px] text-muted-foreground">{timeAgo}</span>
+            <span className="text-[10px] text-[#667781]">{timeAgo}</span>
             {isBlocked && (
               <span
                 className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
@@ -883,16 +939,16 @@ function ConversationItem({
             )}
             {aiStatus === "ai" && (
               <span
-                className="inline-flex items-center gap-1 text-[10px] font-medium text-primary"
+                className="inline-flex items-center gap-1 text-[10px] font-medium text-[#008069]"
                 title={t("aiOnTitle")}
               >
-                <span className="h-1.5 w-1.5 rounded-full bg-primary" />
+                <span className="h-1.5 w-1.5 rounded-full bg-[#00A884]" />
                 {t("aiOn")}
               </span>
             )}
             {aiStatus === "handover" && (
               <span
-                className="text-[10px] text-muted-foreground"
+                className="text-[10px] text-[#667781]"
                 title={t("aiHandoverTitle")}
               >
                 {t("aiHandover")}
@@ -901,7 +957,7 @@ function ConversationItem({
           </span>
         </div>
         <div className="mt-0.5 flex items-center justify-between gap-2">
-          <p className="truncate text-xs text-muted-foreground">
+          <p className="truncate text-xs text-[#667781]">
             {conversation.last_message_text || t("noMessagesYet")}
           </p>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -915,14 +971,14 @@ function ConversationItem({
             )}
             {assigneeInitial && (
               <span
-                className="flex h-4 w-4 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary"
+                className="flex h-4 w-4 items-center justify-center rounded-full bg-[#00A884]/15 text-[9px] font-bold text-[#008069]"
                 title={t("assignedTo", { name: assigneeName })}
               >
                 {assigneeInitial}
               </span>
             )}
             {conversation.unread_count > 0 && (
-              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-[#00A884] px-1 text-[10px] font-bold text-white">
                 {conversation.unread_count}
               </span>
             )}
@@ -946,12 +1002,12 @@ function ConversationItem({
       >
         <DropdownMenu>
           <DropdownMenuTrigger
-            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[#667781] hover:bg-[#E9EDEF] hover:text-[#111B21]"
             aria-label={t("rowMenu")}
           >
-            <MoreVertical className="h-4 w-4" />
+            <MoreVertical className="h-5 w-5" />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="border-border bg-popover">
+          <DropdownMenuContent align="end" className="border-[#E9EDEF] bg-white">
             <DropdownMenuItem
               onClick={() => handleSnooze("1h")}
               className="text-sm text-popover-foreground"

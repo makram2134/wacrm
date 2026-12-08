@@ -206,7 +206,7 @@ export function SalesWinBack() {
               )}
             </Button>
             {created && (
-              <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">
+              <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700">
                 {t("created", { count: created.audience_count })} ·{" "}
                 {t("broadcastId", { id: created.broadcast_id })}
               </p>

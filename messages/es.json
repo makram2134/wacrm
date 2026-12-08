@@ -605,7 +605,10 @@
       "downloadFailed": "No se pudo descargar el adjunto",
       "viewImage": "Ver imagen",
       "expandVideo": "Ampliar video",
-      "imageAlt": "Imagen compartida"
+      "imageAlt": "Imagen compartida",
+      "playVoice": "Reproducir mensaje de voz",
+      "pauseVoice": "Pausar mensaje de voz",
+      "voiceSpeed": "Velocidad de reproducción"
     },
     "mediaViewer": {
       "counter": "{index} de {total}",
@@ -664,6 +667,10 @@
     },
     "sidebar": {
       "contactInfo": "Información del contacto",
+      "about": "Acerca de",
+      "viewAll": "Ver todo",
+      "call": "Llamar",
+      "more": "Más",
       "tags": "Etiquetas",
       "notes": "Notas",
       "deals": "Negocios",
@@ -704,7 +711,8 @@
       "tookOver": "Tomaste el control de este chat.",
       "resumed": "IA reanudada.",
       "updateError": "No se pudo actualizar el asistente de IA.",
-      "networkError": "No se pudo conectar con el servidor."
+      "networkError": "No se pudo conectar con el servidor.",
+      "draftHint": "Toca ✨ para redactar una respuesta"
     },
     "snooze": {
       "allSnoozed": "Todos los chats están silenciados",
@@ -2349,7 +2357,7 @@
     },
     "appearance": {
       "title": "Apariencia",
-      "description": "Define el modo y el color de acento que se usan en toda la app. Se guarda en este dispositivo; pruébalo, cambia al instante.",
+      "description": "La app usa el tema claro de WhatsApp: superficies blancas con acentos en verde WhatsApp. Se guarda en este dispositivo.",
       "mode": "Modo",
       "colorMode": "Modo de color",
       "useMode": "Usar el modo {mode}",
@@ -2381,6 +2389,10 @@
         "rose": {
           "name": "Rosa",
           "tagline": "Atrevido y moderno: para marcas de consumo, creadores y estilo de vida."
+        },
+        "whatsapp": {
+          "name": "WhatsApp",
+          "tagline": "Superficies blancas con verde WhatsApp: el único tema."
         }
       }
     },

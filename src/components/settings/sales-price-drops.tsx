@@ -93,7 +93,7 @@ export function SalesPriceDrops() {
                     <p className="text-sm font-medium text-foreground">
                       {d.service_name}
                     </p>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-xs font-medium text-emerald-600">
                       <ArrowDown className="h-3 w-3" />
                       {t("oldPrice", { price: d.old_price_rs })} →{" "}
                       {t("newPrice", { price: d.new_price_rs })}

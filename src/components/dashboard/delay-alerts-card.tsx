@@ -99,7 +99,7 @@ export function DelayAlertsCard() {
                   <span className="min-w-0 font-medium text-foreground">
                     {order.service_name}
                   </span>
-                  <span className="shrink-0 text-amber-600 dark:text-amber-400">
+                  <span className="shrink-0 text-amber-600">
                     {t('overdueHours', { hours: overdue_hours })}
                   </span>
                 </li>

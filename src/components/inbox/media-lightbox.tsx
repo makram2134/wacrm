@@ -155,7 +155,7 @@ export function MediaLightbox({
               rel="noopener noreferrer"
               aria-label={t("openOriginal")}
               title={t("openOriginal")}
-              className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-[#667781] transition-colors hover:bg-[#F5F6F6] hover:text-[#111B21]"
             >
               <ExternalLink className="h-4 w-4" />
             </a>
@@ -234,7 +234,7 @@ function LightboxImage({
 
   if (status === "error" || broken) {
     return (
-      <div className="flex h-64 w-full min-w-64 flex-col items-center justify-center gap-2 rounded-lg bg-muted text-sm text-muted-foreground">
+      <div className="flex h-64 w-full min-w-64 flex-col items-center justify-center gap-2 rounded-lg bg-[#F0F2F5] text-sm text-[#667781]">
         <ImageOff className="h-8 w-8" />
         <span>{t("failed")}</span>
       </div>
@@ -243,8 +243,8 @@ function LightboxImage({
 
   if (status !== "ready" || !src) {
     return (
-      <div className="flex h-64 w-full min-w-64 items-center justify-center rounded-lg bg-muted">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      <div className="flex h-64 w-full min-w-64 items-center justify-center rounded-lg bg-[#F0F2F5]">
+        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#00A884] border-t-transparent" />
       </div>
     );
   }
@@ -293,7 +293,7 @@ function ToolbarButton({
       disabled={busy}
       aria-label={label}
       title={label}
-      className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-60"
+      className="flex h-8 w-8 items-center justify-center rounded-md text-[#667781] transition-colors hover:bg-[#F5F6F6] hover:text-[#111B21] disabled:opacity-60"
     >
       {busy ? (
         <Loader2 className="h-4 w-4 animate-spin" />
@@ -325,7 +325,7 @@ function NavButton({
       aria-label={label}
       title={label}
       className={cn(
-        "absolute top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-border/60 bg-background/85 text-foreground shadow-md backdrop-blur-sm transition-colors hover:bg-background disabled:pointer-events-none disabled:opacity-0",
+        "absolute top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-[#E9EDEF]/60 bg-white/85 text-[#111B21] shadow-md backdrop-blur-sm transition-colors hover:bg-white disabled:pointer-events-none disabled:opacity-0",
         side === "left" ? "left-1" : "right-1",
       )}
     >
