@@ -443,10 +443,16 @@ export interface SendMediaMessageArgs {
  * agent-initiated media sends. Mirrors `sendTextMessage` — single fetch,
  * throws on non-2xx, returns Meta's message id.
  *
- * Audio is special-cased: Meta rejects `caption` and `filename` on audio
- * messages, so we send `{ link }` only. WhatsApp auto-renders an
- * OGG/Opus file as a playable voice note (waveform) rather than a file
- * attachment.
+ * Audio is special-cased in two ways. Meta rejects `caption` and
+ * `filename` on audio messages, so we send `{ link, ptt: true }` only.
+ * And `ptt: true` is what makes the audio a VOICE MESSAGE (push-to-talk)
+ * rather than a plain audio file: without it WhatsApp renders the clip
+ * as a downloadable audio file, which the recipient's phone saves into
+ * their Gallery. With it, the clip stays a voice message in the chat —
+ * waveform + play button, never saved to the Gallery. Every audio send
+ * in this system is a recorded voice note (the composer has no audio
+ * picker; flows/automations only send voice notes), so audio is always
+ * ptt here.
  */
 export async function sendMediaMessage(
   args: SendMediaMessageArgs,
@@ -461,6 +467,9 @@ export async function sendMediaMessage(
   const media: Record<string, unknown> = { link }
   if (caption && kind !== 'audio') media.caption = caption
   if (kind === 'document' && filename) media.filename = filename
+  // Voice message flag — see the doc comment above. Without ptt the
+  // recipient gets a plain audio file saved to their Gallery.
+  if (kind === 'audio') media.ptt = true
 
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',

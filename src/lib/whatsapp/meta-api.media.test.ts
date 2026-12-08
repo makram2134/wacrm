@@ -60,7 +60,7 @@ describe("sendMediaMessage — payload shape", () => {
     });
   });
 
-  it("sends audio with NO caption and NO filename (Meta rejects both)", async () => {
+  it("sends audio with NO caption and NO filename (Meta rejects both), and ptt: true so it is a voice message, not a Gallery-saved audio file", async () => {
     await sendMediaMessage({
       ...BASE,
       kind: "audio",
@@ -68,7 +68,7 @@ describe("sendMediaMessage — payload shape", () => {
       filename: "voice.ogg",
     });
     expect(captured?.type).toBe("audio");
-    expect(captured?.audio).toEqual({ link: BASE.link });
+    expect(captured?.audio).toEqual({ link: BASE.link, ptt: true });
   });
 
   it("throws when no link is provided", async () => {
