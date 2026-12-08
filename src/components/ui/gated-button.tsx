@@ -63,6 +63,11 @@ interface GatedButtonProps extends Omit<ComponentProps<typeof Button>, "title"> 
   gateReason?: string;
   /** Optional fallback title for the non-gated case. */
   title?: string;
+  /** Classes for the wrapping span (the flex/grid item). Layout
+   *  classes (`order-*`, `shrink-0`, `ml-auto`, …) belong here —
+   *  `className` lands on the inner button and can't position the
+   *  span. */
+  wrapperClassName?: string;
   children?: ReactNode;
 }
 
@@ -72,6 +77,7 @@ export function GatedButton({
   title,
   disabled,
   className,
+  wrapperClassName,
   children,
   ...rest
 }: GatedButtonProps) {
@@ -88,7 +94,7 @@ export function GatedButton({
       // here (not on the button) is what makes the tooltip work
       // in Safari / older Firefox — those browsers don't fire
       // mouseover on disabled buttons.
-      className={cn("inline-flex", !canAct && "cursor-not-allowed")}
+      className={cn("inline-flex", !canAct && "cursor-not-allowed", wrapperClassName)}
       title={tooltip}
     >
       <Button

@@ -1018,7 +1018,11 @@ export function MessageComposer({
               gateReason={tGate("reasons.sendMessages")}
               disabled={sessionExpired || sending}
               onClick={handleSend}
-              className="order-1 h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
+              // Positioning lives on the wrapper span (the flex item) —
+              // GatedButton puts className on the inner button, which
+              // can't order the span (it used to land on the left).
+              wrapperClassName="order-1 shrink-0 sm:order-3"
+              className="h-9 w-9 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40"
             >
               <Send className="h-4 w-4" />
             </GatedButton>
@@ -1159,10 +1163,10 @@ function MediaDraftPreview({
           gateReason={tGate("reasons.sendMessages")}
           disabled={busy}
           onClick={onSend}
-          className={cn(
-            "h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40",
-            draft.kind === "audio" && "ml-auto",
-          )}
+          // `ml-auto` (audio has no caption input) belongs on the wrapper
+          // span — the inner button can't push the span right.
+          wrapperClassName={cn("shrink-0", draft.kind === "audio" && "ml-auto")}
+          className="h-9 w-9 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40"
         >
           <Send className="h-4 w-4" />
         </GatedButton>
