@@ -1,4 +1,56 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ChatMessage } from './types'
+
+export interface LatestInboundRow {
+  content_type: string
+  content_text: string | null
+  media_url: string | null
+  media_type: string | null
+}
+
+/**
+ * The inbound message the bot is about to answer: the one Meta just
+ * delivered (`inboundMessageId`, its wamid) when the caller has it,
+ * else the latest customer message in the thread. Returns the media
+ * columns too, so the caller can tell a voice note (audio + media_url,
+ * no text) from a typed message. Never throws — a failed lookup means
+ * "no inbound found" and the caller falls back to the text context.
+ */
+export async function latestInboundMessage(
+  db: SupabaseClient,
+  conversationId: string,
+  inboundMessageId?: string,
+): Promise<LatestInboundRow | null> {
+  const cols = 'content_type, content_text, media_url, media_type'
+  if (inboundMessageId) {
+    try {
+      const { data, error } = await db
+        .from('messages')
+        .select(cols)
+        .eq('conversation_id', conversationId)
+        .eq('message_id', inboundMessageId)
+        .limit(1)
+      if (!error && data && data.length > 0) {
+        return data[0] as LatestInboundRow
+      }
+    } catch {
+      // Fall through to the latest-customer lookup below.
+    }
+  }
+  try {
+    const { data, error } = await db
+      .from('messages')
+      .select(cols)
+      .eq('conversation_id', conversationId)
+      .eq('sender_type', 'customer')
+      .order('created_at', { ascending: false })
+      .limit(1)
+    if (error || !data || data.length === 0) return null
+    return data[0] as LatestInboundRow
+  } catch {
+    return null
+  }
+}
 
 /**
  * The text to retrieve knowledge against: the most recent customer

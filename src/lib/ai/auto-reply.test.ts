@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
   isSupportConversation: vi.fn(),
+  latestInboundMessage: vi.fn(),
+  transcribeVoiceNote: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
@@ -24,6 +26,16 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('./config', () => ({ loadAiConfig: h.loadAiConfig }))
+vi.mock('./query', () => ({
+  latestInboundMessage: h.latestInboundMessage,
+  latestUserMessage: (messages: { role: string; content: string }[]) => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') return messages[i].content
+    }
+    return messages.length > 0 ? messages[messages.length - 1].content : ''
+  },
+}))
+vi.mock('./transcribe', () => ({ transcribeVoiceNote: h.transcribeVoiceNote }))
 vi.mock('./support', () => ({
   isSupportConversation: h.isSupportConversation,
 }))
@@ -91,7 +103,11 @@ vi.mock('./admin-client', () => ({
   }),
 }))
 
-import { dispatchInboundToAiReply, PINNED_ON_HANDOFF_FALLBACK } from './auto-reply'
+import {
+  dispatchInboundToAiReply,
+  PINNED_ON_HANDOFF_FALLBACK,
+  VOICE_TRANSCRIPTION_FALLBACK,
+} from './auto-reply'
 
 const ARGS = {
   accountId: 'acct-1',
@@ -141,7 +157,18 @@ beforeEach(() => {
   })
   h.sendTypingIndicator.mockResolvedValue(undefined)
   h.isSupportConversation.mockResolvedValue(false)
+  h.latestInboundMessage.mockResolvedValue(null)
+  h.transcribeVoiceNote.mockResolvedValue('transcribed voice text')
 })
+
+function geminiConfig(overrides: Partial<AiConfig> = {}): AiConfig {
+  return aiConfig({
+    provider: 'openai_compatible',
+    model: 'gemini-3.5-flash-lite',
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai/',
+    ...overrides,
+  })
+}
 
 describe('dispatchInboundToAiReply — eligibility gates', () => {
   it('bumps the reply counter and sends on the happy path', async () => {
@@ -274,6 +301,90 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.engineSendText).not.toHaveBeenCalled()
     expect(h.sendTypingIndicator).not.toHaveBeenCalled()
+  })
+})
+
+describe('dispatchInboundToAiReply — voice notes', () => {
+  const voiceRow = {
+    content_type: 'audio',
+    content_text: null,
+    media_url: 'https://example.supabase.co/voice.ogg',
+    media_type: 'audio/ogg; codecs=opus',
+  }
+
+  it('transcribes a voice note and answers it in English', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue(voiceRow)
+    h.transcribeVoiceNote.mockResolvedValue('TikTok followers chahiye')
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.transcribeVoiceNote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        audioUrl: 'https://example.supabase.co/voice.ogg',
+        model: 'gemini-3.5-flash-lite',
+      }),
+    )
+    const generateArgs = h.generateReply.mock.calls[0][0]
+    expect(generateArgs.messages.at(-1)).toEqual({
+      role: 'user',
+      content: '[Voice message] TikTok followers chahiye',
+    })
+    expect(generateArgs.systemPrompt).toContain('Reply in English')
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('still replies when a voice note is the only message (no text context)', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.buildConversationContext.mockResolvedValue([])
+    h.latestInboundMessage.mockResolvedValue(voiceRow)
+    h.transcribeVoiceNote.mockResolvedValue('price kya hai')
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the customer to type when transcription fails', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue(voiceRow)
+    h.transcribeVoiceNote.mockRejectedValue(new Error('gemini down'))
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: VOICE_TRANSCRIPTION_FALLBACK,
+      }),
+    )
+  })
+
+  it('does not transcribe on a non-Gemini provider', async () => {
+    // Default test config is provider 'openai' — voice notes keep
+    // today's behaviour (no transcription, text context only).
+    h.latestInboundMessage.mockResolvedValue(voiceRow)
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.transcribeVoiceNote).not.toHaveBeenCalled()
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    const generateArgs = h.generateReply.mock.calls[0][0]
+    expect(generateArgs.messages).toEqual([{ role: 'user', content: 'hi' }])
+  })
+
+  it('does not transcribe a typed message', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue({
+      content_type: 'text',
+      content_text: 'hi',
+      media_url: null,
+      media_type: null,
+    })
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.transcribeVoiceNote).not.toHaveBeenCalled()
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
   })
 })
 

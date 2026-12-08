@@ -7,7 +7,8 @@ import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
-import { latestUserMessage } from './query'
+import { latestInboundMessage, latestUserMessage } from './query'
+import { transcribeVoiceNote } from './transcribe'
 import { isSupportConversation } from './support'
 import {
   engineSendText,
@@ -25,6 +26,15 @@ import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
  */
 export const PINNED_ON_HANDOFF_FALLBACK =
   'Ji, batayein aapko exactly kya chahiye? Apni requirement tafseel se batayein, ya hamari website par services dekh lein: https://ah-vision-store.vercel.app/'
+
+/**
+ * Sent when a customer's voice note could not be transcribed (download
+ * failed, Gemini error, empty transcript). English, per the owner's
+ * rule that voice notes are always answered in English. Asks the
+ * customer to type the message instead — the bot is NOT pausing here.
+ */
+export const VOICE_TRANSCRIPTION_FALLBACK =
+  "Sorry, I couldn't hear your voice note. Could you please type your message here?"
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -154,7 +164,41 @@ export async function dispatchInboundToAiReply(
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
 
     const messages = await buildConversationContext(db, conversationId)
-    if (messages.length === 0) return
+
+    // A voice note carries no text, so the context builder excluded it
+    // — without this the bot would reply to stale text, or stay silent
+    // when a voice note is the customer's first message. If the inbound
+    // is a voice note, transcribe it with Gemini and treat the
+    // transcript as the latest user turn. Only Gemini accounts can
+    // transcribe (the native Gemini API); other providers keep today's
+    // behaviour — the voice note is simply not answered.
+    // The transcription itself runs after the rate-limit check below,
+    // so a throttled account never burns the shared key on it.
+    const isGemini =
+      config.provider === 'openai_compatible' &&
+      (config.baseUrl ?? '').includes('generativelanguage.googleapis.com')
+    let pendingVoice: {
+      mediaUrl: string
+      mediaType: string | null
+    } | null = null
+    if (isGemini) {
+      const latestInbound = await latestInboundMessage(
+        db,
+        conversationId,
+        inboundMessageId,
+      )
+      if (
+        latestInbound?.content_type === 'audio' &&
+        latestInbound.media_url &&
+        !latestInbound.content_text?.trim()
+      ) {
+        pendingVoice = {
+          mediaUrl: latestInbound.media_url,
+          mediaType: latestInbound.media_type,
+        }
+      }
+    }
+    if (messages.length === 0 && !pendingVoice) return
 
     // Account-wide throttle on the shared BYO key. This bounds a burst
     // across many threads (a marketing blast landing 200 replies at
@@ -183,88 +227,124 @@ export async function dispatchInboundToAiReply(
       await showTypingIndicator(db, accountId, inboundMessageId)
     }
 
+    // Transcribe the pending voice note now that we're committed.
+    // Success → the transcript becomes the latest user turn, and the
+    // reply is in English (owner's rule for voice notes). Failure →
+    // send the fixed "couldn't hear it, please type" reply instead of
+    // calling the model on nothing.
+    let voiceNote = false
+    let voiceFallback = false
+    if (pendingVoice) {
+      try {
+        const transcript = await transcribeVoiceNote({
+          apiKey: config.apiKey,
+          model: config.model,
+          baseUrl: config.baseUrl,
+          audioUrl: pendingVoice.mediaUrl,
+          mimeType: pendingVoice.mediaType || 'audio/ogg',
+        })
+        messages.push({ role: 'user', content: `[Voice message] ${transcript}` })
+        voiceNote = true
+      } catch (err) {
+        console.error('[ai auto-reply] voice transcription failed:', err)
+        voiceFallback = true
+      }
+    }
+    if (messages.length === 0 && !voiceFallback) return
+
     // Ground the reply in the account's knowledge base (best-effort).
-    const knowledge = await retrieveKnowledge(
-      db,
-      accountId,
-      config,
-      latestUserMessage(messages),
-    )
+    const knowledge = voiceFallback
+      ? []
+      : await retrieveKnowledge(
+          db,
+          accountId,
+          config,
+          latestUserMessage(messages),
+        )
 
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
+      replyInEnglish: voiceNote,
     })
 
-    const { text, handoff, usage } = await generateReply({
-      config,
-      systemPrompt,
-      messages,
-    })
+    // Voice-note fallback: nothing to answer from, so skip the model
+    // and send the fixed reply. The handoff path below is bypassed —
+    // the bot is NOT pausing, it is asking for the message in text.
+    let replyText: string
+    if (voiceFallback) {
+      replyText = VOICE_TRANSCRIPTION_FALLBACK
+    } else {
+      const { text, handoff, usage } = await generateReply({
+        config,
+        systemPrompt,
+        messages,
+      })
 
-    // Record token spend on the account's BYO key. Fire-and-forget so it
-    // never adds latency to the customer-facing send: `logAiUsage`
-    // swallows its own errors, so the floating promise can't reject.
-    // Logged regardless of handoff — the provider call happened either
-    // way.
-    void logAiUsage(db, {
-      accountId,
-      conversationId,
-      mode: 'auto_reply',
-      provider: config.provider,
-      model: config.model,
-      usage,
-    })
+      // Record token spend on the account's BYO key. Fire-and-forget so it
+      // never adds latency to the customer-facing send: `logAiUsage`
+      // swallows its own errors, so the floating promise can't reject.
+      // Logged regardless of handoff — the provider call happened either
+      // way.
+      void logAiUsage(db, {
+        accountId,
+        conversationId,
+        mode: 'auto_reply',
+        provider: config.provider,
+        model: config.model,
+        usage,
+      })
 
-    // The model can't (or shouldn't) answer — normally that means stop
-    // auto-replying on this thread and hand it to a human. EXCEPT in a
-    // pinned-on chat: the user explicitly ordered the bot to keep
-    // replying here, so a [[HANDOFF]] (or an empty reply) must NOT
-    // pause the bot, clear the pin, assign a handoff agent, or write
-    // a handoff summary — that is what turned the toggle off after
-    // one reply on 2026-12-07 and let the content automations
-    // double-reply on later messages (the webhook only suppresses
-    // them while the pin holds). Instead the stripped text (when
-    // there is one) goes out through the normal send path below;
-    // when the reply is only the marker, send the fallback asking
-    // what exactly they need. Support-mode chats keep today's
-    // handoff behaviour — only the explicit per-chat pin overrides it.
-    let replyText = text
-    if (handoff || !text) {
-      if (aiOverride) {
-        replyText = text || PINNED_ON_HANDOFF_FALLBACK
-      } else {
-        // The model can't (or shouldn't) answer — stop auto-replying on
-        // this thread and hand it to a human. We (a) pause the bot here
-        // (sticky until re-enabled) and clear the per-chat toggle pin,
-        // so the pin can never resurrect the bot after a handoff, (b)
-        // route the conversation to the configured handoff agent — null
-        // leaves it in the shared queue — and (c) leave a short internal
-        // note so whoever picks it up has context. Assigning fires the
-        // `on_conversation_assigned` trigger, which notifies the agent.
-        const summary = buildHandoffSummary({
-          messages,
-          replyCount: conv.ai_reply_count ?? 0,
-        })
-        await db
-          .from('conversations')
-          .update({
-            ai_autoreply_disabled: true,
-            ai_autoreply_override: false,
-            ai_handoff_summary: summary,
+      replyText = text
+      // The model can't (or shouldn't) answer — normally that means stop
+      // auto-replying on this thread and hand it to a human. EXCEPT in a
+      // pinned-on chat: the user explicitly ordered the bot to keep
+      // replying here, so a [[HANDOFF]] (or an empty reply) must NOT
+      // pause the bot, clear the pin, assign a handoff agent, or write
+      // a handoff summary — that is what turned the toggle off after
+      // one reply on 2026-12-07 and let the content automations
+      // double-reply on later messages (the webhook only suppresses
+      // them while the pin holds). Instead the stripped text (when
+      // there is one) goes out through the normal send path below;
+      // when the reply is only the marker, send the fallback asking
+      // what exactly they need. Support-mode chats keep today's
+      // handoff behaviour — only the explicit per-chat pin overrides it.
+      if (handoff || !text) {
+        if (aiOverride) {
+          replyText = text || PINNED_ON_HANDOFF_FALLBACK
+        } else {
+          // The model can't (or shouldn't) answer — stop auto-replying on
+          // this thread and hand it to a human. We (a) pause the bot here
+          // (sticky until re-enabled) and clear the per-chat toggle pin,
+          // so the pin can never resurrect the bot after a handoff, (b)
+          // route the conversation to the configured handoff agent — null
+          // leaves it in the shared queue — and (c) leave a short internal
+          // note so whoever picks it up has context. Assigning fires the
+          // `on_conversation_assigned` trigger, which notifies the agent.
+          const summary = buildHandoffSummary({
+            messages,
+            replyCount: conv.ai_reply_count ?? 0,
           })
-          .eq('id', conversationId)
-        // Only set the assignee when a target is configured AND the thread
-        // isn't already owned — never stomp an existing human assignment.
-        if (config.handoffAgentId) {
           await db
             .from('conversations')
-            .update({ assigned_agent_id: config.handoffAgentId })
+            .update({
+              ai_autoreply_disabled: true,
+              ai_autoreply_override: false,
+              ai_handoff_summary: summary,
+            })
             .eq('id', conversationId)
-            .is('assigned_agent_id', null)
+          // Only set the assignee when a target is configured AND the thread
+          // isn't already owned — never stomp an existing human assignment.
+          if (config.handoffAgentId) {
+            await db
+              .from('conversations')
+              .update({ assigned_agent_id: config.handoffAgentId })
+              .eq('id', conversationId)
+              .is('assigned_agent_id', null)
+          }
+          return
         }
-        return
       }
     }
 
