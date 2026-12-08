@@ -1,4 +1,5 @@
 import type { AiProvider } from './types'
+import { languageInstruction, type CustomerLanguage } from './language'
 
 // ============================================================
 // Tunables + prompt scaffold for the AI reply assistant.
@@ -61,8 +62,21 @@ export function buildSystemPrompt(args: {
    * this overrides the "same language" guideline below.
    */
   replyInEnglish?: boolean
+  /**
+   * Verified store prices, as a ready-to-paste prompt section (see
+   * `buildPriceListPromptSection` in `../store-prices`). When present,
+   * the model may quote ONLY these prices; anything not listed goes to
+   * the pricing page, never a guessed number.
+   */
+  priceList?: string
+  /**
+   * Language the customer wrote in (text messages only). Adds a
+   * "reply in the same language" instruction. Ignored when
+   * `replyInEnglish` is set — voice notes are always English.
+   */
+  replyLanguage?: CustomerLanguage
 }): string {
-  const { userPrompt, mode, knowledge, replyInEnglish } = args
+  const { userPrompt, mode, knowledge, replyInEnglish, priceList, replyLanguage } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -83,6 +97,16 @@ export function buildSystemPrompt(args: {
     parts.push(
       'The customer\'s latest message was a voice note (spoken, not typed). Reply in English, even if they spoke another language — do not reply in Hindi, Urdu, or Hinglish.',
     )
+  } else if (replyLanguage) {
+    // Text message: match the customer's language (Feature 6). English
+    // needs no extra line — the scaffold already says to reply in the
+    // customer's language — so `languageInstruction` returns null there.
+    const instruction = languageInstruction(replyLanguage)
+    if (instruction) parts.push(instruction)
+  }
+
+  if (priceList && priceList.trim()) {
+    parts.push(priceList.trim())
   }
 
   if (userPrompt && userPrompt.trim()) {

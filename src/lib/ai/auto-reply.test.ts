@@ -13,6 +13,7 @@ const h = vi.hoisted(() => ({
   isSupportConversation: vi.fn(),
   latestInboundMessage: vi.fn(),
   transcribeVoiceNote: vi.fn(),
+  getStorePrices: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
@@ -35,6 +36,11 @@ vi.mock('./query', () => ({
     return messages.length > 0 ? messages[messages.length - 1].content : ''
   },
 }))
+vi.mock('@/lib/store-prices', async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import('@/lib/store-prices')>()
+  return { ...actual, getStorePrices: h.getStorePrices }
+})
 vi.mock('./transcribe', () => ({ transcribeVoiceNote: h.transcribeVoiceNote }))
 vi.mock('./support', () => ({
   isSupportConversation: h.isSupportConversation,
@@ -48,6 +54,14 @@ vi.mock('@/lib/flows/meta-send', () => ({
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
   sendTypingIndicator: h.sendTypingIndicator,
+}))
+// The dispatcher throttles on the real in-memory limiter (30/min per
+// account); with ~45 dispatches in this file the later tests would
+// silently hit it. The limiter itself is covered by its own tests —
+// here it always allows, so every dispatch reaches the LLM mock.
+vi.mock('@/lib/rate-limit', () => ({
+  checkRateLimit: () => ({ success: true, remaining: 29, reset: 0, limit: 30 }),
+  RATE_LIMITS: { aiAutoReplyAccount: { limit: 30, windowMs: 60_000 } },
 }))
 vi.mock('./admin-client', () => ({
   supabaseAdmin: () => ({
@@ -159,6 +173,10 @@ beforeEach(() => {
   h.isSupportConversation.mockResolvedValue(false)
   h.latestInboundMessage.mockResolvedValue(null)
   h.transcribeVoiceNote.mockResolvedValue('transcribed voice text')
+  h.getStorePrices.mockResolvedValue([
+    { category: 'TikTok', name: 'TikTok 1000 Likes', prices: [150] },
+    { category: 'TikTok', name: 'TikTok 1000 Followers', prices: [459, 589, 659] },
+  ])
 })
 
 function geminiConfig(overrides: Partial<AiConfig> = {}): AiConfig {
@@ -682,5 +700,72 @@ describe('dispatchInboundToAiReply — pinned-on handoff (2026-12-07 bug)', () =
       ai_autoreply_disabled: true,
       ai_autoreply_override: false,
     })
+  })
+})
+
+describe('dispatchInboundToAiReply — verified store prices (Feature 1)', () => {
+  it('injects the verified price list into the system prompt', async () => {
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.getStorePrices).toHaveBeenCalledTimes(1)
+    const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
+    expect(systemPrompt).toContain('1000 Likes — Rs 150')
+    expect(systemPrompt).toContain('1000 Followers — Rs 459 / Rs 589 / Rs 659')
+    expect(systemPrompt).toContain('Quote ONLY prices from this list')
+    expect(systemPrompt).toContain('do NOT guess')
+    expect(systemPrompt).toContain('https://ah-vision-store.vercel.app/pricing.html')
+  })
+
+  it('still replies when the price fetch falls back (never blocks the reply)', async () => {
+    h.getStorePrices.mockRejectedValue(new Error('store down'))
+    await dispatchInboundToAiReply(ARGS)
+    // The dispatcher's own try/catch must not swallow the reply: a
+    // price-list failure is a prompt downgrade, not a lost reply.
+    expect(h.engineSendText).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('dispatchInboundToAiReply — language-aware replies (Feature 6)', () => {
+  it('instructs a Roman Urdu reply for a Hinglish text message', async () => {
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'TikTok likes ki price kya hai mujhe chahiye' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
+    expect(systemPrompt).toContain('Roman Urdu / Hinglish')
+    expect(systemPrompt).not.toContain('Reply in English, even if they spoke')
+  })
+
+  it('instructs an Urdu-script reply for Urdu text', async () => {
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'ٹک ٹاک لائکس کی قیمت کیا ہے؟' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
+    expect(systemPrompt).toContain('The customer wrote in Urdu (Urdu script)')
+  })
+
+  it('adds no Hinglish/Urdu instruction for an English text message', async () => {
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'What is the price of TikTok likes?' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
+    expect(systemPrompt).not.toContain('Roman Urdu / Hinglish')
+    expect(systemPrompt).not.toContain('The customer wrote in Urdu')
+  })
+
+  it('voice-note replies stay English even when the transcript is Hinglish', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue({
+      content_type: 'audio',
+      content_text: null,
+      media_url: 'https://example.supabase.co/voice.ogg',
+      media_type: 'audio/ogg; codecs=opus',
+    })
+    h.transcribeVoiceNote.mockResolvedValue('TikTok followers chahiye')
+    await dispatchInboundToAiReply(ARGS)
+    const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
+    expect(systemPrompt).toContain('Reply in English')
+    expect(systemPrompt).not.toContain('Roman Urdu / Hinglish')
   })
 })

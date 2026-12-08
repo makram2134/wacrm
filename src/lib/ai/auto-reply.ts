@@ -9,6 +9,12 @@ import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestInboundMessage, latestUserMessage } from './query'
 import { transcribeVoiceNote } from './transcribe'
+import { detectCustomerLanguage } from './language'
+import {
+  FALLBACK_PRICES,
+  buildPriceListPromptSection,
+  getStorePrices,
+} from '@/lib/store-prices'
 import { isSupportConversation } from './support'
 import {
   engineSendText,
@@ -267,6 +273,20 @@ export async function dispatchInboundToAiReply(
       mode: 'auto_reply',
       knowledge,
       replyInEnglish: voiceNote,
+      // Verified store prices only — the model must never invent a
+      // price (it once quoted TikTok Likes 1K at PKR 120; the real
+      // price is Rs 150). Best-effort: `getStorePrices` falls back to
+      // the baked-in verified list when the store is unreachable, and
+      // even a throw here must not cost the customer their reply.
+      priceList: buildPriceListPromptSection(
+        await getStorePrices().catch(() => FALLBACK_PRICES),
+      ),
+      // Text messages: reply in the customer's own language (Roman
+      // Urdu/Hinglish or English). Voice notes stay English — the
+      // `replyInEnglish` flag above overrides this instruction.
+      replyLanguage: voiceNote
+        ? undefined
+        : detectCustomerLanguage(latestUserMessage(messages)),
     })
 
     // Voice-note fallback: nothing to answer from, so skip the model
