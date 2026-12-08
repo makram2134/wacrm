@@ -1550,7 +1550,8 @@
         "uploadFailed": "Error al subir.",
         "fileTooLarge": "El archivo pesa {size} MB; el límite es 16 MB.",
         "defaultOptionTitle": "Opción",
-        "optionN": "Opción {n}"
+        "optionN": "Opción {n}",
+        "headerImageUrl": "URL de la imagen de encabezado (reemplaza el encabezado de texto)"
       },
       "categories": {
         "messaging": "Mensajería",

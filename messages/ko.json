@@ -1550,7 +1550,8 @@
         "uploadFailed": "업로드에 실패했습니다.",
         "fileTooLarge": "파일이 {size}MB입니다 — 제한은 16MB입니다.",
         "defaultOptionTitle": "옵션",
-        "optionN": "옵션 {n}"
+        "optionN": "옵션 {n}",
+        "headerImageUrl": "헤더 이미지 URL (텍스트 헤더를 대체합니다)"
       },
       "categories": {
         "messaging": "메시징",

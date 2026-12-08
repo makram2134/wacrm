@@ -221,6 +221,7 @@ export function NodeConfigForm({
 
 interface SendButtonsCfg {
   text?: string;
+  header_image_url?: string;
   footer_text?: string;
   buttons?: Array<{ reply_id: string; title: string; next_node_key: string }>;
 }
@@ -270,6 +271,13 @@ function SendButtonsForm({
         value={cfg.text ?? ""}
         onChange={(v) => onUpdateConfig({ text: v })}
         rows={3}
+      />
+      <TextRow
+        label={t("headerImageUrl")}
+        value={cfg.header_image_url ?? ""}
+        onChange={(v) =>
+          onUpdateConfig({ header_image_url: v || undefined })
+        }
       />
       <TextRow
         label={t("footerText")}
@@ -353,6 +361,7 @@ function SendButtonsForm({
 interface SendListCfg {
   text?: string;
   button_label?: string;
+  header_image_url?: string;
   footer_text?: string;
   sections?: Array<{
     title?: string;
@@ -474,6 +483,13 @@ function SendListForm({
           onChange={(v) => onUpdateConfig({ footer_text: v })}
         />
       </div>
+      <TextRow
+        label={t("headerImageUrl")}
+        value={cfg.header_image_url ?? ""}
+        onChange={(v) =>
+          onUpdateConfig({ header_image_url: v || undefined })
+        }
+      />
 
       <div className="mt-2">
         <label className="mb-2 block text-xs text-muted-foreground">

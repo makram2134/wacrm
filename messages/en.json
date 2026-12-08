@@ -1550,7 +1550,8 @@
         "uploadFailed": "Upload failed.",
         "fileTooLarge": "File is {size} MB — limit is 16 MB.",
         "defaultOptionTitle": "Option",
-        "optionN": "Option {n}"
+        "optionN": "Option {n}",
+        "headerImageUrl": "Header image URL (replaces the text header)"
       },
       "categories": {
         "messaging": "Messaging",

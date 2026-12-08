@@ -1550,7 +1550,8 @@
         "uploadFailed": "Falha ao enviar o arquivo.",
         "fileTooLarge": "O arquivo tem {size} MB — o limite é 16 MB.",
         "defaultOptionTitle": "Opção",
-        "optionN": "Opção {n}"
+        "optionN": "Opção {n}",
+        "headerImageUrl": "URL da imagem de cabeçalho (substitui o cabeçalho de texto)"
       },
       "categories": {
         "messaging": "Mensagens",

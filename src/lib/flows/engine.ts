@@ -422,6 +422,7 @@ async function sendButtonsAndSuspend(
     contactId: run.contact_id!,
     bodyText: interpolateVars(cfg.text, run.vars),
     headerText: interpolateOptionalVars(cfg.header_text, run.vars),
+    headerImageUrl: interpolateOptionalVars(cfg.header_image_url, run.vars),
     footerText: interpolateOptionalVars(cfg.footer_text, run.vars),
     buttons: cfg.buttons.map((b) => ({
       id: b.reply_id,
@@ -464,6 +465,7 @@ async function sendListAndSuspend(
     bodyText: interpolateVars(cfg.text, run.vars),
     buttonLabel: interpolateVars(cfg.button_label, run.vars),
     headerText: interpolateOptionalVars(cfg.header_text, run.vars),
+    headerImageUrl: interpolateOptionalVars(cfg.header_image_url, run.vars),
     footerText: interpolateOptionalVars(cfg.footer_text, run.vars),
     sections: cfg.sections.map((s) => ({
       title: interpolateOptionalVars(s.title, run.vars),

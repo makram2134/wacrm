@@ -38,6 +38,8 @@ export interface SendButtonsNodeConfig {
   text: string;
   /** Optional header / footer lines around the buttons. */
   header_text?: string;
+  /** Optional header IMAGE (public URL). Replaces the text header when set — see interactive payload. */
+  header_image_url?: string;
   footer_text?: string;
   /** 1-3 buttons; Meta cap enforced in meta-api validation. */
   buttons: Array<{
@@ -55,6 +57,8 @@ export interface SendListNodeConfig {
   /** Label of the tap-to-expand button on the message bubble. */
   button_label: string;
   header_text?: string;
+  /** Optional header IMAGE (public URL). Replaces the text header when set — see interactive payload. */
+  header_image_url?: string;
   footer_text?: string;
   /** 1-10 rows TOTAL across sections; cap enforced in meta-api. */
   sections: Array<{
