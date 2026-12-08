@@ -135,7 +135,7 @@ export async function verifyPhoneNumber(
   const { phoneNumberId, accessToken } = args
   const url = `${META_API_BASE}/${phoneNumberId}?fields=id,display_phone_number,verified_name,quality_rating`
   const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${accessToken}` },
+  headers: { Authorization: `Bearer ${accessToken}` },
   })
   if (!response.ok) {
     await throwMetaError(response, `Meta API error: ${response.status}`)
@@ -873,6 +873,89 @@ export async function sendReactionMessage(
   }
   const data = await response.json()
   return { messageId: data.messages[0].id }
+}
+
+// ============================================================
+// Block Users API — block / unblock a customer at the Meta level
+//
+// POST /{phone-number-id}/block_users blocks, DELETE unblocks, GET
+// lists. A blocked user cannot message or call the business, and the
+// business cannot message them. Meta's hard rule: only users who
+// messaged the business in the last 24 hours can be blocked — anyone
+// else lands in `failed_users` with error 131047, and the HTTP call
+// still returns 200, so callers MUST inspect the per-user lists.
+// Response shape:
+//   { block_users: { added_users: [{input, wa_id}],
+//                    failed_users: [{input, errors: [{code, title, details}]}] } }
+// Unblock swaps `added_users` for `removed_users`.
+// ============================================================
+
+export interface BlockUsersArgs {
+  phoneNumberId: string
+  accessToken: string
+  /** Phone numbers, E.164 with a leading "+" preferred. */
+  users: string[]
+}
+
+export interface BlockUsersResult {
+  /** Inputs Meta accepted (the `input` values from added/removed_users). */
+  succeeded: string[]
+  /** Inputs Meta refused, with the reason Meta gave. */
+  failed: Array<{ input: string; message: string }>
+}
+
+function parseBlockUsersResponse(data: unknown, successKey: 'added_users' | 'removed_users'): BlockUsersResult {
+  const block = (data as { block_users?: Record<string, unknown> } | null)?.block_users ?? {}
+  const succeededRaw = Array.isArray(block[successKey]) ? (block[successKey] as Array<Record<string, unknown>>) : []
+  const failedRaw = Array.isArray(block.failed_users) ? (block.failed_users as Array<Record<string, unknown>>) : []
+  const succeeded = succeededRaw
+    .map((u) => String(u.input ?? u.wa_id ?? ''))
+    .filter(Boolean)
+  const failed = failedRaw.map((u) => {
+    const errors = Array.isArray(u.errors) ? (u.errors as Array<Record<string, unknown>>) : []
+    const message = errors
+      .map((e) => String(e.details ?? e.title ?? e.message ?? ''))
+      .filter(Boolean)
+      .join(' ') || 'Blocked by Meta'
+    return { input: String(u.input ?? ''), message }
+  })
+  return { succeeded, failed }
+}
+
+async function callBlockUsers(
+  method: 'POST' | 'DELETE',
+  args: BlockUsersArgs,
+  successKey: 'added_users' | 'removed_users',
+): Promise<BlockUsersResult> {
+  const { phoneNumberId, accessToken, users } = args
+  if (users.length === 0) throw new Error('No users to block/unblock')
+  const url = `${META_API_BASE}/${phoneNumberId}/block_users`
+  const response = await fetch(url, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      block_users: users.map((user) => ({ user })),
+    }),
+  })
+  if (!response.ok) {
+    await throwMetaError(response, `Meta API error: ${response.status}`)
+  }
+  const data = await response.json()
+  return parseBlockUsersResponse(data, successKey)
+}
+
+/** Block users at the Meta level. See the section header for the 24h rule. */
+export async function blockUsers(args: BlockUsersArgs): Promise<BlockUsersResult> {
+  return callBlockUsers('POST', args, 'added_users')
+}
+
+/** Unblock users at the Meta level. */
+export async function unblockUsers(args: BlockUsersArgs): Promise<BlockUsersResult> {
+  return callBlockUsers('DELETE', args, 'removed_users')
 }
 
 // ============================================================

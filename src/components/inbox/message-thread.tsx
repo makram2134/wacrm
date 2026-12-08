@@ -951,6 +951,37 @@ export function MessageThread({
     [conversation, user?.id, t],
   );
 
+  // Delete a message from wacrm only. Meta's Cloud API has no recall /
+  // delete-for-everyone, so the message stays on the customer's phone —
+  // the confirm says so plainly. Temp (not-yet-sent) messages can't be
+  // deleted from the server, so they are refused like reactions are.
+  const handleDeleteMessage = useCallback(
+    async (messageId: string) => {
+      if (messageId.startsWith("temp-")) {
+        toast.error(t("waitForSending"));
+        return;
+      }
+      if (!window.confirm(t("deleteMessageConfirm"))) return;
+      try {
+        const res = await fetch("/api/whatsapp/delete-message", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message_id: messageId }),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.error || `HTTP ${res.status}`);
+        }
+        toast.success(t("deleteMessageDone"));
+        onRefresh?.();
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : t("networkError");
+        toast.error(t("deleteMessageFailed", { reason }));
+      }
+    },
+    [onRefresh, t],
+  );
+
   const handleAssignChange = useCallback(
     async (agentId: string | null) => {
       if (!conversation) return;
@@ -1327,6 +1358,7 @@ export function MessageThread({
                         onReact={(emoji) => {
                           if (emoji) void postReaction(msg.id, emoji);
                         }}
+                        onDelete={() => void handleDeleteMessage(msg.id)}
                       >
                         <MessageBubble
                           message={msg}

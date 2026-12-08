@@ -10,8 +10,9 @@ import {
 import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X } from "lucide-react";
+import { Search, ChevronDown, X, MoreVertical, Ban, Trash2 } from "lucide-react";
 import { useTranslations } from "next-intl";
+import { toast } from "sonner";
 import { formatLastActive } from "@/lib/time/last-active";
 import { useAuth } from "@/hooks/use-auth";
 import { fetchAiAccountStatus } from "@/lib/ai/account-status-cache";
@@ -31,6 +32,12 @@ interface ConversationListProps {
   onSelect: (conversation: Conversation) => void;
   conversations: Conversation[];
   onConversationsLoaded: (conversations: Conversation[]) => void;
+  /**
+   * Fired after a block/unblock or chat-delete succeeds on a row, so the
+   * parent can refetch the list (and clear the active thread when its
+   * chat was deleted). `deleted` is true only for a chat delete.
+   */
+  onConversationChanged?: (conversationId: string, deleted: boolean) => void;
   /**
    * Increment to force the fetch effect below to refire. The parent
    * bumps this on realtime reconnect / tab visibility → visible so the
@@ -53,6 +60,7 @@ export function ConversationList({
   onSelect,
   conversations,
   onConversationsLoaded,
+  onConversationChanged,
   resyncToken = 0,
   initialFilter = "all",
 }: ConversationListProps) {
@@ -438,6 +446,7 @@ export function ConversationList({
                 conversation={conv}
                 isActive={conv.id === activeConversationId}
                 onSelect={handleSelect}
+                onConversationChanged={onConversationChanged}
                 now={now}
                 aiAccountStatus={aiAccountStatus}
                 t={t}
@@ -454,6 +463,8 @@ interface ConversationItemProps {
   conversation: Conversation;
   isActive: boolean;
   onSelect: (conversation: Conversation) => void;
+  /** Fired after a block/unblock or chat-delete succeeds on this row. */
+  onConversationChanged?: (conversationId: string, deleted: boolean) => void;
   /** Ticks every minute in the parent so "last active" stays fresh. */
   now: number;
   /**
@@ -472,6 +483,7 @@ function ConversationItem({
   conversation,
   isActive,
   onSelect,
+  onConversationChanged,
   now,
   aiAccountStatus,
   t,
@@ -479,10 +491,60 @@ function ConversationItem({
   const contact = conversation.contact;
   const displayName = contact?.name || contact?.phone || t("unknown");
   const initials = displayName.charAt(0).toUpperCase();
+  const isBlocked = contact?.is_blocked ?? false;
 
   const handleClick = useCallback(() => {
     onSelect(conversation);
   }, [onSelect, conversation]);
+
+  const postAction = useCallback(
+    async (path: string, body: Record<string, unknown>) => {
+      const res = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || `HTTP ${res.status}`);
+      }
+      return res.json().catch(() => ({}));
+    },
+    [],
+  );
+
+  const handleBlockToggle = useCallback(async () => {
+    if (!contact?.id) return;
+    const action = isBlocked ? "unblock" : "block";
+    if (
+      !window.confirm(
+        isBlocked ? t("unblockConfirm") : t("blockConfirm", { name: displayName }),
+      )
+    )
+      return;
+    try {
+      await postAction(`/api/whatsapp/${action}`, { contact_id: contact.id });
+      toast.success(isBlocked ? t("unblocked") : t("blocked"));
+      onConversationChanged?.(conversation.id, false);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : t("actionFailed");
+      toast.error(t("blockFailed", { reason }));
+    }
+  }, [contact, isBlocked, displayName, postAction, onConversationChanged, t, conversation.id]);
+
+  const handleDeleteChat = useCallback(async () => {
+    if (!window.confirm(t("deleteChatConfirm", { name: displayName }))) return;
+    try {
+      await postAction("/api/whatsapp/delete-conversation", {
+        conversation_id: conversation.id,
+      });
+      toast.success(t("chatDeleted"));
+      onConversationChanged?.(conversation.id, true);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : t("actionFailed");
+      toast.error(t("deleteChatFailed", { reason }));
+    }
+  }, [displayName, postAction, onConversationChanged, t, conversation.id]);
 
   // "Last active" — relative time of the last message, in Roman Urdu
   // ("2 ghante pehle"). Derived from the last message timestamp only;
@@ -504,10 +566,21 @@ function ConversationItem({
   });
 
   return (
-    <button
+    // A div (not a <button>) so the row menu can nest a real button
+    // inside it — a button-in-button is invalid HTML and breaks the
+    // menu's click handling.
+    <div
+      role="button"
+      tabIndex={0}
       onClick={handleClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleClick();
+        }
+      }}
       className={cn(
-        "flex w-full items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
+        "group/row relative flex w-full cursor-pointer items-start gap-3 px-3 py-3 text-left transition-colors hover:bg-muted/50",
         isActive && "border-l-2 border-primary bg-muted/70"
       )}
     >
@@ -532,6 +605,15 @@ function ConversationItem({
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="text-[10px] text-muted-foreground">{timeAgo}</span>
+            {isBlocked && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive"
+                title={t("blockedTitle")}
+              >
+                <Ban className="h-2.5 w-2.5" />
+                {t("blocked")}
+              </span>
+            )}
             {aiStatus === "ai" && (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-primary"
@@ -571,6 +653,39 @@ function ConversationItem({
           </div>
         </div>
       </div>
-    </button>
+
+      {/* Row menu: block / unblock + delete chat. stopPropagation so the
+       * menu never selects the row; the trigger only appears on hover
+       * (and for the active row) to keep the list clean. */}
+      <div
+        className="absolute right-1 top-1/2 -translate-y-1/2 opacity-0 transition-opacity focus-within:opacity-100 group-hover/row:opacity-100"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+            aria-label={t("rowMenu")}
+          >
+            <MoreVertical className="h-4 w-4" />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="border-border bg-popover">
+            <DropdownMenuItem
+              onClick={handleBlockToggle}
+              className="text-sm text-popover-foreground"
+            >
+              <Ban className="mr-2 h-4 w-4" />
+              {isBlocked ? t("unblock") : t("block")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={handleDeleteChat}
+              className="text-sm text-destructive focus:text-destructive"
+            >
+              <Trash2 className="mr-2 h-4 w-4" />
+              {t("deleteChat")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
   );
 }

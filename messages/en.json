@@ -357,7 +357,21 @@
       "aiOnTitle": "AI is handling this chat",
       "aiHandover": "Handover",
       "aiHandoverTitle": "AI is paused — a human handles this chat",
-      "unknown": "Unknown"
+      "unknown": "Unknown",
+      "rowMenu": "Conversation options",
+      "block": "Block",
+      "unblock": "Unblock",
+      "blockConfirm": "Block {name}? They will not be able to message or call you, and you will not be able to message them.",
+      "unblockConfirm": "Unblock this contact? They will be able to message you again.",
+      "blocked": "Blocked",
+      "blockedTitle": "This contact is blocked",
+      "unblocked": "Contact unblocked",
+      "blockFailed": "Could not change block status: {reason}",
+      "deleteChat": "Delete chat",
+      "deleteChatConfirm": "Delete the whole chat with {name}? All messages will be removed from wacrm. This cannot be undone.",
+      "chatDeleted": "Chat deleted",
+      "deleteChatFailed": "Could not delete chat: {reason}",
+      "actionFailed": "Something went wrong"
     },
     "messageThread": {
       "backToConversations": "Back to conversations",
@@ -402,7 +416,10 @@
       "aiToggleOff": "AI auto-reply is off for this chat",
       "aiToggleTurnedOn": "AI auto-reply turned on for this chat.",
       "aiToggleTurnedOff": "AI auto-reply turned off for this chat.",
-      "aiToggleUpdateError": "Couldn’t update the AI setting."
+      "aiToggleUpdateError": "Couldn’t update the AI setting.",
+      "deleteMessageConfirm": "Delete this message? It will only be removed from wacrm — WhatsApp does not let a business delete a message from the customer's phone.",
+      "deleteMessageDone": "Message deleted",
+      "deleteMessageFailed": "Could not delete message: {reason}"
     },
     "sessionTimer": {
       "expired": "Expired",
@@ -551,7 +568,15 @@
       "removePhoto": "Remove photo",
       "photoSaved": "Photo saved",
       "photoUploadFailed": "Failed to save photo",
-      "photoTooLarge": "Photo must be under 5 MB"
+      "photoTooLarge": "Photo must be under 5 MB",
+      "block": "Block",
+      "unblock": "Unblock",
+      "blockConfirm": "Block {name}? They will not be able to message or call you, and you will not be able to message them.",
+      "unblockConfirm": "Unblock this contact? They will be able to message you again.",
+      "blocked": "Blocked — this contact cannot message you",
+      "unblocked": "Contact unblocked",
+      "blockFailed": "Could not change block status: {reason}",
+      "actionFailed": "Something went wrong"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -3081,6 +3106,24 @@
       "submitFailed": "Failed to submit template.",
       "metaApiStatus": "Meta API error: {status}",
       "syncFailed": "Failed to sync templates"
+    },
+    "block": {
+      "contactIdRequired": "contact_id is required",
+      "contactNotFound": "Contact not found",
+      "contactNoPhone": "Contact has no phone number or WhatsApp user ID",
+      "unknownMetaError": "Unknown Meta API error",
+      "metaError": "Meta API error: {message}",
+      "metaRefused": "Meta refused to block this user: {message}",
+      "dbUpdateFailed": "User blocked at Meta but the local record could not be updated"
+    },
+    "deleteMessage": {
+      "messageIdRequired": "message_id is required",
+      "messageNotFound": "Message not found",
+      "dbDeleteFailed": "Failed to delete message"
+    },
+    "deleteConversation": {
+      "conversationIdRequired": "conversation_id is required",
+      "dbDeleteFailed": "Failed to delete conversation"
     }
   }
 }

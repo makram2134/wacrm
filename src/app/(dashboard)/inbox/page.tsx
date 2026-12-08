@@ -436,6 +436,23 @@ function InboxPageInner() {
     setResyncToken((n) => n + 1);
   }, []);
 
+  /**
+   * After a row-level block/unblock or chat-delete, refetch the list so
+   * the row shows the new state (or disappears). When the deleted chat
+   * was the open thread, close it — the thread's messages are gone.
+   */
+  const handleConversationChanged = useCallback(
+    (conversationId: string, deleted: boolean) => {
+      if (deleted) {
+        setActiveConversation((prev) =>
+          prev?.id === conversationId ? null : prev,
+        );
+      }
+      setResyncToken((n) => n + 1);
+    },
+    [],
+  );
+
   const handleConversationsLoaded = useCallback(
     (loaded: Conversation[]) => {
       setConversations(loaded);
@@ -675,6 +692,7 @@ function InboxPageInner() {
             onSelect={handleSelectConversation}
             conversations={conversations}
             onConversationsLoaded={handleConversationsLoaded}
+            onConversationChanged={handleConversationChanged}
             resyncToken={resyncToken}
             initialFilter={parseInboxFilter(searchParams.get("filter"))}
           />
@@ -721,7 +739,10 @@ function InboxPageInner() {
             toggle — which is itself desktop-only — never affects it. */}
         {contactPanelOpen && panelFits && (
           <div className="hidden lg:block">
-            <ContactSidebar contact={activeContact} />
+            <ContactSidebar
+              contact={activeContact}
+              onContactChanged={handleManualRefresh}
+            />
           </div>
         )}
       </div>

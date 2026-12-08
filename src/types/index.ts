@@ -121,6 +121,9 @@ export interface Contact {
   avatar_url?: string;
   created_at: string;
   updated_at: string;
+  /** Blocked at the Meta level (Block Users API, migration 067). A
+   *  blocked contact cannot message the business. */
+  is_blocked?: boolean;
   /** Hydrated by queries that embed `contact_tags(tags(*))` (e.g. the
    *  Inbox conversation list, for tag filtering). Absent otherwise. */
   tags?: Tag[];

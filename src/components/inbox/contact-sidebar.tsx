@@ -19,6 +19,7 @@ import {
   X,
   Camera,
   Trash2,
+  Ban,
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -44,9 +45,11 @@ import { addContactTag, deleteContactTag } from "@/lib/contacts/tag-api";
 
 interface ContactSidebarProps {
   contact: Contact | null;
+  /** Fired after a block/unblock succeeds so the parent can refetch. */
+  onContactChanged?: () => void;
 }
 
-export function ContactSidebar({ contact }: ContactSidebarProps) {
+export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProps) {
   const tSidebar = useTranslations("Inbox.sidebar");
   const dateLocale = getDateLocale(useLocale());
   const tThread = useTranslations("Inbox.messageThread");
@@ -71,6 +74,49 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   useEffect(() => {
     setAvatarOverride(undefined);
   }, [contact?.id]);
+
+  // Block state mirrors the contact row until the parent refetches
+  // conversations (same pattern as the avatar override above).
+  const [blocked, setBlocked] = useState<boolean | undefined>(undefined);
+  const [blocking, setBlocking] = useState(false);
+  useEffect(() => {
+    setBlocked(undefined);
+  }, [contact?.id]);
+  const isBlocked = blocked ?? contact?.is_blocked ?? false;
+
+  const handleBlockToggle = useCallback(async () => {
+    if (!contact || blocking) return;
+    const action = isBlocked ? "unblock" : "block";
+    const name = contact.name || contact.phone;
+    if (
+      !window.confirm(
+        isBlocked
+          ? tSidebar("unblockConfirm")
+          : tSidebar("blockConfirm", { name }),
+      )
+    )
+      return;
+    setBlocking(true);
+    try {
+      const res = await fetch(`/api/whatsapp/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ contact_id: contact.id }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || `HTTP ${res.status}`);
+      }
+      setBlocked(!isBlocked);
+      toast.success(isBlocked ? tSidebar("unblocked") : tSidebar("blocked"));
+      onContactChanged?.();
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : tSidebar("actionFailed");
+      toast.error(tSidebar("blockFailed", { reason }));
+    } finally {
+      setBlocking(false);
+    }
+  }, [contact, blocking, isBlocked, onContactChanged, tSidebar]);
 
   const handleAvatarFile = useCallback(
     async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -329,6 +375,28 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
                 <span className="truncate">{contact.email}</span>
               </div>
             )}
+          </div>
+
+          {/* Block / unblock — Meta Block Users API. A blocked contact
+           * cannot message the business. Only blockable while they
+           * messaged in the last 24h; the API says so on failure. */}
+          <div className="mt-3">
+            {isBlocked && (
+              <div className="mb-2 flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm font-medium text-destructive">
+                <Ban className="h-4 w-4" />
+                {tSidebar("blocked")}
+              </div>
+            )}
+            <Button
+              variant={isBlocked ? "outline" : "destructive"}
+              size="sm"
+              onClick={handleBlockToggle}
+              disabled={blocking}
+              className="w-full"
+            >
+              <Ban className="mr-2 h-4 w-4" />
+              {isBlocked ? tSidebar("unblock") : tSidebar("block")}
+            </Button>
           </div>
 
           {/* Divider */}

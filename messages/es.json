@@ -357,7 +357,21 @@
       "aiOnTitle": "AI is handling this chat",
       "aiHandover": "Handover",
       "aiHandoverTitle": "AI is paused — a human handles this chat",
-      "unknown": "Desconocido"
+      "unknown": "Desconocido",
+      "rowMenu": "Opciones de la conversación",
+      "block": "Bloquear",
+      "unblock": "Desbloquear",
+      "blockConfirm": "¿Bloquear a {name}? No podrá enviarte mensajes ni llamarte, y tú tampoco podrás enviarle mensajes.",
+      "unblockConfirm": "¿Desbloquear este contacto? Podrá volver a enviarte mensajes.",
+      "blocked": "Bloqueado",
+      "blockedTitle": "Este contacto está bloqueado",
+      "unblocked": "Contacto desbloqueado",
+      "blockFailed": "No se pudo cambiar el estado de bloqueo: {reason}",
+      "deleteChat": "Eliminar chat",
+      "deleteChatConfirm": "¿Eliminar todo el chat con {name}? Todos los mensajes se eliminarán de wacrm. No se puede deshacer.",
+      "chatDeleted": "Chat eliminado",
+      "deleteChatFailed": "No se pudo eliminar el chat: {reason}",
+      "actionFailed": "Algo salió mal"
     },
     "messageThread": {
       "backToConversations": "Volver a las conversaciones",
@@ -402,7 +416,10 @@
       "aiToggleOff": "La respuesta automática de IA está desactivada en este chat",
       "aiToggleTurnedOn": "Respuesta automática de IA activada en este chat.",
       "aiToggleTurnedOff": "Respuesta automática de IA desactivada en este chat.",
-      "aiToggleUpdateError": "No se pudo actualizar el ajuste de IA."
+      "aiToggleUpdateError": "No se pudo actualizar el ajuste de IA.",
+      "deleteMessageConfirm": "¿Eliminar este mensaje? Solo se eliminará de wacrm — WhatsApp no permite que una empresa elimine un mensaje del teléfono del cliente.",
+      "deleteMessageDone": "Mensaje eliminado",
+      "deleteMessageFailed": "No se pudo eliminar el mensaje: {reason}"
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -551,7 +568,15 @@
       "removePhoto": "Quitar foto",
       "photoSaved": "Foto guardada",
       "photoUploadFailed": "No se pudo guardar la foto",
-      "photoTooLarge": "La foto debe pesar menos de 5 MB"
+      "photoTooLarge": "La foto debe pesar menos de 5 MB",
+      "block": "Bloquear",
+      "unblock": "Desbloquear",
+      "blockConfirm": "¿Bloquear a {name}? No podrá enviarte mensajes ni llamarte, y tú tampoco podrás enviarle mensajes.",
+      "unblockConfirm": "¿Desbloquear este contacto? Podrá volver a enviarte mensajes.",
+      "blocked": "Bloqueado — este contacto no puede enviarte mensajes",
+      "unblocked": "Contacto desbloqueado",
+      "blockFailed": "No se pudo cambiar el estado de bloqueo: {reason}",
+      "actionFailed": "Algo salió mal"
     },
     "aiBanner": {
       "pausedTitle": "El asistente de IA está en pausa aquí",
@@ -3081,6 +3106,24 @@
       "submitFailed": "Error al enviar la plantilla.",
       "metaApiStatus": "Error de la API de Meta: {status}",
       "syncFailed": "Error al sincronizar las plantillas"
+    },
+    "block": {
+      "contactIdRequired": "contact_id es obligatorio",
+      "contactNotFound": "Contacto no encontrado",
+      "contactNoPhone": "El contacto no tiene número de teléfono ni ID de usuario de WhatsApp",
+      "unknownMetaError": "Error desconocido de la API de Meta",
+      "metaError": "Error de la API de Meta: {message}",
+      "metaRefused": "Meta se negó a bloquear a este usuario: {message}",
+      "dbUpdateFailed": "Usuario bloqueado en Meta pero no se pudo actualizar el registro local"
+    },
+    "deleteMessage": {
+      "messageIdRequired": "message_id es obligatorio",
+      "messageNotFound": "Mensaje no encontrado",
+      "dbDeleteFailed": "No se pudo eliminar el mensaje"
+    },
+    "deleteConversation": {
+      "conversationIdRequired": "conversation_id es obligatorio",
+      "dbDeleteFailed": "No se pudo eliminar la conversación"
     }
   }
 }

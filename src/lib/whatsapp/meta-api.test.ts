@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INTERACTIVE_LIMITS,
+  blockUsers,
   sendInteractiveButtons,
   sendInteractiveList,
+  unblockUsers,
 } from "./meta-api";
 
 // All assertions in this file run BEFORE the network call. We stub fetch
@@ -310,5 +312,100 @@ describe("sendInteractiveList — validation", () => {
         },
       },
     });
+  });
+});
+
+describe("blockUsers / unblockUsers — Block Users API", () => {
+  const BLOCK_ARGS: { phoneNumberId: string; accessToken: string; users: string[] } = {
+    phoneNumberId: "test-phone",
+    accessToken: "test-token",
+    users: ["+923081234567"],
+  };
+
+  function stubBlockResponse(body: unknown, status = 200) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify(body), { status })),
+    );
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("blockUsers POSTs to /block_users and reports added users", async () => {
+    let captured: { url: string; body: unknown } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        captured = { url, body: JSON.parse(String(init.body)) };
+        return new Response(
+          JSON.stringify({
+            block_users: {
+              added_users: [{ input: "+923081234567", wa_id: "923081234567" }],
+              failed_users: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const result = await blockUsers({ ...BLOCK_ARGS });
+
+    expect(captured).not.toBeNull();
+    expect(captured!.url).toContain("/test-phone/block_users");
+    expect(captured!.body).toMatchObject({
+      messaging_product: "whatsapp",
+      block_users: [{ user: "+923081234567" }],
+    });
+    expect(result).toEqual({ succeeded: ["+923081234567"], failed: [] });
+  });
+
+  it("blockUsers surfaces per-user failures (e.g. 24h rule) instead of a bare 200", async () => {
+    stubBlockResponse({
+      block_users: {
+        added_users: [],
+        failed_users: [
+          {
+            input: "+923081234567",
+            errors: [
+              {
+                code: 131047,
+                title: "Re-engagement required",
+                details: "User has not messaged in the last 24 hours.",
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const result = await blockUsers({ ...BLOCK_ARGS });
+
+    expect(result.succeeded).toEqual([]);
+    expect(result.failed).toHaveLength(1);
+    expect(result.failed[0].input).toBe("+923081234567");
+    expect(result.failed[0].message).toContain("24 hours");
+  });
+
+  it("unblockUsers DELETEs and reports removed users", async () => {
+    stubBlockResponse({
+      block_users: {
+        removed_users: [{ input: "+923081234567", wa_id: "923081234567" }],
+        failed_users: [],
+      },
+    });
+
+    const result = await unblockUsers({ ...BLOCK_ARGS });
+
+    expect(result).toEqual({ succeeded: ["+923081234567"], failed: [] });
+  });
+
+  it("rejects an empty users list without calling Meta", async () => {
+    vi.stubGlobal("fetch", vi.fn(neverFetch));
+    await expect(blockUsers({ ...BLOCK_ARGS, users: [] })).rejects.toThrow(
+      /No users/,
+    );
   });
 });
