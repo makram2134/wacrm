@@ -42,6 +42,30 @@ interface InstallmentRow {
   paid_at: string | null;
 }
 
+/** Phase 4 (Worker B): per-order experience extras. */
+interface OverdueInfo {
+  expected_delivery_at: string;
+  overdue_hours: number;
+}
+
+interface FeedbackRow {
+  order_id: string;
+  rating: number;
+  comment: string | null;
+}
+
+interface ProofRow {
+  id: string;
+  kind: string;
+  media_url: string | null;
+  note: string | null;
+  created_at: string;
+}
+
+function renderStars(rating: number): string {
+  return '★'.repeat(rating) + '☆'.repeat(Math.max(0, 5 - rating));
+}
+
 const ALERT_TYPE_KEYS: Record<PaymentAlertType, string> = {
   duplicate_screenshot: "alertTypeDuplicateScreenshot",
   amount_mismatch: "alertTypeAmountMismatch",
@@ -55,8 +79,22 @@ const ALERT_TYPE_KEYS: Record<PaymentAlertType, string> = {
  * installments API returns rows), and a "Request refund" action
  * opening a small inline form (POST /api/orders/[id]/refund).
  * All fetches fail open — the strip hides what it cannot load.
+ *
+ * Phase 4 adds, alongside: a delivery-overdue badge (when the
+ * order is in the delay-alerts list), the recorded 1–5 star
+ * feedback (when present), and — for delivered orders only — the
+ * attached delivery proofs plus an attach-proof form
+ * (POST /api/experience/delivery-proof).
  */
-function OrderExtras({ order }: { order: OrderWithWallet }) {
+function OrderExtras({
+  order,
+  overdue,
+  feedback,
+}: {
+  order: OrderWithWallet;
+  overdue?: OverdueInfo | null;
+  feedback?: FeedbackRow | null;
+}) {
   const t = useTranslations("Orders.page");
   const [installments, setInstallments] = useState<InstallmentRow[] | null>(
     null
@@ -65,6 +103,37 @@ function OrderExtras({ order }: { order: OrderWithWallet }) {
   const [refundAmount, setRefundAmount] = useState("");
   const [refundReason, setRefundReason] = useState("");
   const [refundBusy, setRefundBusy] = useState(false);
+  // Delivery proof (delivered orders only; fail-open like the rest).
+  const [proofs, setProofs] = useState<ProofRow[] | null>(null);
+  const [proofOpen, setProofOpen] = useState(false);
+  const [proofKind, setProofKind] = useState<'screenshot' | 'note'>(
+    'screenshot'
+  );
+  const [proofUrl, setProofUrl] = useState('');
+  const [proofNote, setProofNote] = useState('');
+  const [proofBusy, setProofBusy] = useState(false);
+
+  useEffect(() => {
+    if (order.status !== 'delivered') return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/experience/delivery-proof?order_id=${order.id}`
+        );
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && Array.isArray(json.proofs)) {
+          setProofs(json.proofs as ProofRow[]);
+        }
+      } catch {
+        // Fail-open: no proof list when the API is down.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [order.id, order.status]);
 
   useEffect(() => {
     let cancelled = false;
@@ -124,6 +193,37 @@ function OrderExtras({ order }: { order: OrderWithWallet }) {
     }
   }
 
+  async function submitProof() {
+    setProofBusy(true);
+    try {
+      const res = await fetch('/api/experience/delivery-proof', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          order_id: order.id,
+          kind: proofKind,
+          ...(proofKind === 'screenshot'
+            ? { media_url: proofUrl.trim() }
+            : { note: proofNote.trim() }),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(json.error ?? t('toastProofFailed'));
+        return;
+      }
+      toast.success(t('toastProofSaved'));
+      setProofs((prev) => [json.proof as ProofRow, ...(prev ?? [])]);
+      setProofOpen(false);
+      setProofUrl('');
+      setProofNote('');
+    } catch {
+      toast.error(t('toastProofFailed'));
+    } finally {
+      setProofBusy(false);
+    }
+  }
+
   return (
     <div className="border-border bg-card mt-2 rounded-xl border px-4 py-3">
       <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -145,6 +245,25 @@ function OrderExtras({ order }: { order: OrderWithWallet }) {
               : ""}
           </span>
         )}
+        {overdue && (
+          <span className="font-medium text-amber-600 dark:text-amber-400">
+            {t('deliveryOverdue', {
+              date: new Date(
+                overdue.expected_delivery_at
+              ).toLocaleDateString(),
+              hours: overdue.overdue_hours,
+            })}
+          </span>
+        )}
+        {feedback && (
+          <span>
+            {t('feedbackRating', {
+              stars: renderStars(feedback.rating),
+              rating: feedback.rating,
+            })}
+            {feedback.comment ? ` · ${feedback.comment}` : ''}
+          </span>
+        )}
         <Button
           size="sm"
           variant="outline"
@@ -154,6 +273,113 @@ function OrderExtras({ order }: { order: OrderWithWallet }) {
           {t("requestRefund")}
         </Button>
       </div>
+
+      {order.status === 'delivered' && (
+        <div className="text-muted-foreground mt-3 space-y-2 border-t pt-3 text-sm">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span className="text-foreground font-medium">
+              {t('proofTitle')}
+            </span>
+            {proofs && proofs.length > 0 ? (
+              proofs.map((proof) => (
+                <span key={proof.id}>
+                  {proof.kind === 'screenshot' && proof.media_url ? (
+                    <a
+                      href={proof.media_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-primary hover:underline"
+                    >
+                      {t('proofViewScreenshot')}
+                    </a>
+                  ) : (
+                    proof.note
+                  )}
+                </span>
+              ))
+            ) : (
+              <span>{t('proofNone')}</span>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={proofBusy}
+              onClick={() => setProofOpen((open) => !open)}
+            >
+              {t('proofAdd')}
+            </Button>
+          </div>
+
+          {proofOpen && (
+            <div className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label htmlFor={`proof-kind-${order.id}`}>
+                    {t('proofKindLabel')}
+                  </Label>
+                  <select
+                    id={`proof-kind-${order.id}`}
+                    value={proofKind}
+                    onChange={(e) =>
+                      setProofKind(
+                        e.target.value as 'screenshot' | 'note'
+                      )
+                    }
+                    className="border-border bg-background text-foreground flex h-9 w-full rounded-md border px-3 py-1 text-sm shadow-xs outline-none"
+                  >
+                    <option value="screenshot">
+                      {t('proofKindScreenshot')}
+                    </option>
+                    <option value="note">{t('proofKindNote')}</option>
+                  </select>
+                </div>
+                {proofKind === 'screenshot' ? (
+                  <div className="space-y-1">
+                    <Label htmlFor={`proof-url-${order.id}`}>
+                      {t('proofMediaUrl')}
+                    </Label>
+                    <Input
+                      id={`proof-url-${order.id}`}
+                      value={proofUrl}
+                      onChange={(e) => setProofUrl(e.target.value)}
+                      placeholder={t('proofMediaUrlPlaceholder')}
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-1">
+                    <Label htmlFor={`proof-note-${order.id}`}>
+                      {t('proofNote')}
+                    </Label>
+                    <Input
+                      id={`proof-note-${order.id}`}
+                      value={proofNote}
+                      onChange={(e) => setProofNote(e.target.value)}
+                      placeholder={t('proofNotePlaceholder')}
+                    />
+                  </div>
+                )}
+              </div>
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  disabled={proofBusy}
+                  onClick={() => void submitProof()}
+                >
+                  {proofBusy ? t('proofSaving') : t('proofSubmit')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={proofBusy}
+                  onClick={() => setProofOpen(false)}
+                >
+                  {t('cancelRefund')}
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {refundOpen && (
         <div className="border-border mt-3 space-y-3 border-t pt-3">
@@ -230,6 +456,15 @@ export default function OrdersPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [alerts, setAlerts] = useState<PaymentAlert[]>([]);
   const [alertBusy, setAlertBusy] = useState<string | null>(null);
+  // Phase 4 (Worker B): overdue map, feedback map, pending-feedback
+  // list. All fail-open — the page works without them.
+  const [overdueByOrder, setOverdueByOrder] = useState<
+    Record<string, OverdueInfo>
+  >({});
+  const [feedbackByOrder, setFeedbackByOrder] = useState<
+    Record<string, FeedbackRow>
+  >({});
+  const [pendingFeedback, setPendingFeedback] = useState<Order[]>([]);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -270,6 +505,65 @@ export default function OrdersPage() {
         }
       } catch {
         // Fail-open: no alerts section when the API is down.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Delay alerts, feedback ratings, pending feedback: fail-open —
+  // the badges and sections simply stay hidden when the APIs are
+  // unavailable (e.g. Phase 4 migration not applied yet).
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/experience/delay-alerts");
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        if (cancelled || !Array.isArray(json.overdue)) return;
+        const map: Record<string, OverdueInfo> = {};
+        for (const row of json.overdue as Array<{
+          order: { id: string };
+          expected_delivery_at: string;
+          overdue_hours: number;
+        }>) {
+          map[row.order.id] = {
+            expected_delivery_at: row.expected_delivery_at,
+            overdue_hours: row.overdue_hours,
+          };
+        }
+        setOverdueByOrder(map);
+      } catch {
+        // Fail-open.
+      }
+    })();
+    void (async () => {
+      try {
+        const res = await fetch("/api/experience/feedback");
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        if (cancelled || !Array.isArray(json.feedback)) return;
+        const map: Record<string, FeedbackRow> = {};
+        for (const row of json.feedback as FeedbackRow[]) {
+          map[row.order_id] = row;
+        }
+        setFeedbackByOrder(map);
+      } catch {
+        // Fail-open.
+      }
+    })();
+    void (async () => {
+      try {
+        const res = await fetch("/api/experience/feedback?pending=true");
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && Array.isArray(json.pending)) {
+          setPendingFeedback(json.pending as Order[]);
+        }
+      } catch {
+        // Fail-open.
       }
     })();
     return () => {
@@ -366,6 +660,32 @@ export default function OrdersPage() {
         </div>
       )}
 
+      {pendingFeedback.length > 0 && (
+        <div className="space-y-3 rounded-xl border border-sky-500/40 bg-sky-500/5 p-4">
+          <h2 className="text-foreground text-sm font-semibold">
+            {t("pendingFeedbackTitle")}
+          </h2>
+          <p className="text-muted-foreground text-sm">
+            {t("pendingFeedbackHint")}
+          </p>
+          {pendingFeedback.map((order) => (
+            <div
+              key={order.id}
+              className="border-border bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2"
+            >
+              <div className="min-w-0">
+                <p className="text-foreground text-sm font-medium">
+                  {order.service_name}
+                </p>
+                <p className="text-muted-foreground text-sm">
+                  {new Date(order.created_at).toLocaleDateString()}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
           <Button
@@ -398,7 +718,11 @@ export default function OrdersPage() {
           {orders.map((order) => (
             <div key={order.id}>
               <OrderCard order={order} onChanged={handleChanged} />
-              <OrderExtras order={order as OrderWithWallet} />
+              <OrderExtras
+                order={order as OrderWithWallet}
+                overdue={overdueByOrder[order.id] ?? null}
+                feedback={feedbackByOrder[order.id] ?? null}
+              />
             </div>
           ))}
         </div>

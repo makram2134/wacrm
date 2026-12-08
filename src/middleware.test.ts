@@ -114,6 +114,51 @@ describe("middleware — refreshed auth cookies survive redirects", () => {
   });
 });
 
+describe("middleware — customer portal is public, dashboard routes are not", () => {
+  it("lets a signed-out visitor reach /portal/<token> (no redirect to /login)", async () => {
+    mockUser = null;
+
+    const res = await middleware(
+      new NextRequest("https://app.test/portal/abc123def456ghi789jkl012mno345pqr678stu901"),
+    );
+
+    // The portal is intentionally PUBLIC: the token in the URL is
+    // the credential, so a signed-out visitor must get a 200
+    // passthrough here, never a 307 to /login.
+    expect(res.status).toBe(200);
+    expect(res.headers.get("location")).toBeNull();
+  });
+
+  it("redirects a signed-out visitor from /tickets to /login", async () => {
+    mockUser = null;
+
+    const res = await middleware(new NextRequest("https://app.test/tickets"));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+
+  it("redirects a signed-out visitor from /experience to /login", async () => {
+    mockUser = null;
+
+    const res = await middleware(new NextRequest("https://app.test/experience"));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+
+  it("redirects a signed-out visitor from /experience/voice to /login", async () => {
+    mockUser = null;
+
+    const res = await middleware(
+      new NextRequest("https://app.test/experience/voice"),
+    );
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+});
+
 describe("middleware — every dashboard route requires a session", () => {
   // Read the route group rather than hard-coding a list, so a new page added
   // under src/app/(dashboard)/ fails here until it is added to

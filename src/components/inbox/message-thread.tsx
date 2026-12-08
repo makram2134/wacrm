@@ -1355,6 +1355,38 @@ export function MessageThread({
     [onUpdateMessage, t],
   );
 
+  // Create a support ticket from a message (Phase 4, feature 3).
+  // Title is the message text (truncated) so the agent can rename it
+  // on the Tickets page. Until migration 077 is applied the route
+  // answers 503 and the toast says so instead of failing silently.
+  const handleCreateTicket = useCallback(
+    async (message: Message) => {
+      if (!contact) return;
+      const text = (message.content_text ?? "").trim();
+      const title = text ? text.slice(0, 80) : `${message.content_type} message`;
+      try {
+        const res = await fetch("/api/experience/tickets", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contact_id: contact.id,
+            conversation_id: conversation?.id,
+            title,
+          }),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.error || `HTTP ${res.status}`);
+        }
+        toast.success(t("ticketCreated"));
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : t("networkError");
+        toast.error(t("ticketFailed", { reason }));
+      }
+    },
+    [contact, conversation?.id, t],
+  );
+
   const handleAssignChange = useCallback(
     async (agentId: string | null) => {
       if (!conversation) return;
@@ -1788,6 +1820,7 @@ export function MessageThread({
                         }}
                         onDelete={() => void handleDeleteMessage(msg.id)}
                         onStar={() => void handleToggleStar(msg)}
+                        onTicket={() => void handleCreateTicket(msg)}
                         starred={msg.is_starred}
                       >
                         <MessageBubble

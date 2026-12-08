@@ -8,6 +8,7 @@ import {
   KeyboardEvent,
 } from "react";
 import {
+  AudioLines,
   Send,
   LayoutTemplate,
   Paperclip,
@@ -156,6 +157,15 @@ export function MessageComposer({
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [drafting, setDrafting] = useState(false);
+  // TTS voice reply (Phase 4, feature 5): when on, Send posts the
+  // typed reply to /api/experience/tts instead of sending text.
+  // No TTS provider is configured, so the route answers 503 and
+  // the text stays in the composer — nothing fake is ever sent.
+  // `ttsAvailable` is fetched lazily on first toggle-on: null =
+  // unknown yet, false = not configured (honest notice shown).
+  const [sendAsVoice, setSendAsVoice] = useState(false);
+  const [ttsAvailable, setTtsAvailable] = useState<boolean | null>(null);
+  const [ttsSending, setTtsSending] = useState(false);
   // AI summary of this conversation — for the agent only. `summary`
   // is the paragraph; `summaryError` is the message to show when the
   // call failed (no AI config, provider error, empty conversation).
@@ -286,7 +296,68 @@ export function MessageComposer({
     el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
   }, []);
 
+  const handleSendAsVoice = useCallback(async () => {
+    const trimmed = text.trim();
+    if (!trimmed || ttsSending || sessionExpired) return;
+
+    setTtsSending(true);
+    try {
+      const res = await fetch("/api/experience/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: trimmed, conversation_id: conversationId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        // Honest 503: no TTS provider is configured. Keep the text
+        // in the composer so the agent can send it as text instead
+        // (toggle off) — never fall back silently, never fake audio.
+        if (
+          data.code === "tts_not_configured" ||
+          data.code === "tts_provider_not_supported"
+        ) {
+          setTtsAvailable(false);
+          toast.error(t("ttsNotConfigured"));
+        } else {
+          toast.error(data.error ?? t("ttsFailed"));
+        }
+        return;
+      }
+      const audioUrl =
+        typeof data.audio_url === "string" ? data.audio_url : "";
+      const storagePath =
+        typeof data.storage_path === "string" ? data.storage_path : "";
+      if (!audioUrl || !storagePath) {
+        toast.error(t("ttsFailed"));
+        return;
+      }
+      // Sent through the existing voice:true media send, so the
+      // recipient gets a real voice note (waveform + play button).
+      onSendMedia({
+        kind: "audio",
+        mediaUrl: audioUrl,
+        path: storagePath,
+        caption: undefined,
+        filename: undefined,
+        replyToId: replyTo?.id,
+      });
+      setText("");
+      if (textareaRef.current) {
+        textareaRef.current.style.height = "auto";
+      }
+      onClearReply?.();
+    } catch {
+      toast.error(t("ttsFailed"));
+    } finally {
+      setTtsSending(false);
+    }
+  }, [text, ttsSending, sessionExpired, conversationId, onSendMedia, replyTo?.id, onClearReply, t]);
+
   const handleSend = useCallback(async () => {
+    if (sendAsVoice) {
+      await handleSendAsVoice();
+      return;
+    }
     const trimmed = text.trim();
     if (!trimmed || sending || sessionExpired) return;
 
@@ -300,7 +371,23 @@ export function MessageComposer({
     } finally {
       setSending(false);
     }
-  }, [text, sending, sessionExpired, onSend, replyTo?.id]);
+  }, [text, sending, sessionExpired, onSend, replyTo?.id, sendAsVoice, handleSendAsVoice]);
+
+  // "Send as voice" toggle. The TTS status is fetched lazily on
+  // first toggle-on so opening a thread costs no extra request.
+  const handleToggleSendAsVoice = useCallback(async () => {
+    const next = !sendAsVoice;
+    setSendAsVoice(next);
+    if (next && ttsAvailable === null) {
+      try {
+        const res = await fetch("/api/experience/tts");
+        const data = await res.json().catch(() => ({}));
+        setTtsAvailable(res.ok && data.configured === true);
+      } catch {
+        setTtsAvailable(false);
+      }
+    }
+  }, [sendAsVoice, ttsAvailable]);
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -415,6 +502,8 @@ export function MessageComposer({
     setSummary(null);
     setSummaryError(null);
     setDraftVoiceNote(null);
+    setSendAsVoice(false);
+    setTtsAvailable(null);
   }, [conversationId]);
 
   const openInteractiveBuilder = useCallback(
@@ -979,6 +1068,29 @@ export function MessageComposer({
             )}
           </GatedButton>
 
+          {/* TTS voice reply (Phase 4, feature 5): send the typed
+              reply as a voice note. A plain button (not send-gated):
+              the send itself still goes through the gated Send
+              button below. No provider is configured yet, so
+              toggling this on shows the honest notice and Send
+              keeps the text instead of faking audio. */}
+          <button
+            type="button"
+            disabled={inputsDisabled}
+            title={readOnly ? t("readOnlyTitle") : t("sendAsVoice")}
+            aria-label={t("sendAsVoice")}
+            aria-pressed={sendAsVoice}
+            onClick={handleToggleSendAsVoice}
+            className={cn(
+              "inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md p-0 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50",
+              sendAsVoice
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground",
+            )}
+          >
+            <AudioLines className="h-4 w-4" />
+          </button>
+
           {/* AI summary — one paragraph about this chat, for the agent
               only. A plain button (not a send-gated one): it reads the
               conversation and shows a panel, it never sends anything,
@@ -1047,7 +1159,7 @@ export function MessageComposer({
               size="sm"
               canAct={!readOnly}
               gateReason={tGate("reasons.sendMessages")}
-              disabled={sessionExpired || sending}
+              disabled={sessionExpired || sending || ttsSending}
               onClick={handleSend}
               // Positioning lives on the wrapper span (the flex item) —
               // GatedButton puts className on the inner button, which
@@ -1067,6 +1179,15 @@ export function MessageComposer({
       {!draft && !recording && (
         <p className="mt-1 pl-1 text-[10px] text-muted-foreground sm:pl-[5.5rem]">
           {t("draftHint")}
+        </p>
+      )}
+
+      {/* "Send as voice" notice — agent-facing only. While no TTS
+          provider is configured this says so plainly instead of
+          letting the agent believe the reply will go out spoken. */}
+      {sendAsVoice && !draft && !recording && (
+        <p className="mt-1 pl-1 text-[10px] text-amber-400 sm:pl-[5.5rem]">
+          {ttsAvailable === false ? t("ttsNotConfigured") : t("sendAsVoiceHint")}
         </p>
       )}
 

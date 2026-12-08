@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { CornerUpLeft, Copy, SmilePlus, Star, Trash2 } from "lucide-react";
+import { CornerUpLeft, Copy, SmilePlus, Star, TicketPlus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { shouldOpenTouchToolbar } from "@/lib/inbox/context-menu";
@@ -29,6 +29,12 @@ interface MessageActionsProps {
    */
   onStar?: () => void;
   starred?: boolean;
+  /**
+   * Create-ticket action (Phase 4, feature 3). Shown only when
+   * the parent wires it, like onDelete/onStar. The parent opens
+   * the ticket form with this message's contact/conversation.
+   */
+  onTicket?: () => void;
   children: ReactNode;
 }
 
@@ -44,6 +50,7 @@ export function MessageActions({
   onDelete,
   onStar,
   starred = false,
+  onTicket,
   children,
 }: MessageActionsProps) {
   const t = useTranslations("Inbox.actions");
@@ -103,6 +110,11 @@ export function MessageActions({
 
   const handleStar = () => {
     onStar?.();
+    setTouchOpen(false);
+  };
+
+  const handleTicket = () => {
+    onTicket?.();
     setTouchOpen(false);
   };
 
@@ -194,6 +206,16 @@ export function MessageActions({
               className="h-3.5 w-3.5"
               fill={starred ? "currentColor" : "none"}
             />
+          </button>
+        )}
+        {onTicket && (
+          <button
+            type="button"
+            onClick={handleTicket}
+            className="flex h-5 w-5 items-center justify-center rounded-full text-popover-foreground hover:bg-muted hover:text-foreground"
+            aria-label={t("createTicket")}
+          >
+            <TicketPlus className="h-3.5 w-3.5" />
           </button>
         )}
         {onDelete && (

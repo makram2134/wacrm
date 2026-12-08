@@ -48,7 +48,8 @@
     "marketing": "마케팅",
     "segments": "세그먼트",
     "recurring": "반복",
-    "scheduled": "예약됨"
+    "scheduled": "예약됨",
+    "experience": "Experience"
   },
   "Header": {
     "dashboard": "대시보드",
@@ -373,6 +374,15 @@
       "noHistory": "아직 과거 주문이 없습니다. 주문 내역이 쌓이면 예측이 표시됩니다.",
       "serviceDetail": "보통 월 {baseline}건 · 지난번 상승기에는 {preFestival}건",
       "disclaimer": "과거 주문 내역만을 바탕으로 한 추정치입니다. 향후 매출을 보장하지 않으며 축제 날짜는 대략적인 날짜입니다."
+    },
+    "delayAlerts": {
+      "title": "Delivery delays",
+      "description": "Orders past their expected delivery time ({hours}h)",
+      "loadFailed": "Couldn't load delay alerts.",
+      "retry": "Try again",
+      "none": "No overdue orders.",
+      "overdueHours": "{hours}h overdue",
+      "viewOrders": "View orders"
     }
   },
   "Inbox": {
@@ -417,7 +427,9 @@
       "deleteChatFailed": "대화를 삭제할 수 없습니다: {reason}",
       "actionFailed": "문제가 발생했습니다",
       "orderReady": "주문 준비 완료",
-      "orderReadyTitle": "구매 의도: {service}"
+      "orderReadyTitle": "구매 의도: {service}",
+      "vip": "VIP",
+      "vipTitle": "VIP customer — chats jump to the top of the inbox"
     },
     "messageThread": {
       "backToConversations": "대화 목록으로 돌아가기",
@@ -471,7 +483,9 @@
       "messagesTab": "메시지",
       "starFailed": "별표를 업데이트하지 못했습니다: {reason}",
       "smartRepliesLabel": "추천 답장",
-      "smartRepliesLoading": "답장을 찾는 중…"
+      "smartRepliesLoading": "답장을 찾는 중…",
+      "ticketCreated": "Ticket created",
+      "ticketFailed": "Couldn't create ticket: {reason}"
     },
     "sessionTimer": {
       "expired": "만료됨",
@@ -531,7 +545,11 @@
       "summaryLoading": "요약을 만드는 중…",
       "summaryClose": "요약 닫기",
       "draftVoiceNoteHeard": "고객의 음성 메시지를 바탕으로 작성된 초안입니다.",
-      "draftVoiceNoteUnheard": "음성 메시지를 들을 수 없어 텍스트 메시지만으로 초안을 작성했습니다."
+      "draftVoiceNoteUnheard": "음성 메시지를 들을 수 없어 텍스트 메시지만으로 초안을 작성했습니다.",
+      "sendAsVoice": "Send as voice",
+      "sendAsVoiceHint": "Your reply will be sent as a voice note.",
+      "ttsNotConfigured": "Text-to-speech isn't set up yet — no TTS provider is configured, so this reply can't go out as a voice note. Send it as text instead.",
+      "ttsFailed": "Couldn't send this as a voice note."
     },
     "bubble": {
       "photo": "사진",
@@ -576,7 +594,8 @@
       "copied": "복사됨",
       "copyFailed": "복사 실패",
       "star": "별표",
-      "unstar": "별표 해제"
+      "unstar": "별표 해제",
+      "createTicket": "Create ticket"
     },
     "replyQuote": {
       "photo": "[사진]",
@@ -3440,7 +3459,26 @@
       "toastRefundFailed": "환불을 요청하지 못했습니다",
       "toastRefundInvalidAmount": "0보다 큰 환불 금액을 입력하세요",
       "toastRefundRequested": "환불이 요청되었습니다",
-      "walletDeducted": "지갑 사용: {amount}"
+      "walletDeducted": "지갑 사용: {amount}",
+      "deliveryOverdue": "Delivery overdue — expected {date} ({hours}h late)",
+      "feedbackRating": "Rating: {stars} ({rating}/5)",
+      "pendingFeedbackTitle": "Awaiting feedback",
+      "pendingFeedbackHint": "These delivered orders have no rating yet. Ask the customer for a 1–5 star rating through your usual template or broadcast — no automatic request is sent.",
+      "proofTitle": "Delivery proof",
+      "proofNone": "No delivery proof yet",
+      "proofAdd": "Add proof",
+      "proofKindLabel": "Type",
+      "proofKindScreenshot": "Screenshot",
+      "proofKindNote": "Note",
+      "proofMediaUrl": "Screenshot URL",
+      "proofMediaUrlPlaceholder": "https://…",
+      "proofNote": "Note",
+      "proofNotePlaceholder": "Delivered by hand, left at reception…",
+      "proofSubmit": "Save proof",
+      "proofSaving": "Saving…",
+      "toastProofSaved": "Delivery proof saved",
+      "toastProofFailed": "Failed to save delivery proof",
+      "proofViewScreenshot": "View screenshot"
     },
     "status": {
       "order_placed": "주문 접수",
@@ -3778,6 +3816,194 @@
         "loading": "불러오는 중…",
         "delete": "삭제"
       }
+    }
+  },
+  "Experience": {
+    "badges": {
+      "vip": "VIP",
+      "verifiedBuyer": "Verified Buyer",
+      "leadScore": "Lead score: {score}",
+      "leadHot": "Hot",
+      "leadWarm": "Warm",
+      "leadCold": "Cold"
+    },
+    "contacts": {
+      "vipMark": "Mark as VIP",
+      "vipUnmark": "Remove VIP",
+      "vipUpdated": "VIP status updated",
+      "vipFailed": "Failed to update VIP status: {reason}",
+      "mergeAction": "Merge duplicate…",
+      "mergeTitle": "Merge duplicate contact",
+      "mergeDescription": "Merge another contact into {name}. The duplicate's conversations, orders, follow-ups and custom fields move to {name}, then the duplicate is deleted.",
+      "mergeSearchPlaceholder": "Search by name or phone…",
+      "mergeNoMatches": "No matching contacts found.",
+      "mergeConfirm": "Merge {duplicate} into {survivor}? This cannot be undone.",
+      "mergeBtn": "Merge",
+      "mergeSuccess": "Contacts merged",
+      "mergeFailed": "Merge failed: {reason}",
+      "customFieldsAction": "Custom fields",
+      "customFieldsTitle": "Custom fields",
+      "customFieldsDescription": "Extra fields for {name}. Leave a value blank to clear that field.",
+      "customFieldsKeyPlaceholder": "Field name (e.g. city)",
+      "customFieldsValuePlaceholder": "Value",
+      "customFieldsAdd": "Add field",
+      "customFieldsRemove": "Remove field",
+      "customFieldsSave": "Save custom fields",
+      "customFieldsSaved": "Custom fields saved",
+      "customFieldsLoadFailed": "Failed to load custom fields",
+      "customFieldsFailed": "Failed to save custom fields: {reason}",
+      "customFieldsEmpty": "No custom fields yet. Add one below."
+    },
+    "voice": {
+      "title": "Voice",
+      "subtitle": "Voice replies, voice clone, appointments, and voice-order drafts.",
+      "loading": "Loading…",
+      "ttsTitle": "Text-to-speech replies",
+      "ttsProvider": "Provider",
+      "ttsNoProvider": "None set up",
+      "cloneTitle": "Voice clone",
+      "cloneSampleHint": "Send a 1–2 minute recording of your voice. The clone can only speak after a provider verifies the sample.",
+      "uploadSample": "Upload voice sample",
+      "uploading": "Uploading…",
+      "sampleUploaded": "Voice sample uploaded.",
+      "sampleUnreadable": "Couldn't read that recording — try a 1–2 minute voice note.",
+      "sampleUploadFailed": "Couldn't upload the voice sample.",
+      "cloneEnable": "Enable voice clone",
+      "cloneDisable": "Disable voice clone",
+      "cloneNotReady": "The voice clone isn't ready yet — send a voice sample first.",
+      "cloneToggleFailed": "Couldn't change the voice clone setting.",
+      "appointmentsTitle": "Appointments",
+      "appointmentContact": "Contact",
+      "appointmentContactPlaceholder": "Choose a contact",
+      "appointmentWhen": "Date & time",
+      "appointmentPurpose": "Purpose",
+      "appointmentPurposePlaceholder": "e.g. Call about TikTok order",
+      "appointmentBook": "Book appointment",
+      "appointmentCreated": "Appointment booked.",
+      "appointmentCreateFailed": "Couldn't book the appointment.",
+      "appointmentUpdateFailed": "Couldn't update the appointment.",
+      "appointmentComplete": "Complete",
+      "appointmentCancel": "Cancel",
+      "appointmentsEmpty": "No appointments yet.",
+      "appointmentStatus": {
+        "booked": "Booked",
+        "completed": "Completed",
+        "cancelled": "Cancelled"
+      },
+      "draftsTitle": "Voice-order drafts",
+      "draftsEmpty": "No voice-order drafts waiting.",
+      "draftTierChoice": "agent picks the price tier",
+      "draftConfirm": "Confirm order",
+      "draftCancel": "Cancel draft",
+      "draftConfirmed": "Order confirmed.",
+      "draftCancelled": "Draft cancelled.",
+      "draftActionFailed": "Couldn't update the draft."
+    },
+    "page": {
+      "title": "Customer Experience",
+      "subtitle": "Urdu templates, customer portal links and experience shortcuts.",
+      "common": {
+        "copy": "Copy",
+        "copied": "Copied",
+        "loading": "Loading…",
+        "delete": "Delete",
+        "cancel": "Cancel"
+      },
+      "urduTemplates": {
+        "title": "Urdu templates",
+        "description": "Urdu-script WhatsApp template drafts. Submit a draft to Meta by hand, then mark it submitted here.",
+        "nameLabel": "Template name",
+        "namePlaceholder": "e.g. order_ready",
+        "categoryLabel": "Category",
+        "category": {
+          "utility": "Utility",
+          "marketing": "Marketing",
+          "authentication": "Authentication"
+        },
+        "bodyLabel": "Body (Urdu script)",
+        "bodyPlaceholder": "e.g. السلام علیکم! آپ کا آرڈر تیار ہے۔",
+        "bodyHint": "The body must contain Urdu script. Drafts only — nothing here submits to Meta.",
+        "create": "Create draft",
+        "update": "Save changes",
+        "edit": "Edit",
+        "markSubmitted": "Mark submitted",
+        "deleteConfirm": "Delete this draft?",
+        "empty": "No Urdu templates yet",
+        "status": {
+          "draft": "Draft",
+          "submitted": "Submitted",
+          "approved": "Approved",
+          "rejected": "Rejected"
+        }
+      },
+      "portal": {
+        "title": "Customer portal links",
+        "description": "Mint a public 30-day link a customer can open to see their own orders — no login needed.",
+        "searchLabel": "Find a contact",
+        "searchPlaceholder": "Name or phone number",
+        "search": "Search",
+        "noResults": "No contacts found",
+        "generate": "Generate link",
+        "linkLabel": "Portal link",
+        "expiresAt": "Link expires {date}"
+      },
+      "quickLinks": {
+        "title": "Shortcuts",
+        "tickets": "Tickets",
+        "voice": "Voice ordering",
+        "orders": "Orders"
+      }
+    }
+  },
+  "Tickets": {
+    "page": {
+      "title": "Support tickets",
+      "description": "Complaints tracked as tickets, from open to resolved.",
+      "filterAll": "All",
+      "loadFailed": "Failed to load tickets",
+      "noTickets": "No tickets yet",
+      "createTicket": "New ticket",
+      "titleLabel": "Title",
+      "titlePlaceholder": "e.g. Late delivery",
+      "contactLabel": "Contact",
+      "selectContact": "Select a contact",
+      "creating": "Creating…",
+      "cancel": "Cancel",
+      "toastCreateInvalid": "Enter a title and pick a contact",
+      "toastCreated": "Ticket created",
+      "toastCreateFailed": "Failed to create ticket",
+      "toastStatusFailed": "Failed to update ticket",
+      "toastStatusUpdated": "Ticket updated",
+      "startProgress": "Start progress",
+      "resolve": "Resolve",
+      "reopen": "Reopen",
+      "colTitle": "Title",
+      "colContact": "Contact",
+      "colStatus": "Status",
+      "colCreated": "Created",
+      "contactUnknown": "Unknown contact"
+    },
+    "status": {
+      "open": "Open",
+      "in_progress": "In progress",
+      "resolved": "Resolved"
+    }
+  },
+  "PortalPage": {
+    "title": "Your Orders",
+    "subtitle": "Orders linked to this portal link.",
+    "loading": "Loading your orders…",
+    "notFound": "This link is invalid or expired",
+    "notFoundHint": "Ask the store for a fresh portal link.",
+    "empty": "No orders yet",
+    "quantity": "Qty {count}",
+    "total": "Total {amount}",
+    "orderedOn": "Ordered {date}",
+    "status": {
+      "order_placed": "Order Placed",
+      "payment_done": "Payment Done",
+      "delivered": "Delivered",
+      "cancelled": "Cancelled"
     }
   }
 }

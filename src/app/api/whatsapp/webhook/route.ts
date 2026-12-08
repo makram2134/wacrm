@@ -41,6 +41,11 @@ import {
 } from '@/lib/marketing/inbound-menu'
 import { parseReferral } from '@/lib/marketing/attribution'
 import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-reply'
+import { transcribeVoiceNote } from '@/lib/ai/transcribe'
+import {
+  createSupabaseVoiceOrderingStore,
+  handleVoiceOrderTranscript,
+} from '@/lib/experience/voice-ordering'
 import { maybeAutoPinAiForNewContact } from '@/lib/ai/auto-pin'
 import { isSupportConversation } from '@/lib/ai/support'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
@@ -1245,6 +1250,62 @@ async function processMessage(
       // the reply is generated.
       inboundMessageId: message.id,
     })
+  }
+
+  // ============================================================
+  // Voice ordering (Phase 4, feature 14) — a customer sends a
+  // voice note to order. Runs AFTER the AI dispatch above, so it
+  // runs after transcription in sequence — but note the
+  // transcript itself is NOT shared: dispatchInboundToAiReply
+  // keeps its transcript as a local variable and returns void,
+  // so this hook re-transcribes the same voice note with the
+  // same Gemini helper (one extra Gemini call per voice note).
+  // A future optimisation is to persist the AI layer's
+  // transcript on the message row and read it here instead.
+  // The hook creates an ORDER DRAFT only — never a real order,
+  // never an auto-confirm — and payment confirmations fall
+  // through to the AI/payment flow untouched (the hook's guard
+  // reuses the inbound-menu payment-confirmation wording).
+  // Fail-open: any failure here is logged and the webhook's
+  // 200 OK to Meta is unaffected. Skipped for spam-blocked
+  // contacts, and when the media URL is the relative
+  // /api/whatsapp/media proxy path (mirroring off) — the AI
+  // layer cannot fetch that server-side either.
+  // ============================================================
+  if (!spamBlocked && contentType === 'audio' && mediaUrl && !mediaUrl.startsWith('/')) {
+    try {
+      const aiConfig = await loadAiConfig(
+        supabaseAdmin(),
+        accountId,
+        { requireActive: false },
+      ).catch(() => null)
+      const isGemini =
+        aiConfig?.provider === 'openai_compatible' &&
+        (aiConfig.baseUrl ?? '').includes('generativelanguage.googleapis.com')
+      if (isGemini && aiConfig) {
+        const transcript = await transcribeVoiceNote({
+          apiKey: aiConfig.apiKey,
+          model: aiConfig.model,
+          baseUrl: aiConfig.baseUrl,
+          audioUrl: mediaUrl,
+          mimeType: mediaType || 'audio/ogg',
+        })
+        const orderResult = await handleVoiceOrderTranscript({
+          db: createSupabaseVoiceOrderingStore(supabaseAdmin()),
+          accountId,
+          conversationId: conversation.id,
+          contactId: contactRecord.id,
+          transcript,
+        })
+        if (orderResult.created) {
+          console.log(
+            `[webhook] voice order draft created: ${orderResult.draftId}`,
+          )
+        }
+      }
+    } catch (err) {
+      console.error('[webhook] voice ordering failed (continuing):', err)
+    }
   }
 
   // message.received webhook (public API). Awaited — not fire-and-forget

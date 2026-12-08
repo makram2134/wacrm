@@ -49,6 +49,8 @@ import {
   SlidersHorizontal,
   Filter,
   X,
+  Crown,
+  GitMerge,
 } from 'lucide-react';
 import { ContactForm } from '@/components/contacts/contact-form';
 import { ContactDetailView } from '@/components/contacts/contact-detail-view';
@@ -57,6 +59,7 @@ import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useLocale, useTranslations } from 'next-intl';
+import { isVipContact } from '@/lib/experience/badges';
 import {
   contactSearchFilter,
   contactSearchPattern,
@@ -71,6 +74,11 @@ interface ContactWithTags extends Contact {
 
 export default function ContactsPage() {
   const t = useTranslations('Contacts.page');
+  // Phase 4 strings live under the Experience namespace; the
+  // coordinator adds the keys — until then next-intl falls back to
+  // the key itself.
+  const tExp = useTranslations('Experience.contacts');
+  const tBadges = useTranslations('Experience.badges');
   const locale = useLocale();
   const tGate = useTranslations('GatedButton');
   const supabase = createClient();
@@ -100,6 +108,19 @@ export default function ContactsPage() {
   // Bulk selection (page-scoped — only the loaded rows are selectable)
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+
+  // Phase 4 — duplicate merge dialog (survivor = mergeTarget).
+  const [mergeTarget, setMergeTarget] = useState<Contact | null>(null);
+  const [mergeSearch, setMergeSearch] = useState('');
+  const [mergeResults, setMergeResults] = useState<Contact[]>([]);
+  const [mergeSelected, setMergeSelected] = useState<Contact | null>(null);
+  const [merging, setMerging] = useState(false);
+
+  // Phase 4 — per-contact custom-fields editor.
+  const [cfContact, setCfContact] = useState<Contact | null>(null);
+  const [cfRows, setCfRows] = useState<{ key: string; value: string }[]>([]);
+  const [cfLoading, setCfLoading] = useState(false);
+  const [cfSaving, setCfSaving] = useState(false);
 
   // All tags for display
   const [tagsMap, setTagsMap] = useState<Record<string, Tag>>({});
@@ -332,6 +353,129 @@ export default function ContactsPage() {
 
     setDeleting(false);
     setBulkDeleteOpen(false);
+  }
+
+  // Phase 4 — VIP toggle (feature 12). The flag lives on
+  // contacts.is_vip (migration 077); until then the API answers
+  // 503 and the toast says so instead of failing silently.
+  async function handleVipToggle(contact: Contact) {
+    const next = !isVipContact(contact);
+    try {
+      const res = await fetch(`/api/experience/contacts/${contact.id}/vip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_vip: next }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || `HTTP ${res.status}`);
+      }
+      toast.success(tExp('vipUpdated'));
+      fetchContacts();
+    } catch (err) {
+      toast.error(tExp('vipFailed', { reason: err instanceof Error ? err.message : '' }));
+    }
+  }
+
+  // Phase 4 — duplicate merge (feature 2). Search other contacts by
+  // name/phone; the picked one is folded into mergeTarget.
+  async function searchDuplicates(term: string) {
+    setMergeSearch(term);
+    setMergeSelected(null);
+    const q = term.trim().replace(/[%_,]/g, '');
+    if (!mergeTarget || q.length < 2) {
+      setMergeResults([]);
+      return;
+    }
+    const { data } = await supabase
+      .from('contacts')
+      .select('id, name, phone, email, company, created_at, updated_at, account_id, user_id')
+      .neq('id', mergeTarget.id)
+      .or(`name.ilike.%${q}%,phone.ilike.%${q}%`)
+      .order('created_at', { ascending: false })
+      .limit(10);
+    setMergeResults((data ?? []) as Contact[]);
+  }
+
+  async function handleMerge() {
+    if (!mergeTarget || !mergeSelected) return;
+    if (
+      !window.confirm(
+        tExp('mergeConfirm', {
+          duplicate: mergeSelected.name || mergeSelected.phone,
+          survivor: mergeTarget.name || mergeTarget.phone,
+        })
+      )
+    )
+      return;
+    setMerging(true);
+    try {
+      const res = await fetch(`/api/experience/contacts/${mergeTarget.id}/merge`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ duplicate_id: mergeSelected.id }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.error || `HTTP ${res.status}`);
+      toast.success(tExp('mergeSuccess'));
+      setMergeTarget(null);
+      setMergeSelected(null);
+      setMergeSearch('');
+      setMergeResults([]);
+      fetchContacts();
+    } catch (err) {
+      toast.error(tExp('mergeFailed', { reason: err instanceof Error ? err.message : '' }));
+    } finally {
+      setMerging(false);
+    }
+  }
+
+  // Phase 4 — per-contact custom fields (feature 8). Blank values
+  // clear the field; keys are normalised server-side.
+  async function openCustomFields(contact: Contact) {
+    setCfContact(contact);
+    setCfRows([]);
+    setCfLoading(true);
+    try {
+      const res = await fetch(`/api/experience/contacts/${contact.id}/custom-fields`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as { fields?: Record<string, string> };
+      setCfRows(
+        Object.entries(payload.fields ?? {}).map(([key, value]) => ({ key, value }))
+      );
+    } catch {
+      toast.error(tExp('customFieldsLoadFailed'));
+      setCfContact(null);
+    } finally {
+      setCfLoading(false);
+    }
+  }
+
+  async function handleSaveCustomFields() {
+    if (!cfContact) return;
+    const fields: Record<string, string> = {};
+    for (const row of cfRows) {
+      const key = row.key.trim();
+      if (key) fields[key] = row.value;
+    }
+    setCfSaving(true);
+    try {
+      const res = await fetch(`/api/experience/contacts/${cfContact.id}/custom-fields`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fields }),
+      });
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || `HTTP ${res.status}`);
+      }
+      toast.success(tExp('customFieldsSaved'));
+      setCfContact(null);
+    } catch (err) {
+      toast.error(tExp('customFieldsFailed', { reason: err instanceof Error ? err.message : '' }));
+    } finally {
+      setCfSaving(false);
+    }
   }
 
   const totalPages = Math.ceil(totalCount / PAGE_SIZE);
@@ -621,7 +765,18 @@ export default function ContactsPage() {
                     />
                   </TableCell>
                   <TableCell className="text-foreground font-medium">
-                    {contact.name || <span className="text-muted-foreground italic">{t('unnamed')}</span>}
+                    <span className="inline-flex items-center gap-1.5">
+                      {contact.name || <span className="text-muted-foreground italic">{t('unnamed')}</span>}
+                      {isVipContact(contact) && (
+                        <span
+                          className="inline-flex items-center gap-0.5 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+                          title={tBadges('vip')}
+                        >
+                          <Crown className="size-3" />
+                          {tBadges('vip')}
+                        </span>
+                      )}
+                    </span>
                   </TableCell>
                   <TableCell className="text-muted-foreground font-mono text-xs">
                     {contact.phone}
@@ -691,6 +846,40 @@ export default function ContactsPage() {
                         >
                           <Pencil className="size-4" />
                           {t('editAction')}
+                        </DropdownMenuItem>
+                        {/* Phase 4 — VIP toggle, duplicate merge, custom fields. */}
+                        <DropdownMenuItem
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleVipToggle(contact);
+                          }}
+                          className="text-popover-foreground focus:bg-muted focus:text-foreground"
+                        >
+                          <Crown className="size-4" />
+                          {isVipContact(contact) ? tExp('vipUnmark') : tExp('vipMark')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setMergeTarget(contact);
+                            setMergeSearch('');
+                            setMergeResults([]);
+                            setMergeSelected(null);
+                          }}
+                          className="text-popover-foreground focus:bg-muted focus:text-foreground"
+                        >
+                          <GitMerge className="size-4" />
+                          {tExp('mergeAction')}
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void openCustomFields(contact);
+                          }}
+                          className="text-popover-foreground focus:bg-muted focus:text-foreground"
+                        >
+                          <SlidersHorizontal className="size-4" />
+                          {tExp('customFieldsAction')}
                         </DropdownMenuItem>
                         <DropdownMenuSeparator className="bg-border" />
                         <DropdownMenuItem
@@ -843,6 +1032,135 @@ export default function ContactsPage() {
             >
               {deleting && <Loader2 className="size-4 animate-spin" />}
               {t('deleteBtn')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      {/* Phase 4 — Duplicate Merge Dialog. The row's contact is the
+          survivor; search picks the duplicate to fold into it. */}
+      <Dialog open={mergeTarget !== null} onOpenChange={(open) => { if (!open) setMergeTarget(null); }}>
+        <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">{tExp('mergeTitle')}</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {tExp('mergeDescription', { name: mergeTarget?.name || mergeTarget?.phone || '' })}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Input
+              value={mergeSearch}
+              onChange={(e) => void searchDuplicates(e.target.value)}
+              placeholder={tExp('mergeSearchPlaceholder')}
+              className="bg-card border-border text-foreground placeholder:text-muted-foreground"
+            />
+            {mergeResults.length > 0 && (
+              <div className="max-h-48 overflow-y-auto rounded-lg border border-border">
+                {mergeResults.map((candidate) => (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    onClick={() => setMergeSelected(candidate)}
+                    className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-muted/50 ${mergeSelected?.id === candidate.id ? 'bg-primary/10 text-primary' : 'text-popover-foreground'}`}
+                  >
+                    <span>{candidate.name || candidate.phone}</span>
+                    <span className="font-mono text-xs text-muted-foreground">{candidate.phone}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {mergeSearch.trim().length >= 2 && mergeResults.length === 0 && (
+              <p className="text-sm text-muted-foreground">{tExp('mergeNoMatches')}</p>
+            )}
+          </div>
+          <DialogFooter className="bg-popover border-border">
+            <Button
+              variant="outline"
+              onClick={() => setMergeTarget(null)}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              {t('cancel')}
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={handleMerge}
+              disabled={!mergeSelected || merging}
+            >
+              {merging && <Loader2 className="size-4 animate-spin" />}
+              {tExp('mergeBtn')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Phase 4 — Custom Fields Editor. Blank value clears the field. */}
+      <Dialog open={cfContact !== null} onOpenChange={(open) => { if (!open) setCfContact(null); }}>
+        <DialogContent className="bg-popover border-border text-popover-foreground sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-popover-foreground">{tExp('customFieldsTitle')}</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              {tExp('customFieldsDescription', { name: cfContact?.name || cfContact?.phone || '' })}
+            </DialogDescription>
+          </DialogHeader>
+          {cfLoading ? (
+            <div className="flex items-center justify-center py-8">
+              <Loader2 className="size-6 animate-spin text-primary" />
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {cfRows.length === 0 && (
+                <p className="text-sm text-muted-foreground">{tExp('customFieldsEmpty')}</p>
+              )}
+              {cfRows.map((row, index) => (
+                <div key={index} className="flex items-center gap-2">
+                  <Input
+                    value={row.key}
+                    onChange={(e) =>
+                      setCfRows((prev) => prev.map((r, i) => (i === index ? { ...r, key: e.target.value } : r)))
+                    }
+                    placeholder={tExp('customFieldsKeyPlaceholder')}
+                    className="w-40 bg-card border-border text-foreground placeholder:text-muted-foreground"
+                  />
+                  <Input
+                    value={row.value}
+                    onChange={(e) =>
+                      setCfRows((prev) => prev.map((r, i) => (i === index ? { ...r, value: e.target.value } : r)))
+                    }
+                    placeholder={tExp('customFieldsValuePlaceholder')}
+                    className="flex-1 bg-card border-border text-foreground placeholder:text-muted-foreground"
+                  />
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setCfRows((prev) => prev.filter((_, i) => i !== index))}
+                    className="text-muted-foreground hover:text-foreground"
+                    aria-label={tExp('customFieldsRemove')}
+                  >
+                    <X className="size-4" />
+                  </Button>
+                </div>
+              ))}
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setCfRows((prev) => [...prev, { key: '', value: '' }])}
+                className="border-border text-muted-foreground hover:bg-muted"
+              >
+                <Plus className="size-4" />
+                {tExp('customFieldsAdd')}
+              </Button>
+            </div>
+          )}
+          <DialogFooter className="bg-popover border-border">
+            <Button
+              variant="outline"
+              onClick={() => setCfContact(null)}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              {t('cancel')}
+            </Button>
+            <Button onClick={handleSaveCustomFields} disabled={cfLoading || cfSaving}>
+              {cfSaving && <Loader2 className="size-4 animate-spin" />}
+              {tExp('customFieldsSave')}
             </Button>
           </DialogFooter>
         </DialogContent>

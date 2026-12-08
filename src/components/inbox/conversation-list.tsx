@@ -10,9 +10,10 @@ import {
 import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, MoreVertical, Ban, Trash2, Clock } from "lucide-react";
+import { Search, ChevronDown, X, MoreVertical, Ban, Trash2, Clock, Crown } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
+import { isVipContact, sortVipFirst } from "@/lib/experience/badges";
 import { formatLastActive } from "@/lib/time/last-active";
 import {
   computeSnoozeUntil,
@@ -303,8 +304,10 @@ export function ConversationList({
   // Snooze split — applied AFTER the existing filter/search, so those
   // keep behaving exactly as before. A snoozed chat is one whose
   // deadline is still in the future; a due one rejoins `visible`.
+  // Phase 4 (feature 12): VIP conversations sort first within the
+  // visible list, keeping last_message_at order inside each group.
   const visibleConversations = useMemo(
-    () => filtered.filter((c) => !isSnoozed(c.snooze_until, now)),
+    () => sortVipFirst(filtered.filter((c) => !isSnoozed(c.snooze_until, now))),
     [filtered, now],
   );
   const snoozedConversations = useMemo(
@@ -837,8 +840,19 @@ function ConversationItem({
       {/* Content */}
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-sm font-medium text-foreground">
-            {displayName}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className="truncate text-sm font-medium text-foreground">
+              {displayName}
+            </span>
+            {isVipContact(contact) && (
+              <span
+                className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+                title={t("vipTitle")}
+              >
+                <Crown className="h-2.5 w-2.5" />
+                {t("vip")}
+              </span>
+            )}
           </span>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="text-[10px] text-muted-foreground">{timeAgo}</span>

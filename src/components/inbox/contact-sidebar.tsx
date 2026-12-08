@@ -21,8 +21,12 @@ import {
   Trash2,
   Ban,
   History,
+  Crown,
+  BadgeCheck,
 } from "lucide-react";
 import { formatRs, type CustomerHistory } from "@/lib/customer-history";
+import { LEAD_BAND_CHIP_CLASS, isVipContact } from "@/lib/experience/badges";
+import type { ContactLeadScore } from "@/lib/experience/lead-scoring";
 import { toast } from "sonner";
 import {
   uploadAccountMedia,
@@ -53,6 +57,10 @@ interface ContactSidebarProps {
 
 export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProps) {
   const tSidebar = useTranslations("Inbox.sidebar");
+  // Phase 4 badges (VIP / Verified Buyer / lead score) live under
+  // the Experience namespace; the coordinator adds the keys — until
+  // then next-intl falls back to the key itself.
+  const tBadges = useTranslations("Experience.badges");
   const dateLocale = getDateLocale(useLocale());
   const tThread = useTranslations("Inbox.messageThread");
 
@@ -73,6 +81,31 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
   const [history, setHistory] = useState<CustomerHistory | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState(false);
+
+  // Phase 4 badges — lead score + VIP + verified buyer, one call.
+  // Fail-silent: a failed fetch just means no badges, never a
+  // broken sidebar. The VIP flag also rides on the contact row
+  // itself, so it still shows when the score call fails.
+  const [leadScore, setLeadScore] = useState<ContactLeadScore | null>(null);
+  useEffect(() => {
+    if (!contact) return;
+    let cancelled = false;
+    setLeadScore(null);
+    fetch(`/api/experience/contacts/${contact.id}/lead-score`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as { leadScore: ContactLeadScore };
+      })
+      .then((data) => {
+        if (!cancelled) setLeadScore(data.leadScore);
+      })
+      .catch((err) => {
+        console.error("Failed to load lead score:", err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contact]);
 
   // Manual contact photo — the official WhatsApp API never sends the
   // customer's real profile photo, so agents can set one by hand. The
@@ -376,6 +409,39 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
             </h3>
             {contact.company && (
               <p className="text-xs text-muted-foreground">{contact.company}</p>
+            )}
+            {/* Phase 4 badges: VIP, Verified Buyer, lead-score chip.
+             * The VIP flag falls back to the contact row when the
+             * score call failed; verified buyer only comes from the
+             * score call (it needs the orders table). */}
+            {(leadScore?.isVip || isVipContact(contact) || leadScore?.isVerifiedBuyer || leadScore) && (
+              <div className="mt-2 flex flex-wrap items-center justify-center gap-1">
+                {(leadScore?.isVip || isVipContact(contact)) && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                    <Crown className="h-3 w-3" />
+                    {tBadges("vip")}
+                  </span>
+                )}
+                {leadScore?.isVerifiedBuyer && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                    <BadgeCheck className="h-3 w-3" />
+                    {tBadges("verifiedBuyer")}
+                  </span>
+                )}
+                {leadScore && (
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-medium",
+                      LEAD_BAND_CHIP_CLASS[leadScore.band]
+                    )}
+                    title={tBadges("leadScore", { score: leadScore.score })}
+                  >
+                    {tBadges(`lead${leadScore.band === "hot" ? "Hot" : leadScore.band === "warm" ? "Warm" : "Cold"}`)}
+                    {" · "}
+                    {leadScore.score}
+                  </span>
+                )}
+              </div>
             )}
             {canManageContactTags && shownAvatarUrl && (
               <button
