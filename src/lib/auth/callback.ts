@@ -11,7 +11,7 @@
 import type { EmailOtpType } from '@supabase/supabase-js';
 
 /** Where a link lands when it carries no usable `next`. */
-export const DEFAULT_NEXT_PATH = '/dashboard';
+export const DEFAULT_NEXT_PATH = '/inbox';
 
 /** Where a link that could not be exchanged for a session lands. */
 export const LOGIN_PATH = '/login';

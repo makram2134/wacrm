@@ -33,7 +33,7 @@ function SignupPageInner() {
   // invite token in the query so it survives the signup → email
   // verification → redirect round-trip. `emailRedirectTo` below
   // sends the verified user to /join/<token> so they land on the
-  // redeem step instead of being dropped on /dashboard.
+  // redeem step instead of being dropped on /inbox.
   const inviteToken = searchParams.get("invite");
   const t = useTranslations("SignupPage");
 
@@ -74,7 +74,7 @@ function SignupPageInner() {
     // → Redirect URLs; see docs/auth-emails.md.
     const next = inviteToken
       ? `/join/${encodeURIComponent(inviteToken)}`
-      : "/dashboard";
+      : "/inbox";
     const emailRedirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
 
     const { error } = await supabase.auth.signUp({

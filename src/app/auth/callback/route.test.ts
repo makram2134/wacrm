@@ -54,17 +54,17 @@ describe('GET /auth/callback', () => {
     expect(res.headers.get('location')).toBe('/reset-password');
   });
 
-  it('defaults next to /dashboard when absent', async () => {
+  it('defaults next to /inbox when absent', async () => {
     const res = await GET(request('code=abc'));
-    expect(res.headers.get('location')).toBe('/dashboard');
+    expect(res.headers.get('location')).toBe('/inbox');
   });
 
   // `next` is attacker-controllable query input: the callback has just
   // minted a session and must not hand the browser to another origin.
-  it('refuses an off-origin next and falls back to /dashboard', async () => {
+  it('refuses an off-origin next and falls back to /inbox', async () => {
     for (const next of ['//evil.example', 'https://evil.example', '/\\x']) {
       const res = await GET(request(`code=abc&next=${encodeURIComponent(next)}`));
-      expect(res.headers.get('location')).toBe('/dashboard');
+      expect(res.headers.get('location')).toBe('/inbox');
     }
   });
 

@@ -18,7 +18,7 @@
 //   2. `?code=...`          → PKCE exchange (default email templates).
 //      `?token_hash=&type=` → verifyOtp (templates using {{ .TokenHash }}).
 //   3. success              → 303 to the validated `next` path
-//                             (/dashboard, /reset-password, /join/<t>).
+//                             (/inbox, /reset-password, /join/<t>).
 //      failure              → 303 to /login?error=link_invalid.
 //
 // The session cookies are written by `@supabase/ssr` through the
