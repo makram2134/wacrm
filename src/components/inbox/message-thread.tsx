@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, Fragment } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { usePresence } from "@/hooks/use-presence";
@@ -52,6 +52,8 @@ import {
 import { deleteAccountMedia } from "@/lib/storage/upload-media";
 import { TemplatePicker } from "./template-picker";
 import { AiThreadBanner } from "./ai-thread-banner";
+import { PaymentProofBanner } from "@/components/orders/payment-proof-banner";
+import type { Order } from "@/lib/orders/types";
 import { AiToggleSwitch, type AiTogglePatch } from "./ai-toggle-switch";
 import { SUPPORT_TAG_NAME } from "@/lib/ai/support";
 import { buildReplyPreview } from "./reply-quote";
@@ -405,6 +407,49 @@ export function MessageThread({
     // realtime is best-effort and any message events sent while the WS
     // was disconnected or throttled are otherwise lost.
   }, [conversationId, resyncToken]);
+
+  // --- Orders (feature 2) — payment-proof banner state. This block
+  // (+ the PaymentProofBanner render in the message list below) is
+  // the ONLY orders edit in this file. Loads the conversation's open
+  // order_placed orders that carry a payment-proof image, so the
+  // banner renders inline under the matching message bubble.
+  // `messages.length` is a dep so a proof image arriving while the
+  // thread is open shows its banner without a manual refresh.
+  // Fail-open: a failed fetch just means no banner, never a broken
+  // thread.
+  const [proofOrders, setProofOrders] = useState<Order[]>([]);
+  const proofOrderByMessageId = useMemo(() => {
+    const map = new Map<string, Order>();
+    for (const order of proofOrders) {
+      if (order.payment_proof_message_id) {
+        map.set(order.payment_proof_message_id, order);
+      }
+    }
+    return map;
+  }, [proofOrders]);
+  useEffect(() => {
+    if (!conversationId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/orders?conversation_id=${conversationId}&status=order_placed`,
+        );
+        const json = await res.json().catch(() => ({}));
+        if (cancelled || !res.ok) return;
+        setProofOrders(
+          ((json.orders ?? []) as Order[]).filter(
+            (o) => o.payment_proof_message_id,
+          ),
+        );
+      } catch {
+        if (!cancelled) setProofOrders([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, resyncToken, messages.length]);
 
   const loadOlderMessages = useCallback(async () => {
     const oldest = messages.find((m) => !isTempMessage(m));
@@ -1350,9 +1395,16 @@ export function MessageThread({
                       const next = current?.emoji === emoji ? "" : emoji;
                       void postReaction(msg.id, next);
                     };
+                    // Orders (feature 2): this message is the payment-proof
+                    // image for an open order — show the inline banner
+                    // under its bubble. Resolving it (confirm / not
+                    // payment) removes the order from this list either
+                    // way: confirmed orders are payment_done, detached
+                    // proofs have no proof image any more.
+                    const proofOrder = proofOrderByMessageId.get(msg.id);
                     return (
+                      <Fragment key={msg.id}>
                       <MessageActions
-                        key={msg.id}
                         message={msg}
                         onReply={() => handleStartReply(msg)}
                         onReact={(emoji) => {
@@ -1373,6 +1425,17 @@ export function MessageThread({
                           onOpenMedia={handleMediaChange}
                         />
                       </MessageActions>
+                      {proofOrder && (
+                        <PaymentProofBanner
+                          order={proofOrder}
+                          onResolved={() =>
+                            setProofOrders((prev) =>
+                              prev.filter((o) => o.id !== proofOrder.id),
+                            )
+                          }
+                        />
+                      )}
+                      </Fragment>
                     );
                   })}
                 </div>

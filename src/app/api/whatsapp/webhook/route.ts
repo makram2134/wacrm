@@ -7,6 +7,11 @@ import {
   createSupabaseSpamStore,
   handleInboundSpamCheck,
 } from '@/lib/moderation/spam'
+import {
+  createSupabaseOrdersWebhookStore,
+  handleOrderConfirmIntent,
+  handleOrderPaymentProof,
+} from '@/lib/orders/webhook'
 import { mirrorInboundMedia } from '@/lib/whatsapp/mirror-inbound-media'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
 import {
@@ -911,6 +916,35 @@ async function processMessage(
     } catch (err) {
       console.error('[webhook] spam check failed (continuing):', err)
     }
+  }
+
+  // ============================================================
+  // Orders (feature 2) — payment-proof capture + order-confirm
+  // auto-create. Runs after the message is stored and the spam
+  // check, before flow / AI dispatch. Fail-open by design: the
+  // handlers swallow their own errors and log, and this block is
+  // wrapped in try/catch too, so an orders failure can never break
+  // message delivery.
+  // ============================================================
+  try {
+    const ordersStore = createSupabaseOrdersWebhookStore(supabaseAdmin())
+    const storedMessageId = insertedRows[0]?.id as string | undefined
+    if (contentType === 'image' && storedMessageId) {
+      await handleOrderPaymentProof(ordersStore, {
+        conversationId: conversation.id,
+        messageId: storedMessageId,
+      })
+    } else if (message.type === 'text' && contentText) {
+      await handleOrderConfirmIntent(ordersStore, {
+        accountId,
+        userId: configOwnerUserId,
+        conversationId: conversation.id,
+        contactId: contactRecord.id,
+        text: contentText,
+      })
+    }
+  } catch (err) {
+    console.error('[webhook] orders hook failed (continuing):', err)
   }
 
   // ============================================================

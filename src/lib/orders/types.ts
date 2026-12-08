@@ -1,0 +1,77 @@
+/**
+ * Order types (feature 2).
+ *
+ * An order is priced ONLY from the verified store price list
+ * (src/lib/store-prices.ts). `total_rs` is always
+ * `unit_price_rs * quantity`, computed server-side — the client
+ * never supplies a total.
+ */
+
+export type OrderStatus =
+  | 'order_placed'
+  | 'payment_done'
+  | 'delivered'
+  | 'cancelled'
+
+export const ORDER_STATUSES: readonly OrderStatus[] = [
+  'order_placed',
+  'payment_done',
+  'delivered',
+  'cancelled',
+]
+
+/** Statuses an order can still move out of. */
+export const OPEN_ORDER_STATUSES: readonly OrderStatus[] = [
+  'order_placed',
+  'payment_done',
+]
+
+export function isOrderStatus(value: unknown): value is OrderStatus {
+  return (
+    typeof value === 'string' &&
+    (ORDER_STATUSES as readonly string[]).includes(value)
+  )
+}
+
+export function isOpenOrderStatus(status: OrderStatus): boolean {
+  return (OPEN_ORDER_STATUSES as readonly string[]).includes(status)
+}
+
+export interface Order {
+  id: string
+  account_id: string
+  user_id: string | null
+  contact_id: string
+  conversation_id: string | null
+  service_name: string
+  service_category: string | null
+  quantity: number
+  unit_price_rs: number
+  total_rs: number
+  status: OrderStatus
+  payment_proof_message_id: string | null
+  payment_proof_at: string | null
+  created_at: string
+  updated_at: string
+  /** Embedded by list/detail queries. */
+  contact?: {
+    id: string
+    name?: string | null
+    phone: string
+  } | null
+}
+
+/** Row shape for creating an order — totals are derived, never input. */
+export interface NewOrderInput {
+  contact_id: string
+  conversation_id?: string | null
+  /** Exact verified service name (must match a store-price entry). */
+  service_name: string
+  service_category?: string | null
+  quantity?: number
+  /**
+   * Unit price in Rs. Must be one of the verified tiers for the
+   * service; when the service has a single tier it may be omitted.
+   */
+  unit_price_rs?: number
+}
