@@ -63,6 +63,7 @@
     "pipelines": "Pipelines",
     "broadcasts": "Disparos",
     "automations": "Automações",
+    "team": "Equipe",
     "settings": "Configurações",
     "openMenu": "Abrir menu",
     "openAccountMenu": "Abrir menu da conta",
@@ -2295,7 +2296,8 @@
       "inbox": "Caixa de entrada",
       "members": "Membros da equipe",
       "api": "Chaves de API",
-      "sales": "Vendas"
+      "sales": "Vendas",
+      "ops": "Ops e escala"
     },
     "groups": {
       "account": "Conta",

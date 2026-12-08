@@ -85,7 +85,9 @@ export default function TvPage() {
         },
         {
           label: t('aiHandledToday'),
-          value: format.number(stats.ai_handled_today),
+          // Plain digits, never a grouped/formatted number: the live
+          // check showed a stray leading separator on this figure.
+          value: String(stats.ai_handled_today),
           icon: Sparkles,
         },
       ]

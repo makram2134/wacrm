@@ -63,6 +63,7 @@
     "pipelines": "파이프라인",
     "broadcasts": "브로드캐스트",
     "automations": "자동화",
+    "team": "팀",
     "settings": "설정",
     "openMenu": "메뉴 열기",
     "openAccountMenu": "계정 메뉴 열기",
@@ -2295,7 +2296,8 @@
       "inbox": "인박스",
       "members": "팀원",
       "api": "API 키",
-      "sales": "판매"
+      "sales": "판매",
+      "ops": "운영 및 확장"
     },
     "groups": {
       "account": "계정",
