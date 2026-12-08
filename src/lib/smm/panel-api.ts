@@ -28,6 +28,17 @@
 
 import { mapPanelStatus, type MappedPanelStatus } from './status-mapping'
 
+/**
+ * Browser-like User-Agent for panel requests. Cloudflare (error
+ * 1010) blocks the panel API at the edge when the request carries
+ * no browser-like User-Agent — Node's default fetch UA is
+ * rejected. A current Chrome UA makes the request look like a
+ * real browser. Sent on every panel API call (see both fetch
+ * sites below).
+ */
+export const PANEL_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+
 export interface SmmPanelConfig {
   baseUrl: string
   apiKey: string
@@ -104,7 +115,10 @@ export async function fetchPanelOrderStatus(
   try {
     res = await fetchFn(config.baseUrl.trim(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': PANEL_USER_AGENT,
+      },
       body,
     })
   } catch (err) {
@@ -195,7 +209,10 @@ export async function fetchPanelBalance(
   try {
     res = await fetchFn(config.baseUrl.trim(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        'User-Agent': PANEL_USER_AGENT,
+      },
       body,
     })
   } catch (err) {

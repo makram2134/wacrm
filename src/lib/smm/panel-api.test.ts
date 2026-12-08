@@ -3,6 +3,7 @@ import {
   fetchPanelBalance,
   fetchPanelOrderStatus,
   isPanelConfigured,
+  PANEL_USER_AGENT,
   PanelApiError,
 } from './panel-api'
 
@@ -55,10 +56,13 @@ describe('fetchPanelOrderStatus', () => {
     expect(fetchFn).toHaveBeenCalledTimes(1)
     const [url, init] = fetchFn.mock.calls[0] as unknown as [
       string,
-      { method: string; body: string },
+      { method: string; body: string; headers: Record<string, string> },
     ]
     expect(url).toBe('https://panel.example.com/api/v2')
     expect(init.method).toBe('POST')
+    // Cloudflare (error 1010) blocks the panel when the request
+    // carries no browser-like User-Agent — the client must send one.
+    expect(init.headers['User-Agent']).toBe(PANEL_USER_AGENT)
     const body = new URLSearchParams(init.body)
     expect(body.get('action')).toBe('status')
     expect(body.get('order')).toBe('98765')
@@ -154,10 +158,13 @@ describe('fetchPanelBalance', () => {
     })
     const [url, init] = fetchFn.mock.calls[0] as unknown as [
       string,
-      { method: string; body: string },
+      { method: string; body: string; headers: Record<string, string> },
     ]
     expect(url).toBe('https://panel.example.com/api/v2')
     expect(init.method).toBe('POST')
+    // Cloudflare (error 1010) blocks the panel when the request
+    // carries no browser-like User-Agent — the client must send one.
+    expect(init.headers['User-Agent']).toBe(PANEL_USER_AGENT)
     const body = new URLSearchParams(init.body)
     expect(body.get('action')).toBe('balance')
     expect(body.get('key')).toBe('test-key-123')
