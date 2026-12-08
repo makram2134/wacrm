@@ -11,6 +11,7 @@ import {
   Tags,
   User,
   UsersRound,
+  Wrench,
   Zap,
   type LucideIcon,
 } from 'lucide-react';
@@ -36,6 +37,7 @@ export const SETTINGS_SECTIONS = [
   'deals',
   'sales',
   'members',
+  'ops',
   'api',
 ] as const;
 
@@ -64,6 +66,7 @@ export const SECTION_META: Record<SettingsSection, SectionMeta> = {
   deals: { id: 'deals', label: 'Deals & currency', icon: Coins, group: 'workspace' },
   sales: { id: 'sales', label: 'Sales', icon: ShoppingBag, group: 'workspace' },
   members: { id: 'members', label: 'Team members', icon: UsersRound, group: 'workspace' },
+  ops: { id: 'ops', label: 'Ops & scale', icon: Wrench, group: 'workspace' },
   api: { id: 'api', label: 'API keys', icon: KeyRound, group: 'workspace' },
 };
 

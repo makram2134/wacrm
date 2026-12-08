@@ -166,6 +166,33 @@ describe("middleware — customer portal is public, dashboard routes are not", (
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
   });
+
+  it("redirects a signed-out visitor from /ops to /login", async () => {
+    mockUser = null;
+
+    const res = await middleware(new NextRequest("https://app.test/ops"));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+
+  it("redirects a signed-out visitor from /data to /login", async () => {
+    mockUser = null;
+
+    const res = await middleware(new NextRequest("https://app.test/data"));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
+
+  it("redirects a signed-out visitor from /tv to /login", async () => {
+    mockUser = null;
+
+    const res = await middleware(new NextRequest("https://app.test/tv"));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
 });
 
 describe("middleware — every dashboard route requires a session", () => {

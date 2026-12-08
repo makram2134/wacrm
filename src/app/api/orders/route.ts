@@ -12,6 +12,7 @@ import {
   mirrorOrderToDeal,
 } from '@/lib/orders/deal-mirror';
 import { isOrderStatus, type Order } from '@/lib/orders/types';
+import { emitOpsEvent } from '@/lib/ops/outbound-events';
 import { loadSalesSettings } from '@/lib/sales/settings';
 import { referralCodeForContact, parseReferralCode } from '@/lib/sales/referrals';
 import { isMissingColumnError, isMissingTableError } from '@/lib/sales/db';
@@ -583,6 +584,22 @@ export async function POST(request: Request) {
       });
     } catch (err) {
       console.error('[orders] deal mirror failed (order kept):', err);
+    }
+
+    // Outbound webhooks (Phase 6, feature 14): emit order.created
+    // to subscribed endpoints. Best-effort — a delivery failure
+    // is logged, never blocks the order itself.
+    try {
+      await emitOpsEvent(supabase, accountId, 'order.created', {
+        order_id: order.id,
+        contact_id,
+        service_name: resolved.serviceName,
+        quantity: resolved.quantity,
+        total_rs: resolved.totalRs,
+        status: 'order_placed',
+      });
+    } catch (err) {
+      console.error('[orders] ops webhook emit failed (order kept):', err);
     }
 
     return NextResponse.json({ order }, { status: 201 });

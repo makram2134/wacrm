@@ -6,6 +6,7 @@ import {
   syncOrderDealOnStatusChange,
 } from '@/lib/orders/deal-mirror';
 import { isOrderStatus, type Order } from '@/lib/orders/types';
+import { emitOpsEvent } from '@/lib/ops/outbound-events';
 import { buildReceiptText, isWithin24hWindow } from '@/lib/payments/receipts';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import { loadAccountMetaCredentials } from '@/lib/flows/meta-send';
@@ -213,6 +214,25 @@ export async function PATCH(
       } catch (err) {
         console.error('[orders] payment receipt failed (order kept):', err);
       }
+    }
+
+    // Outbound webhooks (Phase 6, feature 14): emit the status
+    // event to subscribed endpoints. Best-effort — a delivery
+    // failure is logged, never blocks the status change.
+    try {
+      const event =
+        status === 'payment_done'
+          ? 'payment.done'
+          : status === 'delivered'
+            ? 'order.delivered'
+            : 'order.cancelled';
+      await emitOpsEvent(supabase, accountId, event, {
+        order_id: updated.id,
+        status,
+        total_rs: (updated as Order).total_rs,
+      });
+    } catch (err) {
+      console.error('[orders] ops webhook emit failed (order kept):', err);
     }
 
     return NextResponse.json({ order: updated as Order });

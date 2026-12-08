@@ -28,6 +28,7 @@ import { AgentPerformanceCard } from '@/components/dashboard/agent-performance-c
 import { DelayAlertsCard } from '@/components/dashboard/delay-alerts-card'
 import { ForecastCard } from '@/components/dashboard/forecast-card'
 import { SalesCoachCard } from '@/components/dashboard/sales-coach-card'
+import { SlaCard } from '@/components/dashboard/sla-card'
 import { KpiRow } from '@/components/dashboard/kpi-row'
 import { MessageVolumeCard } from '@/components/dashboard/message-volume-card'
 import { OverviewHeader } from '@/components/dashboard/overview-header'
@@ -165,6 +166,7 @@ function DashboardPageInner() {
           <DailyReportCard />
           <AgentPerformanceCard />
           <DelayAlertsCard />
+          <SlaCard />
           <SalesCoachCard />
           <ForecastCard />
 

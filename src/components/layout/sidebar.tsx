@@ -13,6 +13,7 @@ import {
   CalendarClock,
   Clock,
   Crown,
+  Database,
   GitBranch,
   Layers,
   LayoutDashboard,
@@ -24,7 +25,9 @@ import {
   Settings,
   Shield,
   ShoppingBag,
+  SlidersHorizontal,
   Sparkles,
+  Tv,
   User,
   UserCog,
   Users,
@@ -115,6 +118,9 @@ const navItems: NavItem[] = [
   { href: "/flows", labelKey: "flows", icon: Workflow, beta: true },
   { href: "/agents", labelKey: "aiAgents", icon: Bot },
   { href: "/team", labelKey: "team", icon: UsersRound },
+  { href: "/ops", labelKey: "ops", icon: SlidersHorizontal },
+  { href: "/data", labelKey: "data", icon: Database },
+  { href: "/tv", labelKey: "tv", icon: Tv },
 ];
 
 const bottomNavItems = [

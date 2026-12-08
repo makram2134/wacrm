@@ -5,6 +5,7 @@ import {
   isTicketStatus,
   updateTicketStatus,
 } from '@/lib/experience/tickets';
+import { emitOpsEvent } from '@/lib/ops/outbound-events';
 
 /**
  * GET /api/experience/tickets/[id] — one ticket, scoped to the
@@ -55,6 +56,23 @@ export async function PATCH(
     const ticket = await updateTicketStatus(supabase, accountId, id, status);
     if (!ticket) {
       return NextResponse.json({ error: 'ticket not found' }, { status: 404 });
+    }
+
+    // Outbound webhooks (Phase 6, feature 14): a resolved ticket
+    // emits ticket.resolved. Best-effort — a delivery failure is
+    // logged, never blocks the status change.
+    if (status === 'resolved') {
+      try {
+        await emitOpsEvent(supabase, accountId, 'ticket.resolved', {
+          ticket_id: ticket.id,
+          status: 'resolved',
+        });
+      } catch (err) {
+        console.error(
+          '[tickets] ops webhook emit failed (ticket kept):',
+          err
+        );
+      }
     }
     return NextResponse.json({ ticket });
   } catch (error) {

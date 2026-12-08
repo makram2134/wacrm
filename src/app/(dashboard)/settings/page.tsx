@@ -39,6 +39,7 @@ import { DealsSettings } from '@/components/settings/deals-settings';
 import { SalesSettings } from '@/components/settings/sales-settings';
 import { InboxSettings } from '@/components/settings/inbox-settings';
 import { MembersTab } from '@/components/settings/members-tab';
+import { OpsSettingsSection } from '@/components/settings/ops-settings-section';
 import { ApiKeysSettings } from '@/components/settings/api-keys-settings';
 import {
   resolveSection,
@@ -391,6 +392,7 @@ function SettingsPageInner() {
       </>
     ),
     members: <MembersTab />,
+    ops: <OpsSettingsSection />,
     api: <ApiKeysSettings />,
   };
 
