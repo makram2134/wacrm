@@ -157,6 +157,15 @@ describe("middleware — customer portal is public, dashboard routes are not", (
     expect(res.status).toBe(307);
     expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
   });
+
+  it("redirects a signed-out visitor from /team to /login", async () => {
+    mockUser = null;
+
+    const res = await middleware(new NextRequest("https://app.test/team"));
+
+    expect(res.status).toBe(307);
+    expect(new URL(res.headers.get("location")!).pathname).toBe("/login");
+  });
 });
 
 describe("middleware — every dashboard route requires a session", () => {

@@ -49,7 +49,8 @@
     "segments": "Segmentos",
     "recurring": "Recorrentes",
     "scheduled": "Agendados",
-    "experience": "Experience"
+    "experience": "Experience",
+    "team": "Team"
   },
   "Header": {
     "dashboard": "Painel",
@@ -383,6 +384,19 @@
       "none": "No overdue orders.",
       "overdueHours": "{hours}h overdue",
       "viewOrders": "View orders"
+    },
+    "agentPerformance": {
+      "title": "Agent performance",
+      "description": "Top agents by replies sent in the last 30 days.",
+      "viewTeam": "View team",
+      "loadFailed": "Couldn't load agent performance.",
+      "retry": "Try again",
+      "none": "No agent activity in the last 30 days.",
+      "member": "Member",
+      "replies": "Replies",
+      "orders": "Orders",
+      "avgFirstResponse": "Avg first response",
+      "minutes": "{count} min"
     }
   },
   "Inbox": {
@@ -485,7 +499,15 @@
       "smartRepliesLabel": "Respostas sugeridas",
       "smartRepliesLoading": "Buscando respostas…",
       "ticketCreated": "Ticket created",
-      "ticketFailed": "Couldn't create ticket: {reason}"
+      "ticketFailed": "Couldn't create ticket: {reason}",
+      "angryAlert": "Angry customer",
+      "angryAlertHint": "Heuristic alert, score {score}/100 — this thread looks frustrated",
+      "angryAlertAcknowledge": "Acknowledge",
+      "angryAlertAcknowledgeFailed": "Could not acknowledge the alert",
+      "transcriptLabel": "Transcript:",
+      "transcribeVoiceNote": "Show transcript",
+      "transcribing": "Transcribing…",
+      "transcriptFailed": "Couldn't transcribe — try again"
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -4004,6 +4026,75 @@
       "payment_done": "Payment Done",
       "delivered": "Delivered",
       "cancelled": "Cancelled"
+    }
+  },
+  "Team": {
+    "title": "Team",
+    "description": "Shift status, round-robin routing, workload and agent performance.",
+    "loadFailed": "Couldn't load team data.",
+    "saveFailed": "Couldn't save. Try again.",
+    "shiftSaved": "Shift status updated",
+    "routingSaved": "Routing settings updated",
+    "capSaved": "Open-chat cap updated",
+    "capInvalid": "Cap must be a whole number between 1 and 100",
+    "shiftsTitle": "Shifts & routing",
+    "shiftsDescription": "Who is available for new chats, and how new chats are assigned.",
+    "myShift": "My shift",
+    "shiftHint": "New chats only route to available agents.",
+    "roundRobin": "Round-robin auto-assign",
+    "capLabel": "Max open chats per agent",
+    "save": "Save",
+    "eligibleCount": "{count} agents eligible for new chats",
+    "workloadTitle": "Workload",
+    "workloadDescription": "Open chats per agent (cap: {cap})",
+    "noMembers": "No team members yet.",
+    "member": "Member",
+    "status": "Status",
+    "openChats": "Open chats",
+    "load": "Load",
+    "atCapacity": "At capacity",
+    "hasRoom": "Has room",
+    "performanceTitle": "Agent performance",
+    "performanceDescription": "Replies, orders and first-response time from recent chats.",
+    "window": "Window",
+    "days": "{count} days",
+    "repliesSent": "Replies sent",
+    "ordersCreated": "Orders created",
+    "avgFirstResponse": "Avg first response",
+    "minutes": "{count} min",
+    "shiftStatus": {
+      "available": "Available",
+      "busy": "Busy",
+      "offline": "Offline"
+    },
+    "notes": {
+      "title": "Internal notes",
+      "privateHint": "Only your team can see these",
+      "loading": "Loading notes…",
+      "empty": "No internal notes yet. Add one to brief your team.",
+      "unknownAuthor": "Teammate",
+      "composerPlaceholder": "Write a private note… Type @ to mention a teammate.",
+      "mentioning": "Mentioning: {names}",
+      "addNote": "Add note",
+      "saveFailed": "Could not save the note. Please try again."
+    },
+    "autoTagging": {
+      "tags": {
+        "lookupFailed": "Could not look up tags.",
+        "createFailed": "Could not create tag.",
+        "invalidContactId": "Invalid contact id.",
+        "verifyFailed": "Could not verify the contact.",
+        "contactNotFound": "Contact not found."
+      }
+    },
+    "approvals": {
+      "createFailed": "Could not create the approval request.",
+      "listFailed": "Could not list approval requests.",
+      "invalidId": "Invalid approval request id.",
+      "fetchFailed": "Could not load the approval request.",
+      "notFound": "Approval request not found.",
+      "alreadyDecided": "This request was already decided ({status}).",
+      "decideFailed": "Could not decide the approval request."
     }
   }
 }

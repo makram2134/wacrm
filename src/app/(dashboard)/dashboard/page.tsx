@@ -24,6 +24,7 @@ import { ActivityFeed } from '@/components/dashboard/activity-feed'
 import { AttentionRow } from '@/components/dashboard/attention-row'
 import { CampaignsCard } from '@/components/dashboard/campaigns-card'
 import { DailyReportCard } from '@/components/dashboard/daily-report-card'
+import { AgentPerformanceCard } from '@/components/dashboard/agent-performance-card'
 import { DelayAlertsCard } from '@/components/dashboard/delay-alerts-card'
 import { ForecastCard } from '@/components/dashboard/forecast-card'
 import { SalesCoachCard } from '@/components/dashboard/sales-coach-card'
@@ -162,6 +163,7 @@ function DashboardPageInner() {
           <AttentionRow data={data} now={now} onlineCount={onlineCount} />
           <KpiRow data={data} currency={defaultCurrency} />
           <DailyReportCard />
+          <AgentPerformanceCard />
           <DelayAlertsCard />
           <SalesCoachCard />
           <ForecastCard />

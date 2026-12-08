@@ -33,6 +33,8 @@ import {
   Image as ImageIcon,
   Music,
   Video,
+  AlertTriangle,
+  StickyNote,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useLocale, useTranslations } from "next-intl";
@@ -58,6 +60,11 @@ import {
 import { deleteAccountMedia } from "@/lib/storage/upload-media";
 import { TemplatePicker } from "./template-picker";
 import { AiThreadBanner } from "./ai-thread-banner";
+import {
+  InternalNotes,
+  type InternalNoteView,
+  type NoteMember,
+} from "./internal-notes";
 import { PaymentProofBanner } from "@/components/orders/payment-proof-banner";
 import type { Order } from "@/lib/orders/types";
 import { AiToggleSwitch, type AiTogglePatch } from "./ai-toggle-switch";
@@ -421,6 +428,7 @@ export function MessageThread({
   const locale = useLocale();
   const tTimer = useTranslations("Inbox.sessionTimer");
   const tQuote = useTranslations("Inbox.replyQuote");
+  const tNotes = useTranslations("Team.notes");
 
   const { user, canManageMembers, isViewer } = useAuth();
   const { getPresence, getRow, now } = usePresence();
@@ -490,7 +498,7 @@ export function MessageThread({
   const [replyTo, setReplyTo] = useState<ReplyDraft | null>(null);
   // Messages vs Media gallery view (feature 11). Resets to messages
   // when the active conversation changes, like the reply draft.
-  const [threadTab, setThreadTab] = useState<"messages" | "media">("messages");
+  const [threadTab, setThreadTab] = useState<"messages" | "media" | "notes">("messages");
   // Which attachment the media viewer is showing. Lives here rather than in
   // the bubble so the viewer can page through every image/video in the
   // thread (issue #373). Paired with the conversation it belongs to and read
@@ -729,6 +737,255 @@ export function MessageThread({
       cancelled = true;
     };
   }, [conversationId, latestCustomerMessageId, smartRepliesFor]);
+
+  // --- Team inbox intelligence (Phase 5, Worker A) ---
+  // Angry-customer alert (badge in the header) + voice-note
+  // transcripts under audio bubbles. Both are read-only observers:
+  // the alert never auto-replies, auto-blocks, or changes AI state,
+  // and a transcript is only fetched/transcribed on demand.
+  // i18n keys live under Inbox.messageThread (angryAlert*,
+  // transcript*); the coordinator merges them.
+  interface AngryAlertBadge {
+    id: string;
+    level: "low" | "medium" | "high";
+    score: number;
+    reasons: string[];
+  }
+  const [angryAlert, setAngryAlert] = useState<AngryAlertBadge | null>(null);
+  const [transcripts, setTranscripts] = useState<Record<string, string>>({});
+  const [transcribingIds, setTranscribingIds] = useState<ReadonlySet<string>>(
+    new Set(),
+  );
+  const [transcriptFailedIds, setTranscriptFailedIds] = useState<
+    ReadonlySet<string>
+  >(new Set());
+
+  // Score the latest customer message whenever it changes (same
+  // trigger as smart replies) and refresh the open alert for this
+  // thread. Fail-silent: a missing table or a failed score just
+  // means no badge. The POST dedupes on message_id, so re-scoring
+  // never spawns duplicate alerts.
+  useEffect(() => {
+    if (!conversationId) {
+      setAngryAlert(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        if (latestCustomerMessageId) {
+          await fetch("/api/team/angry-alerts", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ conversation_id: conversationId }),
+          }).catch(() => null);
+        }
+        if (cancelled) return;
+        const res = await fetch(
+          `/api/team/angry-alerts?conversation_id=${encodeURIComponent(
+            conversationId,
+          )}&status=open`,
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => ({}));
+        const first = Array.isArray(data.alerts) ? data.alerts[0] : null;
+        setAngryAlert(
+          first
+            ? {
+                id: first.id,
+                level: first.level,
+                score: first.score,
+                reasons: Array.isArray(first.reasons) ? first.reasons : [],
+              }
+            : null,
+        );
+      } catch {
+        if (!cancelled) setAngryAlert(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, latestCustomerMessageId]);
+
+  // Stored transcripts for this thread. Fetched once per
+  // conversation; a transcript is only created on demand via the
+  // button under a voice note (POST below reuses a stored row).
+  useEffect(() => {
+    if (!conversationId) {
+      setTranscripts({});
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/team/transcripts?conversation_id=${encodeURIComponent(
+            conversationId,
+          )}`,
+        );
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => ({}));
+        if (cancelled || !Array.isArray(data.transcripts)) return;
+        const next: Record<string, string> = {};
+        for (const row of data.transcripts) {
+          if (typeof row?.message_id === "string" && typeof row?.transcript === "string") {
+            next[row.message_id] = row.transcript;
+          }
+        }
+        setTranscripts(next);
+      } catch {
+        // Fail-silent: voice notes still play without a transcript.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId]);
+
+  const handleTranscribe = useCallback(async (messageId: string) => {
+    if (transcribingIds.has(messageId)) return;
+    setTranscribingIds((prev) => new Set(prev).add(messageId));
+    setTranscriptFailedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(messageId);
+      return next;
+    });
+    try {
+      const res = await fetch("/api/team/transcripts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message_id: messageId }),
+      });
+      if (!res.ok) throw new Error(`transcribe failed: ${res.status}`);
+      const data = await res.json().catch(() => ({}));
+      if (typeof data.transcript !== "string" || !data.transcript.trim()) {
+        throw new Error("empty transcript");
+      }
+      setTranscripts((prev) => ({ ...prev, [messageId]: data.transcript }));
+    } catch (err) {
+      console.error("Failed to transcribe voice note:", err);
+      setTranscriptFailedIds((prev) => new Set(prev).add(messageId));
+    } finally {
+      setTranscribingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(messageId);
+        return next;
+      });
+    }
+  }, [transcribingIds]);
+
+  const handleAcknowledgeAlert = useCallback(async () => {
+    if (!angryAlert) return;
+    try {
+      const res = await fetch("/api/team/angry-alerts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alert_id: angryAlert.id }),
+      });
+      if (!res.ok) throw new Error(`acknowledge failed: ${res.status}`);
+      setAngryAlert(null);
+    } catch (err) {
+      console.error("Failed to acknowledge angry alert:", err);
+      toast.error(t("angryAlertAcknowledgeFailed"));
+    }
+  }, [angryAlert, t]);
+
+  // Internal notes (Phase 5, feature 7) — private team notes on this
+  // chat, shown on the Notes tab. The thread owns the data: notes are
+  // fetched once per conversation, members once per mount, and adding
+  // a note POSTs to /api/team/notes. Fail-silent until migration 078
+  // lands (the API returns an empty list / 500 "not available yet").
+  // Author names resolve from the members list; unknown authors fall
+  // back to the Team.notes.unknownAuthor label.
+  const [internalNotes, setInternalNotes] = useState<InternalNoteView[]>([]);
+  const [noteMembers, setNoteMembers] = useState<NoteMember[]>([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+
+  const loadInternalNotes = useCallback(async () => {
+    if (!conversationId) {
+      setInternalNotes([]);
+      return;
+    }
+    setNotesLoading(true);
+    try {
+      const [notesRes, membersRes] = await Promise.all([
+        fetch(
+          `/api/team/notes?conversation_id=${encodeURIComponent(conversationId)}`,
+        ),
+        fetch("/api/account/members"),
+      ]);
+      const notesData = await notesRes.json().catch(() => ({}));
+      const membersData = await membersRes.json().catch(() => ({}));
+      const members: NoteMember[] = Array.isArray(membersData.members)
+        ? membersData.members
+            .filter(
+              (m: { user_id?: unknown; full_name?: unknown }) =>
+                typeof m?.user_id === "string" &&
+                typeof m?.full_name === "string",
+            )
+            .map((m: { user_id: string; full_name: string }) => ({
+              user_id: m.user_id,
+              full_name: m.full_name,
+            }))
+        : [];
+      setNoteMembers(members);
+      const byId = new Map(members.map((m) => [m.user_id, m.full_name]));
+      setInternalNotes(
+        Array.isArray(notesData.notes)
+          ? notesData.notes
+              .filter(
+                (n: { id?: unknown; body?: unknown }) =>
+                  typeof n?.id === "string" && typeof n?.body === "string",
+              )
+              .map(
+                (n: {
+                  id: string;
+                  author_user_id?: string;
+                  body: string;
+                  created_at?: string;
+                  mentioned_user_ids?: string[];
+                }) => ({
+                  id: n.id,
+                  author_user_id: n.author_user_id ?? "",
+                  author_name:
+                    byId.get(n.author_user_id ?? "") ??
+                    tNotes("unknownAuthor"),
+                  body: n.body,
+                  created_at: n.created_at ?? "",
+                  mentioned_user_ids: n.mentioned_user_ids ?? [],
+                }),
+              )
+          : [],
+      );
+    } catch {
+      // Fail-silent: the Notes tab shows its empty state.
+    } finally {
+      setNotesLoading(false);
+    }
+  }, [conversationId, tNotes]);
+
+  useEffect(() => {
+    void loadInternalNotes();
+  }, [conversationId, loadInternalNotes]);
+
+  const handleAddNote = useCallback(
+    async (body: string, mentionedUserIds: string[]) => {
+      if (!conversationId) return;
+      const res = await fetch("/api/team/notes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          conversation_id: conversationId,
+          body,
+          mentioned_user_ids: mentionedUserIds,
+        }),
+      });
+      if (!res.ok) throw new Error(`add note failed: ${res.status}`);
+      await loadInternalNotes();
+    },
+    [conversationId, loadInternalNotes],
+  );
 
   const loadOlderMessages = useCallback(async () => {
     const oldest = messages.find((m) => !isTempMessage(m));
@@ -1564,6 +1821,28 @@ export function MessageThread({
             <Clock className="h-3 w-3" />
             {sessionInfo.remaining}
           </Badge>
+          {/* Angry-customer alert (Phase 5, Worker A) — heuristic
+              badge only: it never auto-replies, auto-blocks, or
+              changes AI state. The button acknowledges (hides) it. */}
+          {angryAlert && (
+            <span className="ml-1 hidden items-center gap-1 sm:inline-flex">
+              <Badge
+                variant="outline"
+                className="gap-1 border-red-500/50 text-[10px] text-red-400"
+                title={t("angryAlertHint", { score: angryAlert.score })}
+              >
+                <AlertTriangle className="h-3 w-3" />
+                {t("angryAlert")}
+              </Badge>
+              <button
+                type="button"
+                onClick={() => void handleAcknowledgeAlert()}
+                className="rounded px-1 py-0.5 text-[10px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {t("angryAlertAcknowledge")}
+              </button>
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -1742,11 +2021,26 @@ export function MessageThread({
           label={t("mediaTab")}
           count={threadMedia.length}
         />
+        <ThreadTabButton
+          active={threadTab === "notes"}
+          onClick={() => setThreadTab("notes")}
+          icon={<StickyNote className="h-3.5 w-3.5" />}
+          label={tNotes("title")}
+          count={internalNotes.length}
+        />
       </div>
 
       {/* Messages Area */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
-        {threadTab === "media" ? (
+        {threadTab === "notes" ? (
+          <InternalNotes
+            notes={internalNotes}
+            members={noteMembers}
+            currentUserId={user?.id ?? ""}
+            loading={notesLoading}
+            onAddNote={handleAddNote}
+          />
+        ) : threadTab === "media" ? (
           <ThreadMediaGallery items={threadMedia} onOpenMedia={handleMediaChange} />
         ) : loading ? (
           <div className="flex items-center justify-center py-12">
@@ -1836,6 +2130,45 @@ export function MessageThread({
                           onOpenMedia={handleMediaChange}
                         />
                       </MessageActions>
+                      {/* Voice-note transcript (Phase 5, Worker A) —
+                          shown under a customer's voice message. A
+                          stored transcript renders as text; otherwise
+                          a button transcribes on demand (Gemini, via
+                          POST /api/team/transcripts) and stores the
+                          result so it is never re-transcribed. */}
+                      {msg.content_type === "audio" &&
+                        msg.sender_type === "customer" && (
+                          <div className="mt-1 max-w-md rounded-md border border-border bg-card px-2.5 py-2">
+                            {transcripts[msg.id] ? (
+                              <p className="whitespace-pre-wrap break-words text-xs text-foreground">
+                                <span className="font-medium text-muted-foreground">
+                                  {t("transcriptLabel")}{" "}
+                                </span>
+                                {transcripts[msg.id]}
+                              </p>
+                            ) : transcribingIds.has(msg.id) ? (
+                              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                {t("transcribing")}
+                              </p>
+                            ) : (
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void handleTranscribe(msg.id)}
+                                  className="text-xs font-medium text-primary hover:underline"
+                                >
+                                  {t("transcribeVoiceNote")}
+                                </button>
+                                {transcriptFailedIds.has(msg.id) && (
+                                  <span className="text-[11px] text-red-400">
+                                    {t("transcriptFailed")}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       {proofOrder && (
                         <PaymentProofBanner
                           order={proofOrder}
