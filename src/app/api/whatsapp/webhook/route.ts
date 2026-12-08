@@ -1,12 +1,18 @@
 import { NextResponse, after } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption'
-import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
+import { getMediaUrl, downloadMedia, blockUsers } from '@/lib/whatsapp/meta-api'
+import { engineSendText, loadAccountMetaCredentials } from '@/lib/flows/meta-send'
+import {
+  createSupabaseSpamStore,
+  handleInboundSpamCheck,
+} from '@/lib/moderation/spam'
 import { mirrorInboundMedia } from '@/lib/whatsapp/mirror-inbound-media'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
 import {
   hasUsableIdentity,
   identityDisplayName,
+  resolveContactSendTarget,
   resolveInboundIdentity,
   type WaContactPayload,
   type WaIdentity,
@@ -26,6 +32,7 @@ import { maybeAutoPinAiForNewContact } from '@/lib/ai/auto-pin'
 import { isSupportConversation } from '@/lib/ai/support'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import { sendNewMessagePush } from '@/lib/push/send-push'
+import { getT } from '@/lib/i18n/translate'
 import {
   applyBroadcastRecipientStatus,
   flagBroadcastReply,
@@ -847,6 +854,65 @@ async function processMessage(
   // trigger installed in migration 003).
   await flagBroadcastReplyIfAny(accountId, contactRecord.id)
 
+  // Spam auto-block (feature 7): abusive-keyword check on inbound
+  // customer TEXT only, after the message is stored and before flow /
+  // AI dispatch. Offence 1 sends ONE warning; offence 2 auto-blocks
+  // via the Meta Block Users API. Fail-open: any error inside the
+  // check logs and the message continues to flows / AI exactly as
+  // before. A contact blocked by this step skips flow + automation +
+  // AI dispatch below — the business can no longer message them, so
+  // answering would only fail at Meta.
+  let spamBlocked = false
+  if (message.type === 'text' && contentText) {
+    try {
+      const spamResult = await handleInboundSpamCheck({
+        store: createSupabaseSpamStore(supabaseAdmin()),
+        accountId,
+        contactId: contactRecord.id,
+        conversationId: conversation.id,
+        isBlocked: contactRecord.is_blocked === true,
+        text: contentText,
+        warningText: getT('Spam')('warning'),
+        sendWarning: async (warningText) => {
+          // Reuses the Flows engine's text sender (same one the AI
+          // auto-reply uses): phone-variant retry + DB persistence.
+          await engineSendText({
+            accountId,
+            userId: configOwnerUserId,
+            conversationId: conversation.id,
+            contactId: contactRecord.id,
+            text: warningText,
+          })
+        },
+        blockContact: async () => {
+          // Mirrors /api/whatsapp/block: Meta is the source of truth.
+          // Block Users takes E.164 with a leading "+"; the send
+          // target is digits-only. BSUID targets pass through.
+          const sendTarget = resolveContactSendTarget(contactRecord)
+          if (!sendTarget) return false
+          const blockUser = sendTarget.isPhone
+            ? `+${sendTarget.target.replace(/^\+/, '')}`
+            : sendTarget.target
+          const { phoneNumberId } = await loadAccountMetaCredentials(
+            supabaseAdmin(),
+            accountId,
+          )
+          const result = await blockUsers({
+            phoneNumberId,
+            accessToken,
+            users: [blockUser],
+          })
+          // Meta answers 200 even when the user was refused (24h
+          // rule) — the refusal rides in failed_users.
+          return result.failed.length === 0
+        },
+      })
+      spamBlocked = spamResult.action === 'blocked'
+    } catch (err) {
+      console.error('[webhook] spam check failed (continuing):', err)
+    }
+  }
+
   // ============================================================
   // Flow runner dispatch.
   //
@@ -866,7 +932,12 @@ async function processMessage(
   // no active flows take the runner's early-exit "no_match" path
   // basically for free (one indexed SELECT for the active run).
   // ============================================================
-  const flowResult = await dispatchInboundToFlows({
+  // A contact the spam check just blocked never reaches the runner:
+  // the business can no longer message them, so no flow step should
+  // try. Treated as consumed so automations stand down too.
+  const flowResult = spamBlocked
+    ? { consumed: true }
+    : await dispatchInboundToFlows({
     accountId,
     userId: configOwnerUserId,
     contactId: contactRecord.id,
@@ -1011,6 +1082,7 @@ async function processMessage(
   // answer the very first message). Without this the auto-pin would
   // only start working from the customer's second message.
   if (
+    !spamBlocked &&
     (!contentConsumed || (isFirstInboundMessage && aiAutoPinned)) &&
     !interactiveReplyId &&
     (inboundText.trim() || contentType === 'audio')
