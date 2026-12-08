@@ -1170,9 +1170,18 @@ export async function sendInteractiveList(
       })),
     },
   }
+  // Meta only allows TEXT headers on list messages — image/video/
+  // document headers are rejected with (#131009) "Parameter value is
+  // not valid". (Buttons messages DO support image headers.) Reject
+  // here with a clear error instead of letting Meta fail the send:
+  // the Welcome Flow hit exactly this on 2026-12-08, so new customers
+  // got only the voice note and never saw the menu.
   if (headerImageUrl) {
-    interactive.header = { type: 'image', image: { link: headerImageUrl } }
-  } else if (headerText) {
+    throw new Error(
+      'List messages do not support image headers — Meta only allows a text header on lists (use a buttons message for an image header).',
+    )
+  }
+  if (headerText) {
     interactive.header = { type: 'text', text: headerText }
   }
   if (footerText) interactive.footer = { text: footerText }

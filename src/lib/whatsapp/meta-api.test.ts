@@ -238,6 +238,20 @@ describe("sendInteractiveList — validation", () => {
     ).rejects.toThrow(/duplicate row id/);
   });
 
+  it("rejects an image header — Meta only allows text headers on lists", async () => {
+    // Regression 2026-12-08: the Welcome Flow's list carried a header
+    // image and Meta rejected every send with (#131009), so new
+    // customers got only the voice note and never saw the menu.
+    await expect(
+      sendInteractiveList({
+        ...BASE_ARGS,
+        buttonLabel: "Open",
+        headerImageUrl: "https://example.com/poster.jpg",
+        sections: [{ rows: [ROW] }],
+      }),
+    ).rejects.toThrow(/do not support image headers/);
+  });
+
   it("rejects an empty buttonLabel", async () => {
     await expect(
       sendInteractiveList({
