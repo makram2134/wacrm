@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  BROADCAST_POLL_INTERVAL_MS,
   RECIPIENT_STATUSES,
   allowedPredecessors,
   broadcastStatusConfig,
@@ -7,6 +8,7 @@ import {
   getRecipientStatus,
   isValidRecipientTransition,
   recipientStatusConfig,
+  shouldPollBroadcast,
 } from "./broadcast-status";
 
 describe("getBroadcastStatus", () => {
@@ -50,6 +52,28 @@ describe("getRecipientStatus", () => {
 
   it("falls back to pending on an unknown status string", () => {
     expect(getRecipientStatus("???")).toBe(recipientStatusConfig.pending);
+  });
+});
+
+describe("shouldPollBroadcast", () => {
+  it("polls while sending or scheduled", () => {
+    expect(shouldPollBroadcast("sending")).toBe(true);
+    expect(shouldPollBroadcast("scheduled")).toBe(true);
+  });
+
+  it("stops polling at terminal and draft statuses", () => {
+    expect(shouldPollBroadcast("sent")).toBe(false);
+    expect(shouldPollBroadcast("failed")).toBe(false);
+    expect(shouldPollBroadcast("draft")).toBe(false);
+  });
+
+  it("never polls on an unknown status string", () => {
+    expect(shouldPollBroadcast("not-a-real-status")).toBe(false);
+    expect(shouldPollBroadcast("")).toBe(false);
+  });
+
+  it("polls every 10 seconds", () => {
+    expect(BROADCAST_POLL_INTERVAL_MS).toBe(10_000);
   });
 });
 

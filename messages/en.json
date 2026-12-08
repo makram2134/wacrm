@@ -42,7 +42,9 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Profile",
     "menuSettings": "Settings",
-    "menuSignOut": "Sign out"
+    "menuSignOut": "Sign out",
+    "orders": "Orders",
+    "followUps": "Follow-ups"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -578,7 +580,14 @@
       "blocked": "Blocked — this contact cannot message you",
       "unblocked": "Contact unblocked",
       "blockFailed": "Could not change block status: {reason}",
-      "actionFailed": "Something went wrong"
+      "actionFailed": "Something went wrong",
+      "history": "History",
+      "historyLoading": "Loading history…",
+      "historyFailed": "Could not load history",
+      "noHistory": "No order history yet",
+      "totalOrders": "Total orders",
+      "totalSpent": "Total spent",
+      "lastOrder": "Last order"
     },
     "aiBanner": {
       "pausedTitle": "AI assistant is paused here",
@@ -1014,7 +1023,9 @@
       "toastResumeStartedCapped": "Sending {count} recipients in the background. {remaining} more will need another run.",
       "toastResumeFailed": "Could not resume: {error}",
       "unknownError": "Unknown error",
-      "unknownContact": "Unknown"
+      "unknownContact": "Unknown",
+      "refresh": "Refresh",
+      "lastUpdated": "Last updated {time}"
     },
     "new": {
       "title": "New Broadcast",
@@ -3130,5 +3141,90 @@
   },
   "Spam": {
     "warning": "Please keep this chat respectful. Abusive language is not allowed here. If it happens again, your number will be blocked."
+  },
+  "FollowUps": {
+    "page": {
+      "title": "Follow-ups",
+      "description": "Automatic reminders for customers who asked about a price and went quiet. Due reminders are only sent inside the 24-hour window; otherwise they wait here as queued.",
+      "loading": "Loading follow-ups…",
+      "loadFailed": "Could not load follow-ups.",
+      "empty": "No follow-ups yet.",
+      "filterAll": "All",
+      "contact": "Contact",
+      "service": "Service",
+      "status": "Status",
+      "scheduled": "Scheduled",
+      "sentAt": "Sent",
+      "actions": "Actions",
+      "sendNow": "Send now",
+      "cancel": "Cancel",
+      "sendFailed": "Could not send the follow-up.",
+      "cancelFailed": "Could not cancel the follow-up.",
+      "sentToast": "Follow-up sent.",
+      "cancelledToast": "Follow-up cancelled."
+    },
+    "status": {
+      "pending": "Pending",
+      "sent": "Sent",
+      "queued": "Queued",
+      "skipped": "Skipped",
+      "cancelled": "Cancelled"
+    },
+    "reminder": {
+      "body": "Hi! You asked about the price of {service} yesterday — still interested? Reply here and we'll get your order started."
+    }
+  },
+  "Orders": {
+    "page": {
+      "title": "Orders",
+      "newOrder": "New Order",
+      "filterAll": "All",
+      "noOrders": "No orders yet",
+      "toastLoadFailed": "Failed to load orders"
+    },
+    "status": {
+      "order_placed": "Order Placed",
+      "payment_done": "Payment Done",
+      "delivered": "Delivered",
+      "cancelled": "Cancelled"
+    },
+    "card": {
+      "unknownContact": "Unknown contact",
+      "quantity": "Qty {count}",
+      "total": "Total {amount}",
+      "paymentProofAttached": "Payment proof attached",
+      "confirmPayment": "Confirm payment",
+      "markDelivered": "Mark delivered",
+      "cancelOrder": "Cancel order",
+      "updating": "Updating…",
+      "toastStatusUpdated": "Order updated",
+      "toastStatusFailed": "Failed to update order"
+    },
+    "form": {
+      "loadFailed": "Could not load the price list or contacts",
+      "contactLabel": "Contact",
+      "selectContact": "Select a contact",
+      "serviceLabel": "Service",
+      "searchServices": "Search services…",
+      "noServicesFound": "No services match that search",
+      "unitPriceLabel": "Price tier",
+      "quantityLabel": "Quantity",
+      "totalPending": "Pick a service to see the total",
+      "total": "Total {amount}",
+      "cancel": "Cancel",
+      "createOrder": "Create order",
+      "creating": "Creating…",
+      "toastCreateFailed": "Failed to create order",
+      "toastOrderCreated": "Order created"
+    },
+    "banner": {
+      "title": "Payment proof received",
+      "confirmPayment": "Confirm payment",
+      "notPayment": "Not payment",
+      "updating": "Updating…",
+      "toastFailed": "Failed to update order",
+      "toastConfirmed": "Payment confirmed",
+      "toastNotPayment": "Proof removed — order is still placed"
+    }
   }
 }

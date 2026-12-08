@@ -20,7 +20,9 @@ import {
   Camera,
   Trash2,
   Ban,
+  History,
 } from "lucide-react";
+import { formatRs, type CustomerHistory } from "@/lib/customer-history";
 import { toast } from "sonner";
 import {
   uploadAccountMedia,
@@ -64,6 +66,13 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
   const [savingTags, setSavingTags] = useState(false);
   const [newNote, setNewNote] = useState("");
   const [addingNote, setAddingNote] = useState(false);
+
+  // Customer history (feature #10) — totals + recent orders from
+  // deals/orders via /api/contacts/[id]/history. Additive only:
+  // nothing else in the sidebar reads or writes this state.
+  const [history, setHistory] = useState<CustomerHistory | null>(null);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
 
   // Manual contact photo — the official WhatsApp API never sends the
   // customer's real profile photo, so agents can set one by hand. The
@@ -221,6 +230,36 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
     // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchContactData();
   }, [fetchContactData]);
+
+  // Customer history — refetched whenever the selected contact
+  // changes. A failed fetch shows the error state, never a crash;
+  // the API itself falls back to deals-only if the orders table
+  // does not exist yet.
+  useEffect(() => {
+    if (!contact) return;
+    let cancelled = false;
+    setHistory(null);
+    setHistoryError(false);
+    setHistoryLoading(true);
+    fetch(`/api/contacts/${contact.id}/history`)
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.json()) as CustomerHistory;
+      })
+      .then((data) => {
+        if (!cancelled) setHistory(data);
+      })
+      .catch((err) => {
+        console.error("Failed to load customer history:", err);
+        if (!cancelled) setHistoryError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [contact]);
 
   const handleToggleTag = useCallback(async (tagId: string) => {
     if (!contact || savingTags) return;
@@ -397,6 +436,87 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
               <Ban className="mr-2 h-4 w-4" />
               {isBlocked ? tSidebar("unblock") : tSidebar("block")}
             </Button>
+          </div>
+
+          {/* Divider */}
+          <div className="my-4 border-t border-border" />
+
+          {/* History — totals + recent orders, from real deal values /
+           * order totals in the DB (all Rs, nothing invented). */}
+          <div>
+            <div className="flex items-center gap-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+              <History className="h-3 w-3" />
+              {tSidebar("history")}
+            </div>
+            <div className="mt-2 space-y-2">
+              {historyLoading ? (
+                <p className="px-1 text-xs text-muted-foreground">
+                  {tSidebar("historyLoading")}
+                </p>
+              ) : historyError ? (
+                <p className="px-1 text-xs text-muted-foreground">
+                  {tSidebar("historyFailed")}
+                </p>
+              ) : !history || history.totalOrders === 0 ? (
+                <p className="px-1 text-xs text-muted-foreground">
+                  {tSidebar("noHistory")}
+                </p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="rounded-lg bg-muted px-3 py-2">
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {tSidebar("totalOrders")}
+                      </p>
+                      <p className="mt-0.5 text-sm font-semibold text-foreground">
+                        {history.totalOrders}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-muted px-3 py-2">
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {tSidebar("totalSpent")}
+                      </p>
+                      <p className="mt-0.5 text-sm font-semibold text-foreground">
+                        {formatRs(history.totalSpentRs)}
+                      </p>
+                    </div>
+                    <div className="rounded-lg bg-muted px-3 py-2">
+                      <p className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {tSidebar("lastOrder")}
+                      </p>
+                      <p className="mt-0.5 text-sm font-semibold text-foreground">
+                        {history.lastOrderDate
+                          ? format(new Date(history.lastOrderDate), "PP", {
+                              locale: dateLocale,
+                            })
+                          : "—"}
+                      </p>
+                    </div>
+                  </div>
+                  {history.recent.map((entry, index) => (
+                    <div
+                      key={`${entry.kind}-${entry.title}-${entry.date}-${index}`}
+                      className="rounded-lg bg-muted px-3 py-2"
+                    >
+                      <p className="text-sm font-medium text-foreground">
+                        {entry.title}
+                      </p>
+                      <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                        <span>{formatRs(entry.amountRs)}</span>
+                        <span>
+                          {format(new Date(entry.date), "PP", {
+                            locale: dateLocale,
+                          })}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-[10px] text-muted-foreground">
+                        {entry.status}
+                      </p>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
           </div>
 
           {/* Divider */}

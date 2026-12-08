@@ -35,11 +35,14 @@ import {
   Trash2,
   PlayCircle,
   RotateCcw,
+  RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  BROADCAST_POLL_INTERVAL_MS,
   getBroadcastStatus,
   getRecipientStatus,
+  shouldPollBroadcast,
 } from '@/lib/broadcast-status';
 import { isBroadcastDeliveryInFlight } from '@/lib/whatsapp/broadcast-delivery-lease';
 import { useTranslations } from 'next-intl';
@@ -167,6 +170,10 @@ export default function BroadcastDetailPage() {
   const [resumingScope, setResumingScope] = useState<
     'pending' | 'failed' | null
   >(null);
+  // Live refresh (feature #4): when the last successful fetch ran, and
+  // whether a manual refresh is in flight (polling refetches stay silent).
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   const fetchData = useCallback(async () => {
     try {
@@ -192,6 +199,7 @@ export default function BroadcastDetailPage() {
           .range(from, to),
       );
       setRecipients(recs);
+      setLastUpdatedAt(new Date());
     } catch (err) {
       setError(err instanceof Error ? err.message : t('notFound'));
     } finally {
@@ -203,6 +211,29 @@ export default function BroadcastDetailPage() {
     fetchData();
   }, [fetchData]);
 
+  /**
+   * Live refresh (feature #4): while the broadcast can still change,
+   * re-run fetchData every 10s so the counts and recipient statuses
+   * track the webhook-driven updates. Stops on its own once the
+   * broadcast reaches a terminal status, and never fires while a
+   * delete or resume action is in flight. The effect depends on the
+   * status string (not the broadcast object) so a poll that returns
+   * fresh data doesn't reset the interval timer.
+   */
+  const broadcastStatus = broadcast?.status;
+  useEffect(() => {
+    if (!broadcastStatus || !shouldPollBroadcast(broadcastStatus)) {
+      return undefined;
+    }
+    if (deleting || resumingScope !== null) {
+      return undefined;
+    }
+    const intervalId = setInterval(() => {
+      void fetchData();
+    }, BROADCAST_POLL_INTERVAL_MS);
+    return () => clearInterval(intervalId);
+  }, [broadcastStatus, deleting, resumingScope, fetchData]);
+
   const filteredRecipients = useMemo(
     () =>
       statusFilter === 'all'
@@ -210,6 +241,20 @@ export default function BroadcastDetailPage() {
         : recipients.filter((r) => r.status === statusFilter),
     [recipients, statusFilter],
   );
+
+  /**
+   * Manual refresh (feature #4): re-runs fetchData on demand. The
+   * spinner is local to this button — polling refetches stay silent.
+   */
+  async function handleManualRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await fetchData();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   function handleExport() {
     if (!broadcast) return;
@@ -465,6 +510,14 @@ export default function BroadcastDetailPage() {
         </div>
       )}
 
+      {/* Last updated — live refresh (feature #4). Shown once the first
+          fetch has landed; HH:MM:SS from the client's locale. */}
+      {lastUpdatedAt !== null && (
+        <p className="text-right text-xs text-muted-foreground">
+          {t('lastUpdated', { time: lastUpdatedAt.toLocaleTimeString() })}
+        </p>
+      )}
+
       {/* Stats — 6 cards: Total / Sent / Delivered / Read / Replied / Failed */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard
@@ -562,6 +615,21 @@ export default function BroadcastDetailPage() {
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleManualRefresh}
+              disabled={refreshing}
+              className="border-border text-muted-foreground hover:bg-muted"
+            >
+              {refreshing ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <RefreshCw className="h-3.5 w-3.5" />
+              )}
+              {t('refresh')}
+            </Button>
 
             <Button
               variant="outline"

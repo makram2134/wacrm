@@ -42,7 +42,9 @@
     "defaultAvatar": "Avatar",
     "menuProfile": "Perfil",
     "menuSettings": "Configuración",
-    "menuSignOut": "Cerrar sesión"
+    "menuSignOut": "Cerrar sesión",
+    "orders": "Pedidos",
+    "followUps": "Seguimientos"
   },
   "Header": {
     "dashboard": "Panel",
@@ -578,7 +580,14 @@
       "blocked": "Bloqueado — este contacto no puede enviarte mensajes",
       "unblocked": "Contacto desbloqueado",
       "blockFailed": "No se pudo cambiar el estado de bloqueo: {reason}",
-      "actionFailed": "Algo salió mal"
+      "actionFailed": "Algo salió mal",
+      "history": "Historial",
+      "historyLoading": "Cargando historial…",
+      "historyFailed": "No se pudo cargar el historial",
+      "noHistory": "Aún no hay historial de pedidos",
+      "totalOrders": "Pedidos totales",
+      "totalSpent": "Total gastado",
+      "lastOrder": "Último pedido"
     },
     "aiBanner": {
       "pausedTitle": "El asistente de IA está en pausa aquí",
@@ -1014,7 +1023,9 @@
       "toastResumeStartedCapped": "Enviando a {count} destinatarios en segundo plano. Otros {remaining} necesitarán otra ejecución.",
       "toastResumeFailed": "No se pudo reanudar: {error}",
       "unknownError": "Error desconocido",
-      "unknownContact": "Desconocido"
+      "unknownContact": "Desconocido",
+      "refresh": "Actualizar",
+      "lastUpdated": "Última actualización: {time}"
     },
     "new": {
       "title": "Nueva difusión",
@@ -3130,5 +3141,90 @@
   },
   "Spam": {
     "warning": "Por favor, mantén un tono respetuoso en este chat. El lenguaje ofensivo no está permitido. Si se repite, tu número será bloqueado."
+  },
+  "FollowUps": {
+    "page": {
+      "title": "Seguimientos",
+      "description": "Recordatorios automáticos para clientes que preguntaron por un precio y no respondieron. Los recordatorios vencidos solo se envían dentro de la ventana de 24 horas; si no, quedan en cola.",
+      "loading": "Cargando seguimientos…",
+      "loadFailed": "No se pudieron cargar los seguimientos.",
+      "empty": "Aún no hay seguimientos.",
+      "filterAll": "Todos",
+      "contact": "Contacto",
+      "service": "Servicio",
+      "status": "Estado",
+      "scheduled": "Programado",
+      "sentAt": "Enviado",
+      "actions": "Acciones",
+      "sendNow": "Enviar ahora",
+      "cancel": "Cancelar",
+      "sendFailed": "No se pudo enviar el seguimiento.",
+      "cancelFailed": "No se pudo cancelar el seguimiento.",
+      "sentToast": "Seguimiento enviado.",
+      "cancelledToast": "Seguimiento cancelado."
+    },
+    "status": {
+      "pending": "Pendiente",
+      "sent": "Enviado",
+      "queued": "En cola",
+      "skipped": "Omitido",
+      "cancelled": "Cancelado"
+    },
+    "reminder": {
+      "body": "¡Hola! Ayer preguntaste por el precio de {service}. ¿Sigues interesado? Responde aquí y empezaremos tu pedido."
+    }
+  },
+  "Orders": {
+    "page": {
+      "title": "Pedidos",
+      "newOrder": "Nuevo pedido",
+      "filterAll": "Todos",
+      "noOrders": "Aún no hay pedidos",
+      "toastLoadFailed": "No se pudieron cargar los pedidos"
+    },
+    "status": {
+      "order_placed": "Pedido realizado",
+      "payment_done": "Pago",
+      "delivered": "Entregado",
+      "cancelled": "Cancelado"
+    },
+    "card": {
+      "unknownContact": "Contacto desconocido",
+      "quantity": "Cant. {count}",
+      "total": "Total {amount}",
+      "paymentProofAttached": "Comprobante de pago adjunto",
+      "confirmPayment": "Confirmar pago",
+      "markDelivered": "Marcar como entregado",
+      "cancelOrder": "Cancelar pedido",
+      "updating": "Actualizando…",
+      "toastStatusUpdated": "Pedido actualizado",
+      "toastStatusFailed": "No se pudo actualizar el pedido"
+    },
+    "form": {
+      "loadFailed": "No se pudo cargar la lista de precios o los contactos",
+      "contactLabel": "Contacto",
+      "selectContact": "Selecciona un contacto",
+      "serviceLabel": "Servicio",
+      "searchServices": "Buscar servicios…",
+      "noServicesFound": "Ningún servicio coincide con la búsqueda",
+      "unitPriceLabel": "Nivel de precio",
+      "quantityLabel": "Cantidad",
+      "totalPending": "Elige un servicio para ver el total",
+      "total": "Total {amount}",
+      "cancel": "Cancelar",
+      "createOrder": "Crear pedido",
+      "creating": "Creando…",
+      "toastCreateFailed": "No se pudo crear el pedido",
+      "toastOrderCreated": "Pedido creado"
+    },
+    "banner": {
+      "title": "Comprobante de pago recibido",
+      "confirmPayment": "Confirmar pago",
+      "notPayment": "No es un pago",
+      "updating": "Actualizando…",
+      "toastFailed": "No se pudo actualizar el pedido",
+      "toastConfirmed": "Pago confirmado",
+      "toastNotPayment": "Comprobante eliminado: el pedido sigue realizado"
+    }
   }
 }

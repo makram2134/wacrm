@@ -138,3 +138,22 @@ export function allowedPredecessors(next: RecipientStatus): RecipientStatus[] {
     isValidRecipientTransition(current, next)
   );
 }
+
+/**
+ * Live-refresh interval for the broadcast detail page (feature #4).
+ * While a campaign is still moving, the page re-fetches on this cadence
+ * so the counts and per-recipient statuses track the webhook-driven
+ * updates instead of going stale until a manual reload.
+ */
+export const BROADCAST_POLL_INTERVAL_MS = 10_000;
+
+/**
+ * Poll only while the broadcast can still change: 'sending' (delivery
+ * in flight) or 'scheduled' (about to start). Terminal statuses
+ * ('sent', 'failed') and 'draft' never poll — the data is final.
+ * Unknown strings are treated as non-polling so a bad value can't
+ * spin up a timer.
+ */
+export function shouldPollBroadcast(status: string): boolean {
+  return status === "sending" || status === "scheduled";
+}
