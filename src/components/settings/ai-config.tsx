@@ -33,6 +33,7 @@ import type { AccountMember } from '@/types';
 import { fetchAccountMembers, memberLabel } from '@/lib/account/members';
 import { useTranslations } from 'next-intl';
 import { invalidateAiAccountStatus } from '@/lib/ai/account-status-cache';
+import { fetchWithRetry } from '@/lib/fetch-retry';
 
 const MASKED_KEY = '••••••••••••••••';
 
@@ -91,7 +92,13 @@ export function AiConfig() {
   const fetchConfig = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/ai/config');
+      // Transient first-load failures (cold serverless boot, a
+      // deploy-window mismatch) retry with backoff before any error
+      // is surfaced — the loading spinner stays up while they run, so
+      // a load that would succeed a second later never flashes a red
+      // "failed" state. Only after retries are exhausted do we toast
+      // once and render the form with defaults (fail-open, as before).
+      const res = await fetchWithRetry('/api/ai/config');
       const data = await res.json();
       if (!res.ok) {
         toast.error(data.error ?? t('loadFailed'));

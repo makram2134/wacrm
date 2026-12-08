@@ -9,6 +9,7 @@ import { AiUsageCard } from '@/components/agents/ai-usage';
 import { AiConfig } from '@/components/settings/ai-config';
 import { useAuth } from '@/hooks/use-auth';
 import { canEditSettings } from '@/lib/auth/roles';
+import { fetchWithRetry } from '@/lib/fetch-retry';
 
 type Tab = 'playground' | 'setup' | 'usage';
 
@@ -24,7 +25,9 @@ export default function AgentsPage() {
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch('/api/ai/config');
+        // Same transient-failure retry as the Setup form itself: a
+        // cold first load must not land the user on the wrong tab.
+        const res = await fetchWithRetry('/api/ai/config');
         const data = await res.json().catch(() => ({}));
         if (!cancelled) setTab(data?.configured ? 'playground' : 'setup');
       } catch {
