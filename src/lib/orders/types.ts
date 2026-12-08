@@ -57,6 +57,12 @@ export interface Order {
   promo_code: string | null
   /** Bundle sold on this order, if any. */
   bundle_id: string | null
+  /**
+   * Amount of this order paid from the customer wallet (store
+   * credit). Amount due = total_rs - discount_rs -
+   * wallet_deducted_rs. Optional: pre-075 rows have no column.
+   */
+  wallet_deducted_rs?: number
   payment_proof_message_id: string | null
   payment_proof_at: string | null
   created_at: string
@@ -92,4 +98,10 @@ export interface NewOrderInput {
   referral_code?: string | null
   /** Negotiated percent off (must be <= sales_settings ceiling). */
   negotiated_pct?: number | null
+  /**
+   * Apply the contact's wallet balance to this order (up to the
+   * amount due). Fail-open: any wallet failure leaves the order
+   * as-is with wallet_deducted_rs 0.
+   */
+  wallet_apply?: boolean
 }

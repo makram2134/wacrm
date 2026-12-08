@@ -10,6 +10,7 @@ import { logAiUsage } from './usage'
 import { latestInboundMessage, latestUserMessage } from './query'
 import { loadSalesKnowledge, withCombosForMessage } from './sales-knowledge'
 import { buildSalesPromptSection } from './sales-prompt'
+import { loadCustomerOpenOrders } from '@/lib/orders/tracking'
 import { transcribeVoiceNote } from './transcribe'
 import { detectCustomerLanguage } from './language'
 import {
@@ -296,13 +297,27 @@ export async function dispatchInboundToAiReply(
       latestUserMessage(messages),
     )
 
+    // The contact's open orders (Phase 2, feature 6) — real rows so
+    // the model answers order-status questions from verified data
+    // instead of inventing an order. Fail-open to [] on any error:
+    // a missing orders/wallet column or a failed lookup must never
+    // cost the customer their reply.
+    const customerOrders = await loadCustomerOpenOrders(
+      db,
+      accountId,
+      contactId,
+    ).catch(() => [])
+
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
       replyInEnglish: voiceNote,
       priceList: buildPriceListPromptSection(priceEntries),
-      salesSection: buildSalesPromptSection(salesKnowledge),
+      salesSection: buildSalesPromptSection({
+        ...salesKnowledge,
+        customerOrders,
+      }),
       // Text messages: reply in the customer's own language (Roman
       // Urdu/Hinglish or English). Voice notes stay English — the
       // `replyInEnglish` flag above overrides this instruction.

@@ -3,8 +3,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
-import { Plus, ShoppingBag } from "lucide-react";
+import { AlertTriangle, Plus, ShoppingBag } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -14,6 +16,8 @@ import {
 import { OrderCard } from "@/components/orders/order-card";
 import { NewOrderForm } from "@/components/orders/new-order-form";
 import type { Order, OrderStatus } from "@/lib/orders/types";
+import { formatOrderTotal } from "@/lib/orders/format";
+import type { PaymentAlert, PaymentAlertType } from "@/lib/payments/alerts";
 
 type StatusFilter = "all" | OrderStatus;
 
@@ -25,11 +29,194 @@ const FILTERS: StatusFilter[] = [
   "cancelled",
 ];
 
+/** Orders rows carry wallet_deducted_rs (Phase 2); the shared Order
+ * type does not declare it yet, so read it through this extension. */
+type OrderWithWallet = Order & { wallet_deducted_rs?: number | null };
+
+interface InstallmentRow {
+  id: string;
+  installment_no: number;
+  amount_rs: number;
+  due_date: string;
+  status: string;
+  paid_at: string | null;
+}
+
+const ALERT_TYPE_KEYS: Record<PaymentAlertType, string> = {
+  duplicate_screenshot: "alertTypeDuplicateScreenshot",
+  amount_mismatch: "alertTypeAmountMismatch",
+  sender_mismatch: "alertTypeSenderMismatch",
+  fake_screenshot_suspect: "alertTypeFakeScreenshot",
+};
+
+/**
+ * Per-order extras, rendered as a compact strip under the OrderCard:
+ * wallet deduction (when > 0), an installments summary (when the
+ * installments API returns rows), and a "Request refund" action
+ * opening a small inline form (POST /api/orders/[id]/refund).
+ * All fetches fail open — the strip hides what it cannot load.
+ */
+function OrderExtras({ order }: { order: OrderWithWallet }) {
+  const t = useTranslations("Orders.page");
+  const [installments, setInstallments] = useState<InstallmentRow[] | null>(
+    null
+  );
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [refundAmount, setRefundAmount] = useState("");
+  const [refundReason, setRefundReason] = useState("");
+  const [refundBusy, setRefundBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch(`/api/orders/${order.id}/installments`);
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && Array.isArray(json.installments)) {
+          setInstallments(json.installments as InstallmentRow[]);
+        }
+      } catch {
+        // Fail-open: no installments summary when the API is down.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [order.id]);
+
+  const wallet = order.wallet_deducted_rs ?? 0;
+  const paidCount =
+    installments?.filter((i) => i.status === "paid").length ?? 0;
+  const nextDue = installments
+    ?.filter((i) => i.status !== "paid")
+    .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
+
+  async function submitRefund() {
+    const amount = Number(refundAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      toast.error(t("toastRefundInvalidAmount"));
+      return;
+    }
+    setRefundBusy(true);
+    try {
+      const res = await fetch(`/api/orders/${order.id}/refund`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          amount_rs: amount,
+          ...(refundReason.trim() ? { reason: refundReason.trim() } : {}),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(json.error ?? t("toastRefundFailed"));
+        return;
+      }
+      toast.success(t("toastRefundRequested"));
+      setRefundOpen(false);
+      setRefundAmount("");
+      setRefundReason("");
+    } catch {
+      toast.error(t("toastRefundFailed"));
+    } finally {
+      setRefundBusy(false);
+    }
+  }
+
+  return (
+    <div className="border-border bg-card mt-2 rounded-xl border px-4 py-3">
+      <div className="text-muted-foreground flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        {wallet > 0 && (
+          <span>
+            {t("walletDeducted", { amount: formatOrderTotal(wallet) })}
+          </span>
+        )}
+        {installments && installments.length > 0 && (
+          <span>
+            {t("installmentsSummary", {
+              paid: paidCount,
+              total: installments.length,
+            })}
+            {nextDue
+              ? ` · ${t('installmentsNextDue', {
+                  date: new Date(nextDue.due_date).toLocaleDateString(),
+                })}`
+              : ""}
+          </span>
+        )}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={refundBusy}
+          onClick={() => setRefundOpen((open) => !open)}
+        >
+          {t("requestRefund")}
+        </Button>
+      </div>
+
+      {refundOpen && (
+        <div className="border-border mt-3 space-y-3 border-t pt-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <Label htmlFor={`refund-amount-${order.id}`}>
+                {t("refundAmount")}
+              </Label>
+              <Input
+                id={`refund-amount-${order.id}`}
+                type="number"
+                min={1}
+                inputMode="numeric"
+                value={refundAmount}
+                onChange={(e) => setRefundAmount(e.target.value)}
+                placeholder={t("refundAmountPlaceholder")}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor={`refund-reason-${order.id}`}>
+                {t("refundReason")}
+              </Label>
+              <Input
+                id={`refund-reason-${order.id}`}
+                value={refundReason}
+                onChange={(e) => setRefundReason(e.target.value)}
+                placeholder={t("refundReasonPlaceholder")}
+              />
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              disabled={refundBusy}
+              onClick={() => void submitRefund()}
+            >
+              {refundBusy ? t("requestingRefund") : t("submitRefund")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={refundBusy}
+              onClick={() => setRefundOpen(false)}
+            >
+              {t("cancelRefund")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Orders list page (/orders): filter by status, per-order actions
  * (Confirm payment / Mark delivered / Cancel via OrderCard), and a
  * New Order dialog. Data comes from /api/orders — totals are
  * server-computed from the verified store price list.
+ *
+ * Phase 2 adds: a "Payment alerts" section at the top when open
+ * alerts exist (Resolve/Dismiss via /api/payments/alerts), and
+ * per-order wallet / refund / installments extras under each card.
+ * Both sections fail open — they hide when their API is unavailable.
  *
  * NOTE: the dashboard navigation entry for /orders is not added
  * here — the shell/nav file is outside this feature's scope.
@@ -41,6 +228,8 @@ export default function OrdersPage() {
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [loading, setLoading] = useState(true);
   const [formOpen, setFormOpen] = useState(false);
+  const [alerts, setAlerts] = useState<PaymentAlert[]>([]);
+  const [alertBusy, setAlertBusy] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -67,19 +256,65 @@ export default function OrdersPage() {
     void loadOrders();
   }, [loadOrders]);
 
+  // Payment alerts: fail-open — the section simply stays hidden
+  // when the API is unavailable.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/payments/alerts");
+        if (!res.ok) return;
+        const json = await res.json().catch(() => ({}));
+        if (!cancelled && Array.isArray(json.alerts)) {
+          setAlerts(json.alerts as PaymentAlert[]);
+        }
+      } catch {
+        // Fail-open: no alerts section when the API is down.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function resolveAlert(
+    alertId: string,
+    status: "resolved" | "dismissed"
+  ) {
+    setAlertBusy(alertId);
+    try {
+      const res = await fetch("/api/payments/alerts", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alert_id: alertId, status }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(json.error ?? t("toastAlertFailed"));
+        return;
+      }
+      toast.success(t("toastAlertUpdated"));
+      setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+    } catch {
+      toast.error(t("toastAlertFailed"));
+    } finally {
+      setAlertBusy(null);
+    }
+  }
+
   function handleChanged(updated: Order) {
     setOrders((prev) =>
       filter === "all"
         ? prev.map((o) => (o.id === updated.id ? updated : o))
-        : prev.filter((o) => o.id !== updated.id),
+        : prev.filter((o) => o.id !== updated.id)
     );
   }
 
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="flex items-center gap-2 text-xl font-semibold text-foreground">
-          <ShoppingBag className="h-5 w-5 text-primary" />
+        <h1 className="text-foreground flex items-center gap-2 text-xl font-semibold">
+          <ShoppingBag className="text-primary h-5 w-5" />
           {t("title")}
         </h1>
         <Button onClick={() => setFormOpen(true)}>
@@ -87,6 +322,49 @@ export default function OrdersPage() {
           {t("newOrder")}
         </Button>
       </div>
+
+      {alerts.length > 0 && (
+        <div className="space-y-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-4">
+          <h2 className="text-foreground flex items-center gap-2 text-sm font-semibold">
+            <AlertTriangle className="h-4 w-4 text-amber-500" />
+            {t("alertsTitle")}
+          </h2>
+          {alerts.map((alert) => (
+            <div
+              key={alert.id}
+              className="border-border bg-card flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2"
+            >
+              <div className="min-w-0">
+                <p className="text-foreground text-sm font-medium">
+                  {t(ALERT_TYPE_KEYS[alert.alert_type])}
+                </p>
+                {alert.detail && (
+                  <p className="text-muted-foreground text-sm">
+                    {alert.detail}
+                  </p>
+                )}
+              </div>
+              <div className="flex shrink-0 gap-2">
+                <Button
+                  size="sm"
+                  disabled={alertBusy !== null}
+                  onClick={() => void resolveAlert(alert.id, "resolved")}
+                >
+                  {t("alertResolve")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={alertBusy !== null}
+                  onClick={() => void resolveAlert(alert.id, "dismissed")}
+                >
+                  {t("alertDismiss")}
+                </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2">
         {FILTERS.map((f) => (
@@ -106,29 +384,28 @@ export default function OrdersPage() {
           {[1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-28 animate-pulse rounded-xl bg-muted/50"
+              className="bg-muted/50 h-28 animate-pulse rounded-xl"
             />
           ))}
         </div>
       ) : orders.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border py-20">
-          <ShoppingBag className="h-12 w-12 text-muted-foreground" />
-          <p className="mt-4 text-sm text-muted-foreground">{t("noOrders")}</p>
+        <div className="border-border flex flex-col items-center justify-center rounded-xl border border-dashed py-20">
+          <ShoppingBag className="text-muted-foreground h-12 w-12" />
+          <p className="text-muted-foreground mt-4 text-sm">{t("noOrders")}</p>
         </div>
       ) : (
         <div className="space-y-3">
           {orders.map((order) => (
-            <OrderCard
-              key={order.id}
-              order={order}
-              onChanged={handleChanged}
-            />
+            <div key={order.id}>
+              <OrderCard order={order} onChanged={handleChanged} />
+              <OrderExtras order={order as OrderWithWallet} />
+            </div>
           ))}
         </div>
       )}
 
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="sm:max-w-md border-border bg-popover">
+        <DialogContent className="border-border bg-popover sm:max-w-md">
           <DialogHeader>
             <DialogTitle className="text-popover-foreground">
               {t("newOrder")}
@@ -140,7 +417,7 @@ export default function OrdersPage() {
               setOrders((prev) =>
                 filter === "all" || filter === "order_placed"
                   ? [order, ...prev]
-                  : prev,
+                  : prev
               );
             }}
             onCancel={() => setFormOpen(false)}

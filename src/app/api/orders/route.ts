@@ -19,6 +19,10 @@ import {
   computeDiscountedTotal,
   type PromoDiscount,
 } from '@/lib/sales/discounts';
+import {
+  applyWalletToOrder,
+  createSupabaseWalletStore,
+} from '@/lib/payments/wallet';
 
 const ORDER_SELECT =
   '*, contact:contacts(id, name, phone)';
@@ -101,6 +105,7 @@ export async function POST(request: Request) {
       loyalty_apply,
       referral_code,
       negotiated_pct,
+      wallet_apply,
     } = body as {
       contact_id?: string;
       conversation_id?: string | null;
@@ -113,6 +118,7 @@ export async function POST(request: Request) {
       loyalty_apply?: boolean;
       referral_code?: string | null;
       negotiated_pct?: number | null;
+      wallet_apply?: boolean;
     };
 
     const isBundleOrder = typeof bundle_id === 'string' && bundle_id.trim() !== '';
@@ -518,6 +524,52 @@ export async function POST(request: Request) {
           '[orders] failed to increment promo uses_count (order kept):',
           promoUpdateError,
         );
+      }
+    }
+
+    // Wallet: apply the contact's balance to the amount due.
+    // Fail-open: any wallet failure is logged and the order is
+    // left as-is (wallet_deducted_rs stays 0). The column is set
+    // first and the wallet deducted second, so a deduction
+    // failure can roll the column back to 0 — the reverse order
+    // would leave money deducted with no record on the order.
+    if (wallet_apply === true) {
+      try {
+        const amountDue = Math.max(0, resolved.totalRs - discountRs);
+        const walletStore = createSupabaseWalletStore(supabase);
+        const balance = await walletStore.getBalance(accountId, contact_id);
+        const { deductRs } = applyWalletToOrder({
+          balanceRs: balance,
+          amountDueRs: amountDue,
+        });
+        if (deductRs > 0) {
+          const { error: walletColumnError } = await supabase
+            .from('orders')
+            .update({ wallet_deducted_rs: deductRs })
+            .eq('id', order.id)
+            .eq('account_id', accountId);
+          if (walletColumnError) throw walletColumnError;
+          try {
+            await walletStore.deduct(
+              accountId,
+              contact_id,
+              deductRs,
+              order.id,
+              `Wallet applied to order ${resolved.serviceName}`,
+            );
+          } catch (deductError) {
+            // Roll the column back so the order is left as-is.
+            await supabase
+              .from('orders')
+              .update({ wallet_deducted_rs: 0 })
+              .eq('id', order.id)
+              .eq('account_id', accountId);
+            throw deductError;
+          }
+          order = { ...order, wallet_deducted_rs: deductRs };
+        }
+      } catch (err) {
+        console.error('[orders] wallet_apply failed (order kept):', err);
       }
     }
 

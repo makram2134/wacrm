@@ -9,6 +9,8 @@
  * service, order number or delivery promise.
  */
 
+import { orderStatusLabel } from '@/lib/orders/tracking'
+
 export interface SalesPromptSettings {
   /** Max discount the bot may offer while bargaining (percent off). */
   negotiationMaxDiscountPct?: number | null
@@ -39,12 +41,26 @@ export interface SalesCombo {
   related: { name: string; priceRs: number }[]
 }
 
+export interface CustomerOrder {
+  id: string
+  service_name: string
+  status: string
+  amountDueRs: number
+}
+
 export interface SalesPromptArgs {
   settings?: SalesPromptSettings | null
   bundles?: SalesBundle[]
   objections?: SalesObjection[]
   faqs?: SalesFaq[]
   combos?: SalesCombo[]
+  /**
+   * The customer in this chat's open orders (verified rows — see
+   * loadCustomerOpenOrders). Rendered as a short block so the model
+   * answers order-status questions from real data, never invented
+   * orders, statuses or amounts. Optional; omitted when empty.
+   */
+  customerOrders?: CustomerOrder[]
 }
 
 function cleanPct(value: number | null | undefined): number | null {
@@ -68,6 +84,9 @@ export function buildSalesPromptSection(args: SalesPromptArgs): string {
   const combos = (args.combos ?? []).filter(
     (c) => c.serviceName?.trim() && (c.related ?? []).length > 0,
   )
+  const customerOrders = (args.customerOrders ?? []).filter(
+    (o) => o.id?.trim() && o.service_name?.trim(),
+  )
 
   const negotiationMax = cleanPct(settings?.negotiationMaxDiscountPct)
   const loyalty = cleanPct(settings?.loyaltyDiscountPct)
@@ -80,7 +99,8 @@ export function buildSalesPromptSection(args: SalesPromptArgs): string {
     bundles.length > 0 ||
     objections.length > 0 ||
     faqs.length > 0 ||
-    combos.length > 0
+    combos.length > 0 ||
+    customerOrders.length > 0
   if (!hasAnything) return ''
 
   const lines: string[] = [
@@ -145,6 +165,18 @@ export function buildSalesPromptSection(args: SalesPromptArgs): string {
               .join('; ')
             return `- After ${c.serviceName.trim()}, suggest: ${related}`
           })
+          .join('\n'),
+    )
+  }
+
+  if (customerOrders.length > 0) {
+    lines.push(
+      "CUSTOMER'S ORDERS — the customer in this chat has these open orders (verified data — use them to answer order-status questions; never invent an order, a status, or an amount):\n" +
+        customerOrders
+          .map(
+            (o) =>
+              `- Order #${o.id.slice(0, 8)} — ${o.service_name.trim()} — ${orderStatusLabel(o.status)} — Amount due: Rs ${o.amountDueRs}`,
+          )
           .join('\n'),
     )
   }

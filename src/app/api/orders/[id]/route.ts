@@ -6,9 +6,14 @@ import {
   syncOrderDealOnStatusChange,
 } from '@/lib/orders/deal-mirror';
 import { isOrderStatus, type Order } from '@/lib/orders/types';
+import { buildReceiptText, isWithin24hWindow } from '@/lib/payments/receipts';
+import { supabaseAdmin } from '@/lib/flows/admin-client';
+import { loadAccountMetaCredentials } from '@/lib/flows/meta-send';
+import { sendTextMessage } from '@/lib/whatsapp/meta-api';
+import { resolveContactSendTarget } from '@/lib/whatsapp/wa-identity';
 
 const ORDER_SELECT =
-  '*, contact:contacts(id, name, phone)';
+  '*, contact:contacts(id, name, phone, wa_user_id)';
 
 /**
  * GET /api/orders/[id] — one order, scoped to the account.
@@ -154,6 +159,60 @@ export async function PATCH(
       );
     } catch (err) {
       console.error('[orders] deal sync failed (order kept):', err);
+    }
+
+    // Payment receipt (Phase 2, feature 5): when an order moves to
+    // payment_done, send the customer a receipt over WhatsApp.
+    // Best-effort and fail-open — a receipt failure is logged, never
+    // blocks the status change itself. Free-form text only works
+    // inside Meta's 24-hour customer-service window (measured from
+    // the customer's last inbound message in this conversation), so
+    // outside the window we skip silently: receipts need no
+    // template, and skipping is the honest behaviour.
+    if (status === 'payment_done') {
+      try {
+        const paidOrder = updated as Order & {
+          wallet_deducted_rs?: number | null;
+          contact?: {
+            id: string;
+            name?: string | null;
+            phone: string;
+            wa_user_id?: string | null;
+          } | null;
+        };
+        if (paidOrder.conversation_id) {
+          const admin = supabaseAdmin();
+          const { data: lastInbound } = await admin
+            .from('messages')
+            .select('created_at')
+            .eq('conversation_id', paidOrder.conversation_id)
+            .eq('sender_type', 'customer')
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          const lastAt = lastInbound?.created_at
+            ? new Date(lastInbound.created_at)
+            : null;
+          if (lastAt && isWithin24hWindow(lastAt)) {
+            const target = resolveContactSendTarget(paidOrder.contact);
+            if (target) {
+              const { phoneNumberId, accessToken } =
+                await loadAccountMetaCredentials(admin, accountId);
+              await sendTextMessage({
+                phoneNumberId,
+                accessToken,
+                to: target.target,
+                text: buildReceiptText({
+                  order: paidOrder,
+                  contactName: paidOrder.contact?.name ?? null,
+                }),
+              });
+            }
+          }
+        }
+      } catch (err) {
+        console.error('[orders] payment receipt failed (order kept):', err);
+      }
     }
 
     return NextResponse.json({ order: updated as Order });

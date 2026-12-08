@@ -2401,7 +2401,27 @@
       "textPlaceholder": "삽입할 메시지 텍스트",
       "cancel": "취소",
       "save": "저장"
-    }
+    },
+    "paymentSettingsEasypaisaLink": "Easypaisa 링크",
+    "paymentSettingsEasypaisaNumber": "Easypaisa 번호",
+    "paymentSettingsJazzcashLink": "JazzCash 링크",
+    "paymentSettingsJazzcashNumber": "JazzCash 번호",
+    "paymentSettingsLinkPlaceholder": "https://…",
+    "paymentSettingsNote": "이 정보는 결제 메시지로 고객에게 전송됩니다. 연결된 가맹점 API가 없습니다 — JazzCash 및 Easypaisa 결제는 고객이 보낸 스크린샷으로 수동 확인합니다.",
+    "paymentSettingsNumberPlaceholder": "예: 0300 1234567",
+    "paymentSettingsSave": "결제 설정 저장",
+    "paymentSettingsSaveFailed": "결제 설정을 저장하지 못했습니다",
+    "paymentSettingsSaved": "결제 설정이 저장되었습니다",
+    "paymentSettingsSaving": "저장 중…",
+    "paymentSettingsTitle": "결제 설정",
+    "quickLinksCopied": "링크가 복사되었습니다",
+    "quickLinksCopy": "링크 복사",
+    "quickLinksCopyFailed": "링크를 복사할 수 없습니다",
+    "quickLinksDescription": "서비스당 하나의 WhatsApp 주문 링크. 링크나 QR 코드를 공유하면 고객이 주문이 미리 입력된 채팅을 엽니다.",
+    "quickLinksNoPrices": "지금은 가격 목록을 사용할 수 없습니다 — 나중에 다시 시도하세요.",
+    "quickLinksNoWhatsApp": "먼저 WhatsApp을 연결하세요 — 주문 링크를 만들려면 비즈니스 번호가 필요합니다.",
+    "quickLinksQrAlt": "WhatsApp에서 {service} 주문용 QR 코드",
+    "quickLinksTitle": "빠른 주문 링크"
   },
   "SignupPage": {
     "passwordsMismatch": "비밀번호가 일치하지 않습니다",
@@ -3199,6 +3219,39 @@
       "messageNotFound": "메시지를 찾을 수 없습니다",
       "starredRequired": "starred는 불리언이어야 합니다",
       "updateFailed": "별표를 업데이트하지 못했습니다"
+    },
+    "payments": {
+      "installments": {
+        "alreadyPaid": "할부가 이미 결제되었습니다",
+        "installmentNotFound": "할부를 찾을 수 없습니다",
+        "invalidAmountDue": "미지급 금액은 0보다 커야 합니다",
+        "invalidCount": "할부 횟수는 2에서 12 사이의 정수여야 합니다",
+        "invalidDueDate": "첫 만기일은 YYYY-MM-DD 형식의 날짜여야 합니다",
+        "invalidFirstDueDate": "첫 만기일은 YYYY-MM-DD 형식의 날짜여야 합니다",
+        "invalidStatus": "상태는 'paid'여야 합니다",
+        "noAmountDue": "주문에 미지급 금액이 없습니다",
+        "notAvailable": "할부 기능을 아직 사용할 수 없습니다",
+        "notFound": "주문을 찾을 수 없습니다",
+        "orderCancelled": "주문이 취소되었습니다",
+        "planExists": "할부 계획이 이미 존재합니다"
+      },
+      "settings": {
+        "invalidLink": "{field}은(는) http://, https://로 시작하거나 wa.me 링크여야 합니다",
+        "invalidPhone": "{field}은(는) 문자열이거나 null이어야 합니다",
+        "mustBeObject": "설정은 JSON 객체여야 합니다",
+        "notAvailable": "결제 설정을 아직 사용할 수 없습니다"
+      },
+      "wallet": {
+        "adjustMustBeNonNegative": "조정된 잔액은 0 이상이어야 합니다",
+        "amountMustBeNumber": "amount_rs은(는) 숫자여야 합니다",
+        "insufficientBalance": "지갑 잔액 부족: 사용 가능 {available}, 요청 {requested}",
+        "invalidAction": "action은 'topup' 또는 'adjust'여야 합니다",
+        "mustBeObject": "본문은 JSON 객체여야 합니다",
+        "notAvailable": "지갑을 아직 사용할 수 없습니다",
+        "notFound": "연락처를 찾을 수 없습니다",
+        "noteMustBeString": "note는 문자열이어야 합니다",
+        "topupMustBePositive": "충전 금액은 0보다 커야 합니다"
+      }
     }
   },
   "Spam": {
@@ -3242,7 +3295,30 @@
       "newOrder": "새 주문",
       "filterAll": "전체",
       "noOrders": "아직 주문이 없습니다",
-      "toastLoadFailed": "주문을 불러오지 못했습니다"
+      "toastLoadFailed": "주문을 불러오지 못했습니다",
+      "alertDismiss": "닫기",
+      "alertResolve": "해결",
+      "alertTypeAmountMismatch": "금액 불일치",
+      "alertTypeDuplicateScreenshot": "중복 스크린샷",
+      "alertTypeFakeScreenshot": "가짜 스크린샷 의심",
+      "alertTypeSenderMismatch": "보낸 사람 불일치",
+      "alertsTitle": "결제 알림",
+      "cancelRefund": "취소",
+      "installmentsNextDue": "다음 만기 {date}",
+      "installmentsSummary": "할부: {paid}/{total} 결제 완료",
+      "refundAmount": "환불 금액 (Rs)",
+      "refundAmountPlaceholder": "예: 150",
+      "refundReason": "사유",
+      "refundReasonPlaceholder": "환불 사유는 무엇인가요?",
+      "requestRefund": "환불 요청",
+      "requestingRefund": "요청 중…",
+      "submitRefund": "환불 요청 제출",
+      "toastAlertFailed": "알림을 업데이트하지 못했습니다",
+      "toastAlertUpdated": "알림이 업데이트되었습니다",
+      "toastRefundFailed": "환불을 요청하지 못했습니다",
+      "toastRefundInvalidAmount": "0보다 큰 환불 금액을 입력하세요",
+      "toastRefundRequested": "환불이 요청되었습니다",
+      "walletDeducted": "지갑 사용: {amount}"
     },
     "status": {
       "order_placed": "주문 접수",
@@ -3287,6 +3363,17 @@
       "toastFailed": "주문을 업데이트하지 못했습니다",
       "toastConfirmed": "결제가 확인되었습니다",
       "toastNotPayment": "증빙이 제거되었습니다 — 주문은 유지됩니다"
+    },
+    "tracking": {
+      "amountDue": "미지급 금액: {amount}",
+      "heading": "안녕하세요 {name}님, 진행 중인 주문 상태입니다:",
+      "noOrders": "안녕하세요 {name}님, 현재 진행 중인 주문이 없습니다.",
+      "status": {
+        "cancelled": "취소됨",
+        "delivered": "배송 완료",
+        "orderPlaced": "주문 완료 — 결제 대기 중",
+        "paymentDone": "결제 완료 — 배송 준비 중"
+      }
     }
   },
 
@@ -3473,6 +3560,27 @@
       "loadFailed": "가격 인하를 확인하지 못했습니다",
       "note": "구매자에게는 Broadcasts에서 알리세요 — 자동으로 전송되지 않습니다.",
       "viewBroadcasts": "Broadcasts 열기"
+    }
+  },
+  "Payments": {
+    "receipts": {
+      "amountPaid": "결제 금액: {amount}",
+      "date": "날짜: {date}",
+      "service": "서비스: {service} x{qty}",
+      "title": "🧾 영수증 — 주문 #{orderId}"
+    },
+    "refunds": {
+      "error": {
+        "alreadyRequested": "이 주문에 대한 환불이 이미 요청되었습니다 — 새로 요청하기 전에 먼저 처리하세요.",
+        "amountExceedsDue": "환불 금액은 미지급 금액(Rs {amountDue})을 초과할 수 없습니다.",
+        "amountPositive": "환불 금액은 Rs 0보다 커야 합니다.",
+        "invalidAmount": "유효한 환불 금액이 필요합니다.",
+        "invalidStatus": "상태는 승인 또는 거절이어야 합니다.",
+        "orderNotFound": "주문을 찾을 수 없습니다.",
+        "refundNotFound": "환불을 찾을 수 없습니다.",
+        "tableMissing": "환불 기능이 아직 설정되지 않았습니다 — 관리자에게 마이그레이션 075 적용을 요청하세요."
+      },
+      "note": "기록용입니다 — 환불은 수동으로 보내세요. 연결된 결제 수단이 없습니다."
     }
   }
 

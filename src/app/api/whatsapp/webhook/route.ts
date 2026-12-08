@@ -12,6 +12,9 @@ import {
   handleOrderConfirmIntent,
   handleOrderPaymentProof,
 } from '@/lib/orders/webhook'
+import { loadAiConfig } from '@/lib/ai/config'
+import { createSupabasePaymentProofsStore } from '@/lib/payments/proofs-store'
+import { handlePaymentImageAnalysis } from '@/lib/payments/webhook'
 import { mirrorInboundMedia } from '@/lib/whatsapp/mirror-inbound-media'
 import { normalizePhone } from '@/lib/whatsapp/phone-utils'
 import {
@@ -930,10 +933,32 @@ async function processMessage(
     const ordersStore = createSupabaseOrdersWebhookStore(supabaseAdmin())
     const storedMessageId = insertedRows[0]?.id as string | undefined
     if (contentType === 'image' && storedMessageId) {
-      await handleOrderPaymentProof(ordersStore, {
+      const openOrder = await handleOrderPaymentProof(ordersStore, {
         conversationId: conversation.id,
         messageId: storedMessageId,
       })
+      // Payments & Orders (Phase 2, features 1–4) — payment-proof
+      // vision analysis. Fail-open: the handler never throws, and a
+      // missing/undecryptable AI config just means vision is
+      // unavailable. Never auto-confirms a payment — it only records
+      // the analysis and flags the order for the agent.
+      const aiConfig = await loadAiConfig(supabaseAdmin(), accountId).catch(
+        () => null,
+      )
+      await handlePaymentImageAnalysis(
+        createSupabasePaymentProofsStore(supabaseAdmin()),
+        aiConfig,
+        {
+          accountId,
+          conversationId: conversation.id,
+          contactId: contactRecord.id,
+          messageId: storedMessageId,
+          imageUrl: mediaUrl,
+          mimeType: mediaType,
+          openOrder,
+          contactPhone: contactRecord.phone || identity.phone || null,
+        },
+      )
     } else if (message.type === 'text' && contentText) {
       await handleOrderConfirmIntent(ordersStore, {
         accountId,

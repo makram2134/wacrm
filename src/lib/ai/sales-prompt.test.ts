@@ -89,4 +89,41 @@ describe('buildSalesPromptSection', () => {
     expect(section).toContain('TikTok 1000 Views — Rs 50')
     expect(section).toContain('TikTok 1000 Followers — Rs 459')
   })
+
+  it("renders the customer's open orders from real data only", () => {
+    const section = buildSalesPromptSection({
+      customerOrders: [
+        {
+          id: 'abcdef12-3456-7890-abcd-ef1234567890',
+          service_name: 'TikTok 1000 Likes',
+          status: 'order_placed',
+          amountDueRs: 300,
+        },
+        {
+          id: '12345678-3456-7890-abcd-ef1234567890',
+          service_name: 'CapCut Pro Monthly',
+          status: 'payment_done',
+          amountDueRs: 0,
+        },
+      ],
+    })
+    expect(section).toContain("CUSTOMER'S ORDERS")
+    expect(section).toContain('Order #abcdef12 — TikTok 1000 Likes')
+    expect(section).toContain('Order placed — payment pending')
+    expect(section).toContain('Amount due: Rs 300')
+    expect(section).toContain('Order #12345678 — CapCut Pro Monthly')
+    expect(section).toContain('Payment received — preparing delivery')
+    expect(section).toContain('Amount due: Rs 0')
+    expect(section).toContain('never invent an order')
+  })
+
+  it('renders no orders block when customerOrders is empty', () => {
+    expect(buildSalesPromptSection({ customerOrders: [] })).toBe('')
+    expect(
+      buildSalesPromptSection({
+        settings: { negotiationMaxDiscountPct: 10 },
+        customerOrders: [],
+      }),
+    ).not.toContain("CUSTOMER'S ORDERS")
+  })
 })

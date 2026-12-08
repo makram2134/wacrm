@@ -2401,7 +2401,27 @@
       "textPlaceholder": "El texto del mensaje que se insertará",
       "cancel": "Cancelar",
       "save": "Guardar"
-    }
+    },
+    "paymentSettingsEasypaisaLink": "Enlace de Easypaisa",
+    "paymentSettingsEasypaisaNumber": "Número de Easypaisa",
+    "paymentSettingsJazzcashLink": "Enlace de JazzCash",
+    "paymentSettingsJazzcashNumber": "Número de JazzCash",
+    "paymentSettingsLinkPlaceholder": "https://…",
+    "paymentSettingsNote": "Estos datos se envían a los clientes como mensaje de pago. No hay ninguna API de comerciante conectada — los pagos de JazzCash y Easypaisa se confirman manualmente a partir de la captura que envía el cliente.",
+    "paymentSettingsNumberPlaceholder": "p. ej. 0300 1234567",
+    "paymentSettingsSave": "Guardar configuración de pago",
+    "paymentSettingsSaveFailed": "No se pudo guardar la configuración de pago",
+    "paymentSettingsSaved": "Configuración de pago guardada",
+    "paymentSettingsSaving": "Guardando…",
+    "paymentSettingsTitle": "Configuración de pago",
+    "quickLinksCopied": "Enlace copiado",
+    "quickLinksCopy": "Copiar enlace",
+    "quickLinksCopyFailed": "No se pudo copiar el enlace",
+    "quickLinksDescription": "Un enlace de pedido de WhatsApp por servicio. Comparte un enlace o su código QR y el cliente abrirá un chat con el pedido ya rellenado.",
+    "quickLinksNoPrices": "La lista de precios no está disponible ahora — inténtalo más tarde.",
+    "quickLinksNoWhatsApp": "Conecta WhatsApp primero — se necesita el número de empresa para crear enlaces de pedido.",
+    "quickLinksQrAlt": "Código QR para pedir {service} por WhatsApp",
+    "quickLinksTitle": "Enlaces rápidos de pedido"
   },
   "SignupPage": {
     "passwordsMismatch": "Las contraseñas no coinciden",
@@ -3199,6 +3219,39 @@
       "messageNotFound": "Mensaje no encontrado",
       "starredRequired": "starred debe ser un booleano",
       "updateFailed": "No se pudo actualizar la marca"
+    },
+    "payments": {
+      "installments": {
+        "alreadyPaid": "la cuota ya está pagada",
+        "installmentNotFound": "cuota no encontrada",
+        "invalidAmountDue": "el importe pendiente debe ser mayor que 0",
+        "invalidCount": "el número de cuotas debe ser un número entero entre 2 y 12",
+        "invalidDueDate": "la primera fecha de vencimiento debe ser una fecha AAAA-MM-DD",
+        "invalidFirstDueDate": "la primera fecha de vencimiento debe ser una fecha AAAA-MM-DD",
+        "invalidStatus": "el estado debe ser 'paid'",
+        "noAmountDue": "el pedido no tiene importe pendiente",
+        "notAvailable": "las cuotas aún no están disponibles",
+        "notFound": "pedido no encontrado",
+        "orderCancelled": "el pedido está cancelado",
+        "planExists": "ya existe un plan de cuotas"
+      },
+      "settings": {
+        "invalidLink": "{field} debe comenzar con http://, https:// o ser un enlace wa.me",
+        "invalidPhone": "{field} debe ser un texto o nulo",
+        "mustBeObject": "la configuración debe ser un objeto JSON",
+        "notAvailable": "la configuración de pago aún no está disponible"
+      },
+      "wallet": {
+        "adjustMustBeNonNegative": "el saldo ajustado debe ser 0 o mayor",
+        "amountMustBeNumber": "amount_rs debe ser un número",
+        "insufficientBalance": "saldo insuficiente en la billetera: {available} disponible, {requested} solicitado",
+        "invalidAction": "action debe ser 'topup' o 'adjust'",
+        "mustBeObject": "el cuerpo debe ser un objeto JSON",
+        "notAvailable": "la billetera aún no está disponible",
+        "notFound": "contacto no encontrado",
+        "noteMustBeString": "note debe ser un texto",
+        "topupMustBePositive": "el importe de la recarga debe ser mayor que 0"
+      }
     }
   },
   "Spam": {
@@ -3242,7 +3295,30 @@
       "newOrder": "Nuevo pedido",
       "filterAll": "Todos",
       "noOrders": "Aún no hay pedidos",
-      "toastLoadFailed": "No se pudieron cargar los pedidos"
+      "toastLoadFailed": "No se pudieron cargar los pedidos",
+      "alertDismiss": "Descartar",
+      "alertResolve": "Resolver",
+      "alertTypeAmountMismatch": "Importe no coincide",
+      "alertTypeDuplicateScreenshot": "Captura duplicada",
+      "alertTypeFakeScreenshot": "Posible captura falsa",
+      "alertTypeSenderMismatch": "Remitente no coincide",
+      "alertsTitle": "Alertas de pago",
+      "cancelRefund": "Cancelar",
+      "installmentsNextDue": "próximo vencimiento {date}",
+      "installmentsSummary": "Cuotas: {paid}/{total} pagadas",
+      "refundAmount": "Importe del reembolso (Rs)",
+      "refundAmountPlaceholder": "p. ej. 150",
+      "refundReason": "Motivo",
+      "refundReasonPlaceholder": "¿Por qué se reembolsa?",
+      "requestRefund": "Solicitar reembolso",
+      "requestingRefund": "Solicitando…",
+      "submitRefund": "Enviar solicitud de reembolso",
+      "toastAlertFailed": "No se pudo actualizar la alerta",
+      "toastAlertUpdated": "Alerta actualizada",
+      "toastRefundFailed": "No se pudo solicitar el reembolso",
+      "toastRefundInvalidAmount": "Introduce un importe de reembolso mayor que 0",
+      "toastRefundRequested": "Reembolso solicitado",
+      "walletDeducted": "Billetera usada: {amount}"
     },
     "status": {
       "order_placed": "Pedido realizado",
@@ -3287,6 +3363,17 @@
       "toastFailed": "No se pudo actualizar el pedido",
       "toastConfirmed": "Pago confirmado",
       "toastNotPayment": "Comprobante eliminado: el pedido sigue realizado"
+    },
+    "tracking": {
+      "amountDue": "Importe pendiente: {amount}",
+      "heading": "Hola {name}, este es el estado de tu(s) pedido(s) abierto(s):",
+      "noOrders": "Hola {name}, no tienes pedidos abiertos con nosotros en este momento.",
+      "status": {
+        "cancelled": "Cancelado",
+        "delivered": "Entregado",
+        "orderPlaced": "Pedido realizado — pago pendiente",
+        "paymentDone": "Pago recibido — preparando la entrega"
+      }
     }
   },
 
@@ -3473,6 +3560,27 @@
       "loadFailed": "No se pudieron comprobar las bajadas de precio",
       "note": "Avisa a los compradores desde Transmisiones — no se envía nada automáticamente.",
       "viewBroadcasts": "Abrir Transmisiones"
+    }
+  },
+  "Payments": {
+    "receipts": {
+      "amountPaid": "Importe pagado: {amount}",
+      "date": "Fecha: {date}",
+      "service": "Servicio: {service} x{qty}",
+      "title": "🧾 Recibo — Pedido #{orderId}"
+    },
+    "refunds": {
+      "error": {
+        "alreadyRequested": "Ya se solicitó un reembolso para este pedido — resuélvelo antes de solicitar otro.",
+        "amountExceedsDue": "El importe del reembolso no puede superar el importe pendiente (Rs {amountDue}).",
+        "amountPositive": "El importe del reembolso debe ser mayor que Rs 0.",
+        "invalidAmount": "Se requiere un importe de reembolso válido.",
+        "invalidStatus": "El estado debe ser aprobado o rechazado.",
+        "orderNotFound": "Pedido no encontrado.",
+        "refundNotFound": "Reembolso no encontrado.",
+        "tableMissing": "Los reembolsos aún no están configurados — pide a un administrador que aplique la migración 075."
+      },
+      "note": "Solo para registro — envía el reembolso manualmente; no hay pasarela de pago conectada."
     }
   }
 

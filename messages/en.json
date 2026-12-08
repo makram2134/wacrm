@@ -2401,7 +2401,27 @@
       "textPlaceholder": "The message text to insert",
       "cancel": "Cancel",
       "save": "Save"
-    }
+    },
+    "paymentSettingsEasypaisaLink": "Easypaisa link",
+    "paymentSettingsEasypaisaNumber": "Easypaisa number",
+    "paymentSettingsJazzcashLink": "JazzCash link",
+    "paymentSettingsJazzcashNumber": "JazzCash number",
+    "paymentSettingsLinkPlaceholder": "https://…",
+    "paymentSettingsNote": "These details are sent to customers as the payment message. No merchant API is connected — JazzCash and Easypaisa payments are confirmed manually from the screenshot the customer sends.",
+    "paymentSettingsNumberPlaceholder": "e.g. 0300 1234567",
+    "paymentSettingsSave": "Save payment settings",
+    "paymentSettingsSaveFailed": "Failed to save payment settings",
+    "paymentSettingsSaved": "Payment settings saved",
+    "paymentSettingsSaving": "Saving…",
+    "paymentSettingsTitle": "Payment settings",
+    "quickLinksCopied": "Link copied",
+    "quickLinksCopy": "Copy link",
+    "quickLinksCopyFailed": "Could not copy the link",
+    "quickLinksDescription": "One WhatsApp order link per service. Share a link or its QR code and the customer opens a chat with the order pre-filled.",
+    "quickLinksNoPrices": "The price list is unavailable right now — try again later.",
+    "quickLinksNoWhatsApp": "Connect WhatsApp first — the business number is needed to build order links.",
+    "quickLinksQrAlt": "QR code to order {service} on WhatsApp",
+    "quickLinksTitle": "Quick order links"
   },
   "SignupPage": {
     "passwordsMismatch": "Passwords do not match",
@@ -3199,6 +3219,39 @@
       "messageNotFound": "Message not found",
       "starredRequired": "starred must be a boolean",
       "updateFailed": "Failed to update the star"
+    },
+    "payments": {
+      "installments": {
+        "alreadyPaid": "installment is already paid",
+        "installmentNotFound": "installment not found",
+        "invalidAmountDue": "amount due must be greater than 0",
+        "invalidCount": "installment count must be a whole number from 2 to 12",
+        "invalidDueDate": "first due date must be a YYYY-MM-DD date",
+        "invalidFirstDueDate": "first_due_date must be a YYYY-MM-DD date",
+        "invalidStatus": "status must be 'paid'",
+        "noAmountDue": "order has no amount due",
+        "notAvailable": "installments are not available yet",
+        "notFound": "order not found",
+        "orderCancelled": "order is cancelled",
+        "planExists": "installment plan already exists"
+      },
+      "settings": {
+        "invalidLink": "{field} must start with http://, https:// or be a wa.me link",
+        "invalidPhone": "{field} must be a string or null",
+        "mustBeObject": "settings must be a JSON object",
+        "notAvailable": "payment settings are not available yet"
+      },
+      "wallet": {
+        "adjustMustBeNonNegative": "adjusted balance must be 0 or greater",
+        "amountMustBeNumber": "amount_rs must be a number",
+        "insufficientBalance": "insufficient wallet balance: {available} available, {requested} requested",
+        "invalidAction": "action must be 'topup' or 'adjust'",
+        "mustBeObject": "body must be a JSON object",
+        "notAvailable": "wallet is not available yet",
+        "notFound": "contact not found",
+        "noteMustBeString": "note must be a string",
+        "topupMustBePositive": "top-up amount must be greater than 0"
+      }
     }
   },
   "Spam": {
@@ -3242,7 +3295,30 @@
       "newOrder": "New Order",
       "filterAll": "All",
       "noOrders": "No orders yet",
-      "toastLoadFailed": "Failed to load orders"
+      "toastLoadFailed": "Failed to load orders",
+      "alertDismiss": "Dismiss",
+      "alertResolve": "Resolve",
+      "alertTypeAmountMismatch": "Amount mismatch",
+      "alertTypeDuplicateScreenshot": "Duplicate screenshot",
+      "alertTypeFakeScreenshot": "Suspected fake screenshot",
+      "alertTypeSenderMismatch": "Sender mismatch",
+      "alertsTitle": "Payment alerts",
+      "cancelRefund": "Cancel",
+      "installmentsNextDue": "next due {date}",
+      "installmentsSummary": "Installments: {paid}/{total} paid",
+      "refundAmount": "Refund amount (Rs)",
+      "refundAmountPlaceholder": "e.g. 150",
+      "refundReason": "Reason",
+      "refundReasonPlaceholder": "Why is this being refunded?",
+      "requestRefund": "Request refund",
+      "requestingRefund": "Requesting…",
+      "submitRefund": "Submit refund request",
+      "toastAlertFailed": "Failed to update alert",
+      "toastAlertUpdated": "Alert updated",
+      "toastRefundFailed": "Failed to request refund",
+      "toastRefundInvalidAmount": "Enter a refund amount greater than 0",
+      "toastRefundRequested": "Refund requested",
+      "walletDeducted": "Wallet used: {amount}"
     },
     "status": {
       "order_placed": "Order Placed",
@@ -3287,6 +3363,17 @@
       "toastFailed": "Failed to update order",
       "toastConfirmed": "Payment confirmed",
       "toastNotPayment": "Proof removed — order is still placed"
+    },
+    "tracking": {
+      "amountDue": "Amount due: {amount}",
+      "heading": "Hi {name}, here is the status of your open order(s):",
+      "noOrders": "Hi {name}, you have no open orders with us right now.",
+      "status": {
+        "cancelled": "Cancelled",
+        "delivered": "Delivered",
+        "orderPlaced": "Order placed — payment pending",
+        "paymentDone": "Payment received — preparing delivery"
+      }
     }
   },
 
@@ -3473,6 +3560,27 @@
       "loadFailed": "Failed to check price drops",
       "note": "Notify buyers from Broadcasts — nothing is sent automatically.",
       "viewBroadcasts": "Open Broadcasts"
+    }
+  },
+  "Payments": {
+    "receipts": {
+      "amountPaid": "Amount paid: {amount}",
+      "date": "Date: {date}",
+      "service": "Service: {service} x{qty}",
+      "title": "🧾 Receipt — Order #{orderId}"
+    },
+    "refunds": {
+      "error": {
+        "alreadyRequested": "A refund is already requested for this order — decide it before requesting another.",
+        "amountExceedsDue": "Refund amount cannot exceed the amount due (Rs {amountDue}).",
+        "amountPositive": "Refund amount must be greater than Rs 0.",
+        "invalidAmount": "A valid refund amount is required.",
+        "invalidStatus": "Status must be approved or rejected.",
+        "orderNotFound": "Order not found.",
+        "refundNotFound": "Refund not found.",
+        "tableMissing": "Refunds are not set up yet — ask an admin to apply migration 075."
+      },
+      "note": "Record-keeping only — send the refund manually; no payment rail is connected."
     }
   }
 
