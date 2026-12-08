@@ -33,6 +33,7 @@ import {
   ArrowUp,
   MousePointerClick,
   List,
+  Image,
 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -125,6 +126,7 @@ const STEP_META: Record<AutomationStepType, StepMeta> = {
   send_buttons: { label: "send_buttons", icon: MousePointerClick, border: "border-l-primary" },
   send_list: { label: "send_list", icon: List, border: "border-l-primary" },
   send_template: { label: "send_template", icon: FileText, border: "border-l-primary" },
+  send_media: { label: "send_media", icon: Image, border: "border-l-primary" },
   add_tag: { label: "add_tag", icon: Tag, border: "border-l-primary" },
   remove_tag: { label: "remove_tag", icon: TagIcon, border: "border-l-primary" },
   assign_conversation: { label: "assign_conversation", icon: UserCheck, border: "border-l-primary" },
@@ -141,6 +143,7 @@ const ADDABLE_STEPS: AutomationStepType[] = [
   "send_buttons",
   "send_list",
   "send_template",
+  "send_media",
   "add_tag",
   "remove_tag",
   "assign_conversation",
@@ -200,6 +203,8 @@ function blankConfig(type: AutomationStepType): Record<string, unknown> {
       return toStepConfig(blankListPayload())
     case "send_template":
       return { template_name: "", language: "en_US" }
+    case "send_media":
+      return { media_type: "image", media_url: "", caption: "" }
     case "add_tag":
     case "remove_tag":
       return { tag_id: "" }
@@ -1457,6 +1462,41 @@ function StepEditor({
           t={t}
         />
       )
+    case "send_media":
+      return (
+        <>
+          <FieldBlock label={t("config.mediaTypeLabel")}>
+            <select
+              value={(cfg.media_type as string) ?? "image"}
+              onChange={(e) => set({ media_type: e.target.value })}
+              className="w-full rounded-md border border-border bg-muted px-2 py-1.5 text-sm text-foreground"
+            >
+              <option value="image">image</option>
+              <option value="video">video</option>
+              <option value="document">document</option>
+              <option value="audio">audio</option>
+            </select>
+          </FieldBlock>
+          <FieldBlock label={t("config.urlLabel")}>
+            <Input
+              value={(cfg.media_url as string) ?? ""}
+              onChange={(e) => set({ media_url: e.target.value })}
+              placeholder={t.raw("config.placeholderMediaUrl")}
+              className="bg-muted text-foreground"
+            />
+          </FieldBlock>
+          {cfg.media_type !== "audio" && (
+            <FieldBlock label={t("config.captionLabel")}>
+              <Input
+                value={(cfg.caption as string) ?? ""}
+                onChange={(e) => set({ caption: e.target.value })}
+                placeholder={t.raw("config.placeholderCaption")}
+                className="bg-muted text-foreground"
+              />
+            </FieldBlock>
+          )}
+        </>
+      )
     case "add_tag":
     case "remove_tag":
       return (
@@ -1627,6 +1667,12 @@ function previewFor(
     }
     case "send_template":
       return (step.step_config.template_name as string) || t("preview.pickTemplate")
+    case "send_media":
+      return (
+        (step.step_config.media_url as string) ||
+        (step.step_config.caption as string) ||
+        t("preview.noUrl")
+      )
     case "wait": {
       const unit = (step.step_config.unit as string | undefined) ?? ""
       const unitLabel =

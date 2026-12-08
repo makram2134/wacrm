@@ -169,6 +169,10 @@ vi.mock("./meta-send", () => ({
   engineSendInteractive: vi.fn(async () => ({ whatsapp_message_id: "m1" })),
 }));
 
+vi.mock("@/lib/flows/meta-send", () => ({
+  engineSendMedia: vi.fn(async () => ({ whatsapp_message_id: "m2" })),
+}));
+
 import {
   STALLED_CLAIM_MS,
   claimPendingExecution,
@@ -180,6 +184,7 @@ import {
   triggerMatches,
 } from "./engine";
 import { engineSendInteractive, engineSendText } from "./meta-send";
+import { engineSendMedia } from "@/lib/flows/meta-send";
 import type { Automation, KeywordMatchTriggerConfig } from "@/types";
 
 const ACCOUNT = "acct-1";
@@ -1222,5 +1227,104 @@ describe("wait_for_reply", () => {
         vi.useRealTimers();
       }
     });
+  });
+});
+
+// ------------------------------------------------------------
+// send_media step — service poster goes out first, then the
+// text / buttons step runs (image-first service replies)
+// ------------------------------------------------------------
+
+describe("send_media step", () => {
+  function mediaAutomation() {
+    return {
+      id: "a1",
+      account_id: ACCOUNT,
+      user_id: "u1",
+      trigger_type: "new_message_received",
+      trigger_config: {},
+      is_active: true,
+    };
+  }
+
+  function step(
+    id: string,
+    step_type: string,
+    position: number,
+    step_config: Record<string, unknown>,
+  ) {
+    return {
+      id,
+      automation_id: "a1",
+      step_type,
+      position,
+      parent_step_id: null,
+      branch: null,
+      step_config,
+    };
+  }
+
+  beforeEach(() => {
+    h.state.owned = { id: "c1" };
+    h.state.ownedConversation = { id: "conv1" };
+    h.state.automations = [mediaAutomation()];
+  });
+
+  async function trigger() {
+    await runAutomationsForTrigger({
+      accountId: ACCOUNT,
+      triggerType: "new_message_received",
+      contactId: "c1",
+      context: { message_text: "TikTok", conversation_id: "conv1" },
+    });
+  }
+
+  it("sends the image first, then runs the following step", async () => {
+    h.state.steps = [
+      step("m1", "send_media", 0, {
+        media_type: "image",
+        media_url: "https://example.com/tiktok-poster.jpg",
+        caption: "TikTok services",
+      }),
+      step("t1", "send_message", 1, { text: "TikTok prices…" }),
+    ];
+
+    await trigger();
+
+    expect(engineSendMedia).toHaveBeenCalledTimes(1);
+    expect(engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "image",
+        link: "https://example.com/tiktok-poster.jpg",
+        caption: "TikTok services",
+        contactId: "c1",
+        conversationId: "conv1",
+      }),
+    );
+    expect(engineSendText).toHaveBeenCalledTimes(1);
+  });
+
+  it("drops the caption for audio and fails the run without a media_url", async () => {
+    h.state.steps = [
+      step("m1", "send_media", 0, {
+        media_type: "audio",
+        media_url: "https://example.com/voice.ogg",
+        caption: "should be dropped",
+      }),
+    ];
+
+    await trigger();
+
+    expect(engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: "audio", caption: undefined }),
+    );
+
+    vi.mocked(engineSendMedia).mockClear();
+    h.state.steps = [step("m1", "send_media", 0, { media_type: "image", media_url: "  " })];
+    await trigger();
+    expect(engineSendMedia).not.toHaveBeenCalled();
+    expect(h.state.logUpdates).toContainEqual(
+      expect.objectContaining({ status: "failed" }),
+    );
   });
 });

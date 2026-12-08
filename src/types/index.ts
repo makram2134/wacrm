@@ -502,6 +502,7 @@ export type AutomationStepType =
   | 'send_buttons'
   | 'send_list'
   | 'send_template'
+  | 'send_media'
   | 'add_tag'
   | 'remove_tag'
   | 'assign_conversation'
@@ -577,6 +578,23 @@ export interface SendTemplateStepConfig {
   variables?: Record<string, string>;
 }
 
+/**
+ * `send_media` step config — same shape as the Flows `SendMediaNodeConfig`
+ * (minus `next_node_key`, which is a flow-graph concern). The media must
+ * live at a public URL Meta can fetch at send time (e.g. the public
+ * `flow-media` Supabase bucket). Audio carries no caption or filename —
+ * Meta rejects both (see `sendMediaMessage`).
+ */
+export interface SendMediaStepConfig {
+  media_type: 'image' | 'video' | 'document' | 'audio';
+  /** Public URL Meta will fetch. */
+  media_url: string;
+  /** Optional caption shown under the media (Meta caps at 1024 chars). */
+  caption?: string;
+  /** Filename shown in the recipient's chat. Documents only. */
+  filename?: string;
+}
+
 export interface TagStepConfig {
   tag_id: string;
 }
@@ -637,6 +655,7 @@ export type AutomationStepConfig =
   | SendButtonsStepConfig
   | SendListStepConfig
   | SendTemplateStepConfig
+  | SendMediaStepConfig
   | TagStepConfig
   | AssignConversationStepConfig
   | UpdateContactFieldStepConfig

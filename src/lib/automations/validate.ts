@@ -78,6 +78,28 @@ function validateOne(step: StepLike, path: string, issues: ValidationIssue[]): v
         issues.push({ path: `${path}.template_name`, message: t('templateNameRequired') })
       }
       break
+    case 'send_media': {
+      if (!['image', 'video', 'document', 'audio'].includes(String(c.media_type))) {
+        issues.push({ path: `${path}.media_type`, message: t('mediaTypeInvalid') })
+      }
+      if (!nonEmpty(c.media_url)) {
+        issues.push({ path: `${path}.media_url`, message: t('mediaUrlRequired') })
+        break
+      }
+      try {
+        const u = new URL(String(c.media_url))
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+          issues.push({ path: `${path}.media_url`, message: t('mediaUrlInvalid') })
+        }
+      } catch {
+        issues.push({ path: `${path}.media_url`, message: t('mediaUrlInvalid') })
+      }
+      // Meta rejects captions on audio (same rule as the Flows validator).
+      if (c.media_type === 'audio' && nonEmpty(c.caption)) {
+        issues.push({ path: `${path}.caption`, message: t('mediaCaptionAudio') })
+      }
+      break
+    }
     case 'add_tag':
     case 'remove_tag':
       if (!nonEmpty(c.tag_id)) {

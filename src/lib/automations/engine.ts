@@ -11,6 +11,7 @@ import type {
   SendButtonsStepConfig,
   SendListStepConfig,
   SendTemplateStepConfig,
+  SendMediaStepConfig,
   SendWebhookStepConfig,
   TagStepConfig,
   UpdateContactFieldStepConfig,
@@ -22,6 +23,7 @@ import { supabaseAdmin } from './admin-client'
 import { addContactTagIfAbsent } from '@/lib/contacts/tag-write'
 import { MAX_TAG_CHAIN_DEPTH, getTagChainDepth } from '@/lib/contacts/tag-chain'
 import { engineSendText, engineSendTemplate, engineSendInteractive } from './meta-send'
+import { engineSendMedia } from '@/lib/flows/meta-send'
 import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
 import { getT } from '@/lib/i18n/translate'
@@ -805,6 +807,36 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
         params,
       })
       return `template sent via Meta (${whatsapp_message_id})`
+    }
+
+    case 'send_media': {
+      const cfg = step.step_config as SendMediaStepConfig
+      if (!args.contactId) throw new Error(tErr('needsContact', { step: 'send_media' }))
+      if (!cfg.media_url?.trim()) throw new Error(tErr('needsMediaUrl'))
+      if (!['image', 'video', 'document', 'audio'].includes(cfg.media_type)) {
+        throw new Error(tErr('invalidMediaType', { type: String(cfg.media_type) }))
+      }
+      const conversationId = await resolveConversationId(args)
+      // Same sender the Flows `send_media` node uses — account-scoped
+      // lookup, phone-variant retry, and the `messages` insert with
+      // `content_type` matching the media kind. Audio carries no caption
+      // (Meta rejects the field).
+      const { whatsapp_message_id } = await engineSendMedia({
+        accountId: args.automation.account_id,
+        userId: args.automation.user_id,
+        conversationId,
+        contactId: args.contactId,
+        kind: cfg.media_type,
+        link: cfg.media_url.trim(),
+        caption:
+          cfg.media_type === 'audio'
+            ? undefined
+            : cfg.caption
+              ? interpolate(cfg.caption, args)
+              : undefined,
+        filename: cfg.filename,
+      })
+      return `media sent via Meta (${whatsapp_message_id})`
     }
 
     case 'add_tag': {

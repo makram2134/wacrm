@@ -1375,7 +1375,11 @@
         "matchExact": "정확히 일치",
         "waitForReply": "계속하기 전에 답장 기다리기",
         "waitForReplyHint": "고객이 버튼을 누르거나 답장할 때까지 여기서 멈춥니다(최대 24시간). 이후 단계(메시지 내용 조건 포함)는 그 답장을 사용합니다.",
-        "closeConversationHint": "대화 상태를 \"닫힘\"으로 설정합니다. 추가 설정이 필요 없습니다."
+        "closeConversationHint": "대화 상태를 \"닫힘\"으로 설정합니다. 추가 설정이 필요 없습니다.",
+        "mediaTypeLabel": "미디어 유형",
+        "captionLabel": "캡션",
+        "placeholderMediaUrl": "https://…/poster.jpg",
+        "placeholderCaption": "미디어 아래에 표시되는 선택적 캡션"
       },
       "preview": {
         "noText": "아직 텍스트 없음",
@@ -2121,11 +2125,11 @@
     "browserNotifications": {
       "title": "브라우저 알림",
       "description": "다른 페이지를 보고 있어도 새 고객 메시지마다 데스크톱 알림을 받습니다. 이 기기에 저장됩니다.",
- "appTitle": "App notifications",
- "appDescription": "Get an alert in the WA CRM Inbox app for every new customer message, even while you're on another page. Saved to this device.",
- "appToggleDesc": "Works only while the app is open.",
- "appStatusOn": "On — the app will alert you about new customer messages.",
- "appStatusOff": "Turn this on to get alerts in the app when a customer messages.",
+      "appTitle": "App notifications",
+      "appDescription": "Get an alert in the WA CRM Inbox app for every new customer message, even while you're on another page. Saved to this device.",
+      "appToggleDesc": "Works only while the app is open.",
+      "appStatusOn": "On — the app will alert you about new customer messages.",
+      "appStatusOff": "Turn this on to get alerts in the app when a customer messages.",
       "toggleLabel": "새 고객 메시지 알림 받기",
       "toggleDesc": "브라우저 탭에 앱이 열려 있는 동안에만 작동합니다.",
       "statusGranted": "브라우저에서 허용됨.",
@@ -2679,7 +2683,9 @@
       "conversationNotInAccount": "대화가 이 계정에 속하지 않습니다",
       "noContactForConversation": "대화를 확인할 수 없습니다: 연락처 없음",
       "noConversation": "전송할 수 없습니다: 연락처에 기존 대화가 없습니다",
-      "tagAddedNoConversation": "tag_added 자동화가 전송할 수 없습니다: 연락처에 기존 대화가 없습니다"
+      "tagAddedNoConversation": "tag_added 자동화가 전송할 수 없습니다: 연락처에 기존 대화가 없습니다",
+      "needsMediaUrl": "send_media에는 media_url이 필요합니다",
+      "invalidMediaType": "send_media의 media_type이 잘못되었습니다: {type}"
     }
   },
   "Validation": {
@@ -2768,7 +2774,11 @@
       "matchTypeInvalid": "일치 유형은 \"exact\", \"contains\" 또는 \"word\"여야 합니다",
       "scheduleRequired": "일정은 필수입니다",
       "replyIdRequired": "응답 ID가 하나 이상 필요합니다",
-      "replyIdsEmpty": "응답 ID는 빈 문자열일 수 없습니다"
+      "replyIdsEmpty": "응답 ID는 빈 문자열일 수 없습니다",
+      "mediaUrlRequired": "미디어 URL은 필수입니다",
+      "mediaUrlInvalid": "미디어 URL은 유효한 http(s) URL이어야 합니다",
+      "mediaTypeInvalid": "미디어 유형은 image, video, document 또는 audio여야 합니다",
+      "mediaCaptionAudio": "오디오 메시지에는 캡션을 추가할 수 없습니다"
     },
     "templates": {
       "nameRequired": "템플릿 이름은 필수입니다.",

@@ -1375,7 +1375,11 @@
         "matchExact": "Exact",
         "waitForReply": "Wait for reply before continuing",
         "waitForReplyHint": "Pauses here until the customer taps a button or replies (up to 24h). The steps after this one, including If/Else on message content, then use their reply.",
-        "closeConversationHint": "Sets the conversation status to \"closed\". No configuration needed."
+        "closeConversationHint": "Sets the conversation status to \"closed\". No configuration needed.",
+        "mediaTypeLabel": "Media type",
+        "captionLabel": "Caption",
+        "placeholderMediaUrl": "https://…/poster.jpg",
+        "placeholderCaption": "Optional caption shown under the media"
       },
       "preview": {
         "noText": "no text yet",
@@ -2679,7 +2683,9 @@
       "conversationNotInAccount": "conversation does not belong to this account",
       "noContactForConversation": "cannot resolve conversation: no contact",
       "noConversation": "cannot send: contact has no existing conversation",
-      "tagAddedNoConversation": "tag_added automation cannot send: contact has no existing conversation"
+      "tagAddedNoConversation": "tag_added automation cannot send: contact has no existing conversation",
+      "needsMediaUrl": "send_media needs media_url",
+      "invalidMediaType": "send_media has an invalid media_type: {type}"
     }
   },
   "Validation": {
@@ -2768,7 +2774,11 @@
       "matchTypeInvalid": "match type must be \"exact\", \"contains\" or \"word\"",
       "scheduleRequired": "schedule is required",
       "replyIdRequired": "at least one reply id is required",
-      "replyIdsEmpty": "reply ids cannot be empty strings"
+      "replyIdsEmpty": "reply ids cannot be empty strings",
+      "mediaUrlRequired": "media URL is required",
+      "mediaUrlInvalid": "media URL must be a valid http(s) URL",
+      "mediaTypeInvalid": "media type must be image, video, document or audio",
+      "mediaCaptionAudio": "audio messages cannot have a caption"
     },
     "templates": {
       "nameRequired": "Template name is required.",

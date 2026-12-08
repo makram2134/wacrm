@@ -1375,7 +1375,11 @@
         "matchExact": "Exata",
         "waitForReply": "Aguardar resposta antes de continuar",
         "waitForReplyHint": "Pausa aqui até o cliente tocar em um botão ou responder (até 24h). As etapas seguintes, incluindo Se/Senão no conteúdo da mensagem, usam essa resposta.",
-        "closeConversationHint": "Define o status da conversa como \"fechada\". Nenhuma configuração necessária."
+        "closeConversationHint": "Define o status da conversa como \"fechada\". Nenhuma configuração necessária.",
+        "mediaTypeLabel": "Tipo de mídia",
+        "captionLabel": "Legenda",
+        "placeholderMediaUrl": "https://…/poster.jpg",
+        "placeholderCaption": "Legenda opcional exibida abaixo da mídia"
       },
       "preview": {
         "noText": "sem texto ainda",
@@ -2121,11 +2125,11 @@
     "browserNotifications": {
       "title": "Notificações do navegador",
       "description": "Receba um alerta na área de trabalho para cada nova mensagem de cliente, mesmo quando estiver em outra página. Salvo neste dispositivo.",
- "appTitle": "App notifications",
- "appDescription": "Get an alert in the WA CRM Inbox app for every new customer message, even while you're on another page. Saved to this device.",
- "appToggleDesc": "Works only while the app is open.",
- "appStatusOn": "On — the app will alert you about new customer messages.",
- "appStatusOff": "Turn this on to get alerts in the app when a customer messages.",
+      "appTitle": "App notifications",
+      "appDescription": "Get an alert in the WA CRM Inbox app for every new customer message, even while you're on another page. Saved to this device.",
+      "appToggleDesc": "Works only while the app is open.",
+      "appStatusOn": "On — the app will alert you about new customer messages.",
+      "appStatusOff": "Turn this on to get alerts in the app when a customer messages.",
       "toggleLabel": "Avisar sobre novas mensagens de clientes",
       "toggleDesc": "Funciona apenas enquanto o app estiver aberto em uma aba do navegador.",
       "statusGranted": "Permitido pelo seu navegador.",
@@ -2679,7 +2683,9 @@
       "conversationNotInAccount": "a conversa não pertence a esta conta",
       "noContactForConversation": "não foi possível identificar a conversa: sem contato",
       "noConversation": "não é possível enviar: o contato não tem uma conversa existente",
-      "tagAddedNoConversation": "a automação tag_added não pode enviar: o contato não tem uma conversa existente"
+      "tagAddedNoConversation": "a automação tag_added não pode enviar: o contato não tem uma conversa existente",
+      "needsMediaUrl": "send_media precisa de media_url",
+      "invalidMediaType": "send_media tem um media_type inválido: {type}"
     }
   },
   "Validation": {
@@ -2768,7 +2774,11 @@
       "matchTypeInvalid": "o tipo de correspondência deve ser \"exact\", \"contains\" ou \"word\"",
       "scheduleRequired": "o agendamento é obrigatório",
       "replyIdRequired": "é necessário pelo menos um ID de resposta",
-      "replyIdsEmpty": "os IDs de resposta não podem ser vazios"
+      "replyIdsEmpty": "os IDs de resposta não podem ser vazios",
+      "mediaUrlRequired": "a URL da mídia é obrigatória",
+      "mediaUrlInvalid": "a URL da mídia deve ser uma URL http(s) válida",
+      "mediaTypeInvalid": "o tipo de mídia deve ser image, video, document ou audio",
+      "mediaCaptionAudio": "mensagens de áudio não podem ter legenda"
     },
     "templates": {
       "nameRequired": "O nome do modelo é obrigatório.",

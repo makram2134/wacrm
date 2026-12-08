@@ -92,6 +92,54 @@ describe("validateStepsForActivation", () => {
     );
   });
 
+  it("validates send_media steps", () => {
+    const good = validateStepsForActivation([
+      {
+        step_type: "send_media",
+        step_config: {
+          media_type: "image",
+          media_url: "https://example.com/poster.jpg",
+          caption: "TikTok services",
+        },
+      },
+    ]);
+    expect(good).toEqual([]);
+
+    const noUrl = validateStepsForActivation([
+      { step_type: "send_media", step_config: { media_type: "image" } },
+    ]);
+    expect(noUrl.map((i) => i.path)).toContain("steps[0].media_url");
+
+    const badType = validateStepsForActivation([
+      {
+        step_type: "send_media",
+        step_config: { media_type: "gif", media_url: "https://example.com/a.jpg" },
+      },
+    ]);
+    expect(badType.map((i) => i.path)).toContain("steps[0].media_type");
+
+    const badUrl = validateStepsForActivation([
+      {
+        step_type: "send_media",
+        step_config: { media_type: "image", media_url: "ftp://example.com/a.jpg" },
+      },
+    ]);
+    expect(badUrl.map((i) => i.path)).toContain("steps[0].media_url");
+
+    // Meta rejects captions on audio — same rule as the Flows validator.
+    const audioCaption = validateStepsForActivation([
+      {
+        step_type: "send_media",
+        step_config: {
+          media_type: "audio",
+          media_url: "https://example.com/voice.ogg",
+          caption: "hello",
+        },
+      },
+    ]);
+    expect(audioCaption.map((i) => i.path)).toContain("steps[0].caption");
+  });
+
   it("validates assign_conversation only when mode is 'specific'", () => {
     const roundRobinNoAgent = validateStepsForActivation([
       {
