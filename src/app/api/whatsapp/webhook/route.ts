@@ -35,6 +35,11 @@ import {
 import { readCappedBody } from '@/lib/whatsapp/webhook-body'
 import { resumeAwaitingReply, runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import {
+  createSupabaseMarketingMenuStore,
+  handleMarketingMenu,
+} from '@/lib/marketing/inbound-menu'
+import { parseReferral } from '@/lib/marketing/attribution'
 import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-reply'
 import { maybeAutoPinAiForNewContact } from '@/lib/ai/auto-pin'
 import { isSupportConversation } from '@/lib/ai/support'
@@ -116,6 +121,20 @@ interface WhatsAppMessage {
   button?: { text?: string; payload?: string }
   /** Present when the customer swipe-replies to one of our messages. */
   context?: { id: string }
+  /**
+   * Present when the customer arrived from a click-to-WhatsApp ad.
+   * `source_id` / `source_type` identify the ad or page object and
+   * `ctwa_clid` is the click id — stored on the conversation row by
+   * the ad-attribution capture below (Phase 3, feature 14).
+   */
+  referral?: {
+    source_url?: string
+    source_id?: string
+    source_type?: string
+    headline?: string
+    body?: string
+    ctwa_clid?: string
+  }
   /**
    * Why Meta could not hand this message over. Set on a `type:
    * 'unsupported'` delivery — a view-once photo, a poll, a disappearing
@@ -666,6 +685,39 @@ async function processMessage(
     })
   }
 
+  // Ad attribution (Phase 3, feature 14) — capture half. A message
+  // arriving from a click-to-WhatsApp ad carries `referral`; store it
+  // on the conversation the first time only, so the attribution
+  // dashboard can group customers and orders by ad. Best-effort and
+  // fail-open: migration 076's columns may not be applied yet, in
+  // which case the update errors (PGRST204) and is swallowed here —
+  // the webhook must never break over attribution. `findOrCreateConversation`
+  // selects `*`, so a stored value is visible on the next inbound.
+  const referral = parseReferral(message)
+  if (
+    referral &&
+    !(conversation as { ad_source_id?: string | null }).ad_source_id
+  ) {
+    try {
+      const { error: attrError } = await supabaseAdmin()
+        .from('conversations')
+        .update({
+          ad_source_id: referral.sourceId,
+          ad_source_type: referral.sourceType,
+          ad_ctwa_clid: referral.ctwaClid,
+        })
+        .eq('id', conversation.id)
+      if (attrError) {
+        console.warn(
+          '[webhook] ad attribution store failed (continuing):',
+          attrError.message,
+        )
+      }
+    } catch (err) {
+      console.warn('[webhook] ad attribution store failed (continuing):', err)
+    }
+  }
+
   // Reactions short-circuit here — they aren't messages. We never insert
   // into `messages`, never bump unread_count, never update last_message_text.
   // Done before parseMessageContent so the media-URL fetch is skipped.
@@ -973,6 +1025,43 @@ async function processMessage(
   }
 
   // ============================================================
+  // Marketing self-service menu (Phase 3, features 9–11) —
+  // "menu" text, FAQ keywords, catalog search, and the
+  // mkt_menu_* / mkt_faq_* interactive taps. Runs after the
+  // orders hook and BEFORE flow dispatch, following the same
+  // consume pattern: a consumed message skips flows, automations
+  // and AI exactly like a flow-consumed one. Fail-open: any error
+  // here (missing config, Meta send failure) just means the
+  // message falls through to flows / AI as before.
+  // ============================================================
+  let menuConsumed = false
+  try {
+    const { phoneNumberId } = await loadAccountMetaCredentials(
+      supabaseAdmin(),
+      accountId,
+    )
+    const sendTarget = resolveContactSendTarget(contactRecord)
+    if (sendTarget) {
+      const menuResult = await handleMarketingMenu({
+        db: createSupabaseMarketingMenuStore(supabaseAdmin()),
+        accountId,
+        conversationId: conversation.id,
+        contact: contactRecord,
+        to: sendTarget.target,
+        phoneNumberId,
+        accessToken,
+        text: contentText,
+        interactiveReplyId,
+        isFirstInbound: isFirstInboundMessage,
+      })
+      menuConsumed = menuResult.consumed
+    }
+  } catch (err) {
+    console.error('[webhook] marketing menu failed (continuing):', err)
+    menuConsumed = false
+  }
+
+  // ============================================================
   // Flow runner dispatch.
   //
   // If the runner consumes the message (it either advanced an active
@@ -993,8 +1082,9 @@ async function processMessage(
   // ============================================================
   // A contact the spam check just blocked never reaches the runner:
   // the business can no longer message them, so no flow step should
-  // try. Treated as consumed so automations stand down too.
-  const flowResult = spamBlocked
+  // try. Treated as consumed so automations stand down too. Same for
+  // a message the marketing menu consumed above.
+  const flowResult = spamBlocked || menuConsumed
     ? { consumed: true }
     : await dispatchInboundToFlows({
     accountId,

@@ -44,7 +44,11 @@
     "menuSettings": "설정",
     "menuSignOut": "로그아웃",
     "orders": "주문",
-    "followUps": "후속 메시지"
+    "followUps": "후속 메시지",
+    "marketing": "마케팅",
+    "segments": "세그먼트",
+    "recurring": "반복",
+    "scheduled": "예약됨"
   },
   "Header": {
     "dashboard": "대시보드",
@@ -348,6 +352,27 @@
       "unrepliedHint": "마지막 메시지가 고객의 메시지이며, 그 이후 상담원이나 봇의 답변이 없습니다.",
       "viewInbox": "받은 편지함 보기 →",
       "viewOrders": "주문 보기 →"
+    },
+    "salesCoach": {
+      "title": "영업 코치",
+      "description": "어제 매출, {date}.",
+      "loadFailed": "영업 코치를 불러올 수 없습니다.",
+      "retry": "다시 시도",
+      "soldYesterday": "판매된 주문",
+      "revenueYesterday": "수익",
+      "mostAsked": "가장 많이 문의한 서비스",
+      "mostAskedNone": "가격 문의 없음",
+      "followUpsDue": "후속 조치 필요: {names}"
+    },
+    "forecast": {
+      "title": "계절 수요 예측",
+      "description": "{festival}({date}, 대략)까지의 수요 증가.",
+      "descriptionEmpty": "캘린더에 다가오는 축제가 없습니다.",
+      "loadFailed": "예측을 불러올 수 없습니다.",
+      "retry": "다시 시도",
+      "noHistory": "아직 과거 주문이 없습니다. 주문 내역이 쌓이면 예측이 표시됩니다.",
+      "serviceDetail": "보통 월 {baseline}건 · 지난번 상승기에는 {preFestival}건",
+      "disclaimer": "과거 주문 내역만을 바탕으로 한 추정치입니다. 향후 매출을 보장하지 않으며 축제 날짜는 대략적인 날짜입니다."
     }
   },
   "Inbox": {
@@ -1109,7 +1134,8 @@
           "all": "전체 연락처",
           "tags": "태그로 필터링",
           "customField": "커스텀 필드",
-          "csv": "CSV 업로드"
+          "csv": "CSV 업로드",
+          "segment": "저장된 세그먼트"
         },
         "allDesc": "데이터베이스의 전체 연락처 {count}명에게 보냅니다.",
         "allDescLoading": "데이터베이스의 전체 연락처에게 보냅니다.",
@@ -1145,7 +1171,13 @@
         "pasteNumbersDesc": "한 줄에 하나의 번호, +와 국가 코드를 포함하세요. 쉼표 뒤에 이름을 추가할 수 있습니다.",
         "pasteNumbersPlaceholder": "+923001234567, Ali\n+923008765432, Sara",
         "applyPastedNumbers": "붙여넣은 번호 사용",
-        "errorPastedNoValid": "붙여넣은 목록에서 유효한 번호를 찾지 못했습니다."
+        "errorPastedNoValid": "붙여넣은 목록에서 유효한 번호를 찾지 못했습니다.",
+        "segmentDesc": "저장된 세그먼트의 연락처에 발송합니다.",
+        "selectSegment": "세그먼트 선택",
+        "noSegmentsFound": "아직 세그먼트가 없습니다. 방송 → 세그먼트에서 만드세요.",
+        "errorLoadSegments": "세그먼트를 불러오지 못했습니다",
+        "manageSegments": "세그먼트 관리",
+        "segmentMembersFound": "이 세그먼트에 {count}명의 멤버가 있습니다."
       },
       "personalize": {
         "title": "변수 개인화",
@@ -1211,7 +1243,8 @@
         "sendAt": "보낼 시간",
         "interval": "배치 간 지연 (초)",
         "intervalHint": "10개 메시지 배치마다 기다릴 시간(초)입니다.",
-        "scheduleBroadcast": "방송 예약"
+        "scheduleBroadcast": "방송 예약",
+        "audienceSegment": "저장된 세그먼트"
       }
     },
     "sending": {
@@ -1227,6 +1260,95 @@
       "apiRequestFailed": "브로드캐스트 API 요청 실패",
       "noPhoneOnContact": "연락처에 전화번호가 없습니다",
       "unknownError": "알 수 없는 오류"
+    },
+    "segments": {
+      "title": "세그먼트",
+      "subtitle": "방송용으로 저장된 연락처 그룹입니다. 규칙이 결합되며 연락처는 모든 규칙을 만족해야 합니다.",
+      "createTitle": "새 세그먼트",
+      "namePlaceholder": "예: 휴면 TikTok 구매자",
+      "ruleKind": {
+        "all": "모든 연락처",
+        "service_buyers": "서비스 구매",
+        "inactive_days": "비활성 기간(일)",
+        "tag": "태그 있음",
+        "has_orders": "최소 N건 주문",
+        "no_orders": "주문한 적 없음"
+      },
+      "serviceNamePlaceholder": "서비스 이름, 예: TikTok 좋아요 1000개",
+      "daysPlaceholder": "일, 예: 30",
+      "minOrdersPlaceholder": "최소 주문 수, 예: 2",
+      "selectTag": "태그 선택…",
+      "addRule": "규칙 추가",
+      "create": "세그먼트 만들기",
+      "rulesAndNote": "규칙은 AND로 결합됩니다. 규칙 목록이 비어 있거나 '모든 연락처' 규칙 하나만 있으면 모두를 의미합니다.",
+      "errorLoad": "세그먼트를 불러오지 못했습니다",
+      "errorNameRequired": "세그먼트 이름을 입력하세요.",
+      "noSegmentsYet": "아직 세그먼트가 없습니다.",
+      "preview": "미리보기",
+      "table": {
+        "name": "이름",
+        "rules": "규칙",
+        "members": "멤버",
+        "created": "생성일"
+      },
+      "toastCreated": "세그먼트가 생성되었습니다",
+      "toastCreateFailed": "세그먼트 생성 실패: {error}",
+      "toastPreviewFailed": "세그먼트 미리보기 실패: {error}",
+      "toastDeleted": "세그먼트가 삭제되었습니다",
+      "toastDeleteFailed": "세그먼트 삭제 실패: {error}"
+    },
+    "recurring": {
+      "title": "반복 방송",
+      "subtitle": "주간 오퍼가 자동으로 예약 방송으로 전환됩니다. 승인된 템플릿만 발송됩니다.",
+      "createTitle": "새 반복 방송",
+      "namePlaceholder": "예: 금요일 오퍼",
+      "allContacts": "모든 연락처",
+      "templateNamePlaceholder": "템플릿 이름, 예: friday_offer",
+      "weekdays": {
+        "sunday": "일요일",
+        "monday": "월요일",
+        "tuesday": "화요일",
+        "wednesday": "수요일",
+        "thursday": "목요일",
+        "friday": "금요일",
+        "saturday": "토요일"
+      },
+      "active": "활성",
+      "paused": "일시 중지됨",
+      "create": "반복 방송 만들기",
+      "templateApprovedNote": "템플릿은 승인되어야 합니다. 대기 중, 거부됨 또는 누락된 템플릿이 있는 실행은 건너뛰며 일반 텍스트로 발송되지 않습니다.",
+      "errorLoad": "반복 방송을 불러오지 못했습니다",
+      "errorRequired": "이름과 템플릿 이름은 필수입니다.",
+      "noRecurringYet": "아직 반복 방송이 없습니다.",
+      "table": {
+        "name": "이름",
+        "template": "템플릿",
+        "schedule": "일정",
+        "nextRun": "다음 실행",
+        "active": "활성"
+      },
+      "toastCreated": "반복 방송이 생성되었습니다",
+      "toastCreateFailed": "반복 방송 생성 실패: {error}",
+      "toastUpdateFailed": "업데이트 실패: {error}",
+      "toastDeleted": "반복 방송이 삭제되었습니다",
+      "toastDeleteFailed": "삭제 실패: {error}"
+    },
+    "scheduled": {
+      "title": "예약된 캠페인",
+      "subtitle": "발송 대기 중인 방송입니다. 예약 실행기가 발송합니다.",
+      "errorLoad": "예약된 방송을 불러오지 못했습니다",
+      "noScheduledYet": "예약된 항목이 없습니다.",
+      "table": {
+        "name": "이름",
+        "template": "템플릿",
+        "scheduledAt": "예약 시간",
+        "recipients": "수신자",
+        "status": "상태"
+      },
+      "cancel": "취소",
+      "cannotCancelSending": "이미 발송 중입니다",
+      "toastCancelled": "방송이 취소되어 초안으로 돌아갔습니다",
+      "toastCancelFailed": "취소 실패: {error}"
     }
   },
   "Automations": {
@@ -1756,7 +1878,7 @@
       "appearance": "{mode} 모드 · {theme} 색상",
       "yourAccount": "내 계정",
       "loading": "불러오는 중…",
-    "salesSubtitle": "할인, 번들 및 재유입"
+      "salesSubtitle": "할인, 번들 및 재유입"
     },
     "members": {
       "title": "팀원",
@@ -2110,7 +2232,7 @@
       "inbox": "인박스",
       "members": "팀원",
       "api": "API 키",
-    "sales": "판매"
+      "sales": "판매"
     },
     "groups": {
       "account": "계정",
@@ -3376,7 +3498,6 @@
       }
     }
   },
-
   "Sales": {
     "settings": {
       "title": "판매",
@@ -3582,6 +3703,81 @@
       },
       "note": "기록용입니다 — 환불은 수동으로 보내세요. 연결된 결제 수단이 없습니다."
     }
+  },
+  "Marketing": {
+    "page": {
+      "title": "마케팅",
+      "subtitle": "AI 도구로 오퍼를 작성하고 번역하며 공유하세요. 스토어 링크와 채널 게시물을 한곳에서 관리합니다.",
+      "copywriter": {
+        "title": "AI 방송 카피라이터",
+        "description": "오퍼를 한 번 작성하면 5가지 버전을 받아 선택할 수 있습니다.",
+        "offerLabel": "오퍼",
+        "offerPlaceholder": "예: TikTok 좋아요 1000개 지금 Rs 150 — 이번 주말 한정",
+        "generate": "버전 생성",
+        "clickToCopy": "버전을 클릭하면 복사됩니다",
+        "version": "버전 {n}"
+      },
+      "translator": {
+        "title": "오퍼 번역기",
+        "description": "발송 전 오퍼를 우르두어와 로마자 우르두어로 번역해 검토하세요.",
+        "inputLabel": "오퍼 텍스트",
+        "inputPlaceholder": "오퍼를 영어로 작성하세요…",
+        "translate": "번역",
+        "urdu": "우르두어",
+        "romanUrdu": "로마자 우르두어"
+      },
+      "poster": {
+        "title": "오퍼 포스터",
+        "description": "오퍼 텍스트로 브랜드 포스터를 한 번의 클릭으로 만드세요.",
+        "templateNote": "포스터는 브랜드 템플릿을 사용합니다. 여기에는 AI 이미지 모델이 없어 AI 생성 아트가 아닙니다.",
+        "headlineLabel": "제목",
+        "headlinePlaceholder": "예: 주말 세일",
+        "sublineLabel": "부제",
+        "sublinePlaceholder": "예: TikTok 좋아요 1000개",
+        "priceLabel": "가격",
+        "pricePlaceholder": "예: Rs 150",
+        "phoneLabel": "WhatsApp 번호",
+        "phonePlaceholder": "예: 03056611551",
+        "build": "포스터 만들기",
+        "download": "SVG 다운로드"
+      },
+      "chatLinks": {
+        "title": "스토어 채팅 링크",
+        "description": "서비스별 WhatsApp 링크 — 고객이 서비스를 이미 입력한 채로 채팅을 엽니다.",
+        "storeNote": "스토어 웹사이트 자체는 변경되지 않았습니다. 아래 스니펫을 스토어에 붙여넣으면 버튼이 추가됩니다.",
+        "businessPhone": "비즈니스 번호: {phone}",
+        "service": "서비스",
+        "price": "가격",
+        "link": "링크",
+        "snippetLabel": "스토어용 임베드 스니펫"
+      },
+      "channelPosts": {
+        "title": "WhatsApp 채널 게시물",
+        "description": "WhatsApp 채널용 오퍼를 작성하고 텍스트를 복사한 뒤 직접 게시 완료로 표시하세요.",
+        "noApiNote": "Meta는 채널 게시 API를 제공하지 않으므로 자동 게시가 불가능합니다. 텍스트를 복사해 채널에 직접 게시하세요.",
+        "titleLabel": "제목",
+        "titlePlaceholder": "예: 금요일 오퍼",
+        "bodyLabel": "게시물 텍스트",
+        "bodyPlaceholder": "오퍼를 작성하세요…",
+        "linkLabel": "링크(선택 사항)",
+        "linkPlaceholder": "https://…",
+        "create": "게시물 만들기",
+        "empty": "아직 채널 게시물이 없습니다.",
+        "untitled": "제목 없는 게시물",
+        "copyText": "텍스트 복사",
+        "markPosted": "게시 완료로 표시",
+        "status": {
+          "draft": "초안",
+          "copied": "복사됨",
+          "posted": "게시됨"
+        }
+      },
+      "common": {
+        "copy": "복사",
+        "copied": "복사됨",
+        "loading": "불러오는 중…",
+        "delete": "삭제"
+      }
+    }
   }
-
 }

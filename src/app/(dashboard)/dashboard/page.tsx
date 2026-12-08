@@ -24,6 +24,8 @@ import { ActivityFeed } from '@/components/dashboard/activity-feed'
 import { AttentionRow } from '@/components/dashboard/attention-row'
 import { CampaignsCard } from '@/components/dashboard/campaigns-card'
 import { DailyReportCard } from '@/components/dashboard/daily-report-card'
+import { ForecastCard } from '@/components/dashboard/forecast-card'
+import { SalesCoachCard } from '@/components/dashboard/sales-coach-card'
 import { KpiRow } from '@/components/dashboard/kpi-row'
 import { MessageVolumeCard } from '@/components/dashboard/message-volume-card'
 import { OverviewHeader } from '@/components/dashboard/overview-header'
@@ -159,6 +161,8 @@ function DashboardPageInner() {
           <AttentionRow data={data} now={now} onlineCount={onlineCount} />
           <KpiRow data={data} currency={defaultCurrency} />
           <DailyReportCard />
+          <SalesCoachCard />
+          <ForecastCard />
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]">
             <MessageVolumeCard data={data} />

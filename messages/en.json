@@ -44,7 +44,11 @@
     "menuSettings": "Settings",
     "menuSignOut": "Sign out",
     "orders": "Orders",
-    "followUps": "Follow-ups"
+    "followUps": "Follow-ups",
+    "marketing": "Marketing",
+    "segments": "Segments",
+    "recurring": "Recurring",
+    "scheduled": "Scheduled"
   },
   "Header": {
     "dashboard": "Dashboard",
@@ -348,6 +352,27 @@
       "unrepliedHint": "Latest message is from the customer, with no agent or bot reply since.",
       "viewInbox": "View inbox →",
       "viewOrders": "View orders →"
+    },
+    "salesCoach": {
+      "title": "Sales coach",
+      "description": "Yesterday's sales, {date}.",
+      "loadFailed": "Couldn't load the sales coach.",
+      "retry": "Try again",
+      "soldYesterday": "Orders sold",
+      "revenueYesterday": "Revenue",
+      "mostAsked": "Most-asked service",
+      "mostAskedNone": "No price questions",
+      "followUpsDue": "Follow-ups due: {names}"
+    },
+    "forecast": {
+      "title": "Seasonal demand forecast",
+      "description": "Demand run-up to {festival} ({date}, approximate).",
+      "descriptionEmpty": "No upcoming festival on the calendar.",
+      "loadFailed": "Couldn't load the forecast.",
+      "retry": "Try again",
+      "noHistory": "No past orders yet — the forecast will appear once there is order history.",
+      "serviceDetail": "Usually {baseline} orders a month · {preFestival} in the run-up last time",
+      "disclaimer": "Estimate from past order history only — not a guarantee of future sales. Festival dates are approximate."
     }
   },
   "Inbox": {
@@ -1109,7 +1134,8 @@
           "all": "All Contacts",
           "tags": "Filter by Tags",
           "customField": "Custom Field",
-          "csv": "Upload CSV"
+          "csv": "Upload CSV",
+          "segment": "Saved Segment"
         },
         "allDesc": "Send to all {count} contacts in your database.",
         "allDescLoading": "Send to all contacts in your database.",
@@ -1145,7 +1171,13 @@
         "pasteNumbersDesc": "One number per line, with a leading + and country code. Add a name after a comma if you like.",
         "pasteNumbersPlaceholder": "+923001234567, Ali\n+923008765432, Sara",
         "applyPastedNumbers": "Use pasted numbers",
-        "errorPastedNoValid": "No valid numbers found in the pasted list."
+        "errorPastedNoValid": "No valid numbers found in the pasted list.",
+        "segmentDesc": "Send to contacts in a saved segment.",
+        "selectSegment": "Select a segment",
+        "noSegmentsFound": "No segments yet. Create one from Broadcasts → Segments.",
+        "errorLoadSegments": "Failed to load segments",
+        "manageSegments": "Manage segments",
+        "segmentMembersFound": "{count} member(s) in this segment."
       },
       "personalize": {
         "title": "Personalize Variables",
@@ -1211,7 +1243,8 @@
         "sendAt": "Send at",
         "interval": "Delay between batches (seconds)",
         "intervalHint": "Seconds to wait between each batch of 10 messages.",
-        "scheduleBroadcast": "Schedule broadcast"
+        "scheduleBroadcast": "Schedule broadcast",
+        "audienceSegment": "Saved segment"
       }
     },
     "sending": {
@@ -1227,6 +1260,95 @@
       "apiRequestFailed": "Broadcast API request failed",
       "noPhoneOnContact": "No phone number on contact",
       "unknownError": "Unknown error"
+    },
+    "segments": {
+      "title": "Segments",
+      "subtitle": "Saved groups of contacts for broadcasts. Rules combine — a contact must match every rule.",
+      "createTitle": "New segment",
+      "namePlaceholder": "e.g., Lapsed TikTok buyers",
+      "ruleKind": {
+        "all": "All contacts",
+        "service_buyers": "Bought a service",
+        "inactive_days": "Inactive for (days)",
+        "tag": "Has tag",
+        "has_orders": "At least N orders",
+        "no_orders": "Never ordered"
+      },
+      "serviceNamePlaceholder": "Service name, e.g. TikTok 1000 Likes",
+      "daysPlaceholder": "Days, e.g. 30",
+      "minOrdersPlaceholder": "Minimum orders, e.g. 2",
+      "selectTag": "Select a tag…",
+      "addRule": "Add rule",
+      "create": "Create segment",
+      "rulesAndNote": "Rules combine with AND. An empty rule list (or a single All contacts rule) means everyone.",
+      "errorLoad": "Failed to load segments",
+      "errorNameRequired": "Give the segment a name.",
+      "noSegmentsYet": "No segments yet.",
+      "preview": "Preview",
+      "table": {
+        "name": "Name",
+        "rules": "Rules",
+        "members": "Members",
+        "created": "Created"
+      },
+      "toastCreated": "Segment created",
+      "toastCreateFailed": "Failed to create segment: {error}",
+      "toastPreviewFailed": "Failed to preview segment: {error}",
+      "toastDeleted": "Segment deleted",
+      "toastDeleteFailed": "Failed to delete segment: {error}"
+    },
+    "recurring": {
+      "title": "Recurring Broadcasts",
+      "subtitle": "Weekly offers that turn into scheduled broadcasts automatically. Only approved templates are ever sent.",
+      "createTitle": "New recurring broadcast",
+      "namePlaceholder": "e.g., Friday Offer",
+      "allContacts": "All contacts",
+      "templateNamePlaceholder": "Template name, e.g. friday_offer",
+      "weekdays": {
+        "sunday": "Sunday",
+        "monday": "Monday",
+        "tuesday": "Tuesday",
+        "wednesday": "Wednesday",
+        "thursday": "Thursday",
+        "friday": "Friday",
+        "saturday": "Saturday"
+      },
+      "active": "Active",
+      "paused": "Paused",
+      "create": "Create recurring broadcast",
+      "templateApprovedNote": "The template must be approved — a run with a pending, rejected or missing template is skipped, never sent as plain text.",
+      "errorLoad": "Failed to load recurring broadcasts",
+      "errorRequired": "Name and template name are required.",
+      "noRecurringYet": "No recurring broadcasts yet.",
+      "table": {
+        "name": "Name",
+        "template": "Template",
+        "schedule": "Schedule",
+        "nextRun": "Next run",
+        "active": "Active"
+      },
+      "toastCreated": "Recurring broadcast created",
+      "toastCreateFailed": "Failed to create recurring broadcast: {error}",
+      "toastUpdateFailed": "Failed to update: {error}",
+      "toastDeleted": "Recurring broadcast deleted",
+      "toastDeleteFailed": "Failed to delete: {error}"
+    },
+    "scheduled": {
+      "title": "Scheduled Campaigns",
+      "subtitle": "Broadcasts queued to go out. The run-due cron sends them.",
+      "errorLoad": "Failed to load scheduled broadcasts",
+      "noScheduledYet": "Nothing scheduled.",
+      "table": {
+        "name": "Name",
+        "template": "Template",
+        "scheduledAt": "Scheduled for",
+        "recipients": "Recipients",
+        "status": "Status"
+      },
+      "cancel": "Cancel",
+      "cannotCancelSending": "Already sending",
+      "toastCancelled": "Broadcast cancelled — moved back to draft",
+      "toastCancelFailed": "Failed to cancel: {error}"
     }
   },
   "Automations": {
@@ -1756,7 +1878,7 @@
       "appearance": "{mode} mode · {theme} accent",
       "yourAccount": "Your account",
       "loading": "Loading…",
-    "salesSubtitle": "Discounts, bundles & win-back"
+      "salesSubtitle": "Discounts, bundles & win-back"
     },
     "members": {
       "title": "Team members",
@@ -2110,7 +2232,7 @@
       "inbox": "Inbox",
       "members": "Team members",
       "api": "API keys",
-    "sales": "Sales"
+      "sales": "Sales"
     },
     "groups": {
       "account": "Account",
@@ -3376,7 +3498,6 @@
       }
     }
   },
-
   "Sales": {
     "settings": {
       "title": "Sales",
@@ -3582,6 +3703,81 @@
       },
       "note": "Record-keeping only — send the refund manually; no payment rail is connected."
     }
+  },
+  "Marketing": {
+    "page": {
+      "title": "Marketing",
+      "subtitle": "AI tools to write, translate and share offers — and keep your store links and channel posts in one place.",
+      "copywriter": {
+        "title": "AI Broadcast Copywriter",
+        "description": "Write your offer once — get 5 versions to pick from.",
+        "offerLabel": "Offer",
+        "offerPlaceholder": "e.g. TikTok 1000 Likes now Rs 150 — this weekend only",
+        "generate": "Generate versions",
+        "clickToCopy": "Click a version to copy it",
+        "version": "Version {n}"
+      },
+      "translator": {
+        "title": "Offer Translator",
+        "description": "Translate an offer into Urdu and Roman Urdu for review before sending.",
+        "inputLabel": "Offer text",
+        "inputPlaceholder": "Write the offer in English…",
+        "translate": "Translate",
+        "urdu": "Urdu",
+        "romanUrdu": "Roman Urdu"
+      },
+      "poster": {
+        "title": "Offer Poster",
+        "description": "Build a branded poster from your offer text in one click.",
+        "templateNote": "Posters use a branded template — no AI image model is available here, so this is not AI-generated art.",
+        "headlineLabel": "Headline",
+        "headlinePlaceholder": "e.g. Weekend Sale",
+        "sublineLabel": "Subline",
+        "sublinePlaceholder": "e.g. TikTok 1000 Likes",
+        "priceLabel": "Price",
+        "pricePlaceholder": "e.g. Rs 150",
+        "phoneLabel": "WhatsApp number",
+        "phonePlaceholder": "e.g. 03056611551",
+        "build": "Build poster",
+        "download": "Download SVG"
+      },
+      "chatLinks": {
+        "title": "Store Chat Links",
+        "description": "One WhatsApp link per service — customers open a chat with the service already written.",
+        "storeNote": "The store website itself was not changed — paste the snippet below into the store to add the button.",
+        "businessPhone": "Business number: {phone}",
+        "service": "Service",
+        "price": "Price",
+        "link": "Link",
+        "snippetLabel": "Embed snippet for the store"
+      },
+      "channelPosts": {
+        "title": "WhatsApp Channel Posts",
+        "description": "Draft offers for your WhatsApp Channel, copy the text, and mark them posted by hand.",
+        "noApiNote": "Meta offers no Channel posting API, so posts cannot be sent automatically — copy the text and post it on the Channel yourself.",
+        "titleLabel": "Title",
+        "titlePlaceholder": "e.g. Friday Offer",
+        "bodyLabel": "Post text",
+        "bodyPlaceholder": "Write the offer…",
+        "linkLabel": "Link (optional)",
+        "linkPlaceholder": "https://…",
+        "create": "Create post",
+        "empty": "No channel posts yet.",
+        "untitled": "Untitled post",
+        "copyText": "Copy text",
+        "markPosted": "Mark posted",
+        "status": {
+          "draft": "Draft",
+          "copied": "Copied",
+          "posted": "Posted"
+        }
+      },
+      "common": {
+        "copy": "Copy",
+        "copied": "Copied",
+        "loading": "Loading…",
+        "delete": "Delete"
+      }
+    }
   }
-
 }

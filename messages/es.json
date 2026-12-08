@@ -44,7 +44,11 @@
     "menuSettings": "Configuración",
     "menuSignOut": "Cerrar sesión",
     "orders": "Pedidos",
-    "followUps": "Seguimientos"
+    "followUps": "Seguimientos",
+    "marketing": "Marketing",
+    "segments": "Segmentos",
+    "recurring": "Recurrentes",
+    "scheduled": "Programados"
   },
   "Header": {
     "dashboard": "Panel",
@@ -348,6 +352,27 @@
       "unrepliedHint": "El último mensaje es del cliente, sin respuesta de un agente o del bot desde entonces.",
       "viewInbox": "Ver bandeja de entrada →",
       "viewOrders": "Ver pedidos →"
+    },
+    "salesCoach": {
+      "title": "Entrenador de ventas",
+      "description": "Ventas de ayer, {date}.",
+      "loadFailed": "No se pudo cargar el entrenador de ventas.",
+      "retry": "Intentar de nuevo",
+      "soldYesterday": "Pedidos vendidos",
+      "revenueYesterday": "Ingresos",
+      "mostAsked": "Servicio más preguntado",
+      "mostAskedNone": "Sin preguntas de precios",
+      "followUpsDue": "Seguimientos pendientes: {names}"
+    },
+    "forecast": {
+      "title": "Pronóstico de demanda estacional",
+      "description": "Aumento de demanda hacia {festival} ({date}, aproximado).",
+      "descriptionEmpty": "No hay festivales próximos en el calendario.",
+      "loadFailed": "No se pudo cargar el pronóstico.",
+      "retry": "Intentar de nuevo",
+      "noHistory": "Aún no hay pedidos anteriores: el pronóstico aparecerá cuando haya historial de pedidos.",
+      "serviceDetail": "Normalmente {baseline} pedidos al mes · {preFestival} en la subida anterior",
+      "disclaimer": "Estimación basada solo en el historial de pedidos: no garantiza ventas futuras. Las fechas de los festivales son aproximadas."
     }
   },
   "Inbox": {
@@ -1109,7 +1134,8 @@
           "all": "Todos los contactos",
           "tags": "Filtrar por etiquetas",
           "customField": "Campo personalizado",
-          "csv": "Subir CSV"
+          "csv": "Subir CSV",
+          "segment": "Segmento guardado"
         },
         "allDesc": "Enviar a los {count} contactos de tu base de datos.",
         "allDescLoading": "Enviar a todos los contactos de tu base de datos.",
@@ -1145,7 +1171,13 @@
         "pasteNumbersDesc": "Un número por línea, con + y código de país. Añade un nombre tras una coma si quieres.",
         "pasteNumbersPlaceholder": "+923001234567, Ali\n+923008765432, Sara",
         "applyPastedNumbers": "Usar números pegados",
-        "errorPastedNoValid": "No se encontraron números válidos en la lista pegada."
+        "errorPastedNoValid": "No se encontraron números válidos en la lista pegada.",
+        "segmentDesc": "Enviar a contactos de un segmento guardado.",
+        "selectSegment": "Selecciona un segmento",
+        "noSegmentsFound": "Aún no hay segmentos. Crea uno en Difusiones → Segmentos.",
+        "errorLoadSegments": "No se pudieron cargar los segmentos",
+        "manageSegments": "Gestionar segmentos",
+        "segmentMembersFound": "{count} miembro(s) en este segmento."
       },
       "personalize": {
         "title": "Personalizar variables",
@@ -1211,7 +1243,8 @@
         "sendAt": "Enviar a las",
         "interval": "Pausa entre lotes (segundos)",
         "intervalHint": "Segundos de espera entre cada lote de 10 mensajes.",
-        "scheduleBroadcast": "Programar envío"
+        "scheduleBroadcast": "Programar envío",
+        "audienceSegment": "Segmento guardado"
       }
     },
     "sending": {
@@ -1227,6 +1260,95 @@
       "apiRequestFailed": "Falló la solicitud a la API de difusión",
       "noPhoneOnContact": "El contacto no tiene número de teléfono",
       "unknownError": "Error desconocido"
+    },
+    "segments": {
+      "title": "Segmentos",
+      "subtitle": "Grupos guardados de contactos para difusiones. Las reglas se combinan: un contacto debe cumplir todas.",
+      "createTitle": "Nuevo segmento",
+      "namePlaceholder": "p. ej., Compradores de TikTok inactivos",
+      "ruleKind": {
+        "all": "Todos los contactos",
+        "service_buyers": "Compró un servicio",
+        "inactive_days": "Inactivo durante (días)",
+        "tag": "Tiene etiqueta",
+        "has_orders": "Al menos N pedidos",
+        "no_orders": "Nunca pidió"
+      },
+      "serviceNamePlaceholder": "Nombre del servicio, p. ej., TikTok 1000 Me gusta",
+      "daysPlaceholder": "Días, p. ej., 30",
+      "minOrdersPlaceholder": "Pedidos mínimos, p. ej., 2",
+      "selectTag": "Selecciona una etiqueta…",
+      "addRule": "Añadir regla",
+      "create": "Crear segmento",
+      "rulesAndNote": "Las reglas se combinan con Y. Una lista vacía (o una sola regla de Todos los contactos) significa todos.",
+      "errorLoad": "No se pudieron cargar los segmentos",
+      "errorNameRequired": "Ponle un nombre al segmento.",
+      "noSegmentsYet": "Aún no hay segmentos.",
+      "preview": "Vista previa",
+      "table": {
+        "name": "Nombre",
+        "rules": "Reglas",
+        "members": "Miembros",
+        "created": "Creado"
+      },
+      "toastCreated": "Segmento creado",
+      "toastCreateFailed": "No se pudo crear el segmento: {error}",
+      "toastPreviewFailed": "No se pudo obtener la vista previa: {error}",
+      "toastDeleted": "Segmento eliminado",
+      "toastDeleteFailed": "No se pudo eliminar el segmento: {error}"
+    },
+    "recurring": {
+      "title": "Difusiones recurrentes",
+      "subtitle": "Ofertas semanales que se convierten automáticamente en difusiones programadas. Solo se envían plantillas aprobadas.",
+      "createTitle": "Nueva difusión recurrente",
+      "namePlaceholder": "p. ej., Oferta del viernes",
+      "allContacts": "Todos los contactos",
+      "templateNamePlaceholder": "Nombre de la plantilla, p. ej., friday_offer",
+      "weekdays": {
+        "sunday": "Domingo",
+        "monday": "Lunes",
+        "tuesday": "Martes",
+        "wednesday": "Miércoles",
+        "thursday": "Jueves",
+        "friday": "Viernes",
+        "saturday": "Sábado"
+      },
+      "active": "Activo",
+      "paused": "Pausado",
+      "create": "Crear difusión recurrente",
+      "templateApprovedNote": "La plantilla debe estar aprobada: una ejecución con una plantilla pendiente, rechazada o inexistente se omite, nunca se envía como texto sin formato.",
+      "errorLoad": "No se pudieron cargar las difusiones recurrentes",
+      "errorRequired": "El nombre y el nombre de la plantilla son obligatorios.",
+      "noRecurringYet": "Aún no hay difusiones recurrentes.",
+      "table": {
+        "name": "Nombre",
+        "template": "Plantilla",
+        "schedule": "Horario",
+        "nextRun": "Próxima ejecución",
+        "active": "Activo"
+      },
+      "toastCreated": "Difusión recurrente creada",
+      "toastCreateFailed": "No se pudo crear la difusión recurrente: {error}",
+      "toastUpdateFailed": "No se pudo actualizar: {error}",
+      "toastDeleted": "Difusión recurrente eliminada",
+      "toastDeleteFailed": "No se pudo eliminar: {error}"
+    },
+    "scheduled": {
+      "title": "Campañas programadas",
+      "subtitle": "Difusiones en cola para enviarse. El cron de vencimientos las envía.",
+      "errorLoad": "No se pudieron cargar las difusiones programadas",
+      "noScheduledYet": "Nada programado.",
+      "table": {
+        "name": "Nombre",
+        "template": "Plantilla",
+        "scheduledAt": "Programada para",
+        "recipients": "Destinatarios",
+        "status": "Estado"
+      },
+      "cancel": "Cancelar",
+      "cannotCancelSending": "Ya se está enviando",
+      "toastCancelled": "Difusión cancelada: devuelta a borrador",
+      "toastCancelFailed": "No se pudo cancelar: {error}"
     }
   },
   "Automations": {
@@ -1756,7 +1878,7 @@
       "appearance": "modo {mode} · acento {theme}",
       "yourAccount": "Tu cuenta",
       "loading": "Cargando…",
-    "salesSubtitle": "Descuentos, paquetes y recuperación"
+      "salesSubtitle": "Descuentos, paquetes y recuperación"
     },
     "members": {
       "title": "Miembros del equipo",
@@ -2110,7 +2232,7 @@
       "inbox": "Bandeja de entrada",
       "members": "Miembros del equipo",
       "api": "Claves de API",
-    "sales": "Ventas"
+      "sales": "Ventas"
     },
     "groups": {
       "account": "Cuenta",
@@ -3376,7 +3498,6 @@
       }
     }
   },
-
   "Sales": {
     "settings": {
       "title": "Ventas",
@@ -3582,6 +3703,81 @@
       },
       "note": "Solo para registro — envía el reembolso manualmente; no hay pasarela de pago conectada."
     }
+  },
+  "Marketing": {
+    "page": {
+      "title": "Marketing",
+      "subtitle": "Herramientas de IA para escribir, traducir y compartir ofertas, con los enlaces de tu tienda y publicaciones del canal en un solo lugar.",
+      "copywriter": {
+        "title": "Redactor de difusiones con IA",
+        "description": "Escribe tu oferta una vez y obtén 5 versiones para elegir.",
+        "offerLabel": "Oferta",
+        "offerPlaceholder": "p. ej., TikTok 1000 Me gusta ahora Rs 150 — solo este fin de semana",
+        "generate": "Generar versiones",
+        "clickToCopy": "Haz clic en una versión para copiarla",
+        "version": "Versión {n}"
+      },
+      "translator": {
+        "title": "Traductor de ofertas",
+        "description": "Traduce una oferta al urdu y al urdu romano para revisarla antes de enviarla.",
+        "inputLabel": "Texto de la oferta",
+        "inputPlaceholder": "Escribe la oferta en inglés…",
+        "translate": "Traducir",
+        "urdu": "Urdu",
+        "romanUrdu": "Urdu romano"
+      },
+      "poster": {
+        "title": "Póster de oferta",
+        "description": "Crea un póster con tu marca a partir del texto de la oferta con un clic.",
+        "templateNote": "Los pósteres usan una plantilla con tu marca: aquí no hay un modelo de imágenes de IA, así que no es arte generado por IA.",
+        "headlineLabel": "Titular",
+        "headlinePlaceholder": "p. ej., Venta de fin de semana",
+        "sublineLabel": "Subtítulo",
+        "sublinePlaceholder": "p. ej., TikTok 1000 Me gusta",
+        "priceLabel": "Precio",
+        "pricePlaceholder": "p. ej., Rs 150",
+        "phoneLabel": "Número de WhatsApp",
+        "phonePlaceholder": "p. ej., 03056611551",
+        "build": "Crear póster",
+        "download": "Descargar SVG"
+      },
+      "chatLinks": {
+        "title": "Enlaces de chat de la tienda",
+        "description": "Un enlace de WhatsApp por servicio: el cliente abre un chat con el servicio ya escrito.",
+        "storeNote": "El sitio web de la tienda no se modificó: pega el fragmento siguiente en la tienda para añadir el botón.",
+        "businessPhone": "Número comercial: {phone}",
+        "service": "Servicio",
+        "price": "Precio",
+        "link": "Enlace",
+        "snippetLabel": "Fragmento para incrustar en la tienda"
+      },
+      "channelPosts": {
+        "title": "Publicaciones del canal de WhatsApp",
+        "description": "Prepara ofertas para tu canal de WhatsApp, copia el texto y márcalas como publicadas manualmente.",
+        "noApiNote": "Meta no ofrece una API para publicar en el canal, así que las publicaciones no se pueden enviar automáticamente: copia el texto y publícalo tú mismo en el canal.",
+        "titleLabel": "Título",
+        "titlePlaceholder": "p. ej., Oferta del viernes",
+        "bodyLabel": "Texto de la publicación",
+        "bodyPlaceholder": "Escribe la oferta…",
+        "linkLabel": "Enlace (opcional)",
+        "linkPlaceholder": "https://…",
+        "create": "Crear publicación",
+        "empty": "Aún no hay publicaciones del canal.",
+        "untitled": "Publicación sin título",
+        "copyText": "Copiar texto",
+        "markPosted": "Marcar como publicada",
+        "status": {
+          "draft": "Borrador",
+          "copied": "Copiado",
+          "posted": "Publicado"
+        }
+      },
+      "common": {
+        "copy": "Copiar",
+        "copied": "Copiado",
+        "loading": "Cargando…",
+        "delete": "Eliminar"
+      }
+    }
   }
-
 }

@@ -1,6 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 
 import { fetchAllInChunks, fetchAllPages } from '@/lib/supabase/paged-query';
+import {
+  resolveSegmentContacts,
+  validateSegmentRules,
+} from '@/lib/marketing/segments';
 import type { Contact } from '@/types';
 
 export type CustomFieldOperator = 'is' | 'is_not' | 'contains';
@@ -11,7 +15,7 @@ export interface CustomFieldFilter {
   value: string;
 }
 
-export type AudienceType = 'all' | 'tags' | 'custom_field' | 'csv';
+export type AudienceType = 'all' | 'tags' | 'custom_field' | 'csv' | 'segment';
 
 export interface CsvAudienceRow {
   phone: string;
@@ -24,6 +28,8 @@ export interface AudienceConfig {
   customField?: CustomFieldFilter;
   csvContacts?: CsvAudienceRow[];
   excludeTagIds?: string[];
+  /** Saved segment id (broadcast_segments) when type is 'segment'. */
+  segmentId?: string;
 }
 
 async function withContext<T>(label: string, run: () => Promise<T>): Promise<T> {
@@ -109,6 +115,35 @@ function hasCustomFieldFilter(
   return Boolean(audience.customField?.fieldId);
 }
 
+async function fetchSegmentContactIds(
+  db: SupabaseClient,
+  segmentId: string,
+): Promise<Set<string>> {
+  return withContext('segment', async () => {
+    const rows = await fetchAllPages<{
+      account_id: string;
+      rules: unknown;
+    }>((from, to) =>
+      db
+        .from('broadcast_segments')
+        .select('account_id, rules')
+        .eq('id', segmentId)
+        .order('id')
+        .range(from, to),
+    );
+    const segment = rows[0];
+    if (!segment) return new Set();
+    const validated = validateSegmentRules(segment.rules);
+    if (!validated.ok) return new Set();
+    const contacts = await resolveSegmentContacts(
+      db,
+      segment.account_id,
+      validated.rules,
+    );
+    return new Set(contacts.map((contact) => contact.id));
+  });
+}
+
 async function fetchAudienceContactIds(
   db: SupabaseClient,
   audience: AudienceConfig,
@@ -118,6 +153,9 @@ async function fetchAudienceContactIds(
   }
   if (audience.type === 'custom_field' && hasCustomFieldFilter(audience)) {
     return fetchCustomFieldContactIds(db, audience.customField);
+  }
+  if (audience.type === 'segment' && audience.segmentId) {
+    return fetchSegmentContactIds(db, audience.segmentId);
   }
   return null;
 }

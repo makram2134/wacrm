@@ -30,7 +30,7 @@ export default function NewBroadcastPage() {
   const [currentStep, setCurrentStep] = useState(0);
   const [template, setTemplate] = useState<MessageTemplate | null>(null);
   const [audience, setAudience] = useState<{
-    type: 'all' | 'tags' | 'custom_field' | 'csv';
+    type: 'all' | 'tags' | 'custom_field' | 'csv' | 'segment';
     tagIds?: string[];
     customField?: {
       fieldId: string;
@@ -39,6 +39,7 @@ export default function NewBroadcastPage() {
     };
     csvContacts?: { phone: string; name?: string }[];
     excludeTagIds?: string[];
+    segmentId?: string;
   }>({ type: 'all' });
   const [variables, setVariables] = useState<
     Record<string, { type: 'static' | 'field' | 'custom_field'; value: string }>
@@ -59,6 +60,7 @@ export default function NewBroadcastPage() {
           customField: audience.customField,
           csvContacts: audience.csvContacts,
           excludeTagIds: audience.excludeTagIds,
+          segmentId: audience.segmentId,
         },
         variables,
         headerMediaUrl,
@@ -113,6 +115,7 @@ export default function NewBroadcastPage() {
       audience_filter: {
         type: audience.type,
         tagIds: audience.tagIds,
+        segmentId: audience.segmentId,
       },
       status: 'draft',
       total_recipients: 0,
@@ -176,6 +179,7 @@ export default function NewBroadcastPage() {
         customField: audience.customField,
         excludeTagIds: audience.excludeTagIds,
         csvContacts: audience.csvContacts,
+        segmentId: audience.segmentId,
         schedule: {
           intervalSeconds: schedule.intervalSeconds,
           headerMediaUrl: headerMediaUrl || null,

@@ -3,6 +3,12 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { countAudience } from '@/lib/broadcast-audience';
+import type {
+  AudienceConfig,
+  AudienceType,
+  CustomFieldFilter,
+  CustomFieldOperator,
+} from '@/lib/broadcast-audience';
 import { parseBroadcastCsv, parsePastedNumbers } from '@/lib/broadcast-csv';
 import { CustomField, Tag } from '@/types';
 import { Button } from '@/components/ui/button';
@@ -17,39 +23,38 @@ import {
   ArrowRight,
   ArrowLeft,
   X,
+  Layers,
 } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useRouter } from 'next/navigation';
 
-type AudienceType = 'all' | 'tags' | 'custom_field' | 'csv';
-type CustomFieldOperator = 'is' | 'is_not' | 'contains';
-
-interface CustomFieldFilter {
-  fieldId: string;
-  operator: CustomFieldOperator;
-  value: string;
+interface SegmentSummary {
+  id: string;
+  name: string;
+  rules: unknown;
 }
 
-interface AudienceConfig {
-  type: AudienceType;
-  tagIds?: string[];
-  customField?: CustomFieldFilter;
-  csvContacts?: { phone: string; name?: string }[];
-  excludeTagIds?: string[];
-}
-
-interface Step2Props {
-  audience: AudienceConfig;
-  onUpdate: (audience: AudienceConfig) => void;
+/**
+ * Generic over the caller's audience shape: the wizard page keeps its
+ * own (narrower) audience state type, and the step works with any
+ * `AudienceConfig`-compatible shape — a segment id it emits rides in
+ * the object at runtime. Callers that want the segment to survive
+ * send/schedule must persist `segmentId` (see the wizard page's
+ * audience_filter builders).
+ */
+interface Step2Props<T extends AudienceConfig = AudienceConfig> {
+  audience: T;
+  onUpdate: (audience: T) => void;
   onNext: () => void;
   onBack: () => void;
 }
 
-export function Step2SelectAudience({
+export function Step2SelectAudience<T extends AudienceConfig = AudienceConfig>({
   audience,
   onUpdate,
   onNext,
   onBack,
-}: Step2Props) {
+}: Step2Props<T>) {
   const t = useTranslations('Broadcasts.wizard');
 
   const OPERATOR_OPTIONS = useMemo<{ value: CustomFieldOperator; label: string }[]>(() => [
@@ -83,6 +88,12 @@ export function Step2SelectAudience({
       icon: Filter,
     },
     {
+      type: 'segment',
+      label: t('selectAudience.method.segment'),
+      description: t('selectAudience.segmentDesc'),
+      icon: Layers,
+    },
+    {
       type: 'csv',
       label: t('selectAudience.method.csv'),
       description: t('selectAudience.csvDesc'),
@@ -93,6 +104,9 @@ export function Step2SelectAudience({
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
   const [loadingTags, setLoadingTags] = useState(false);
   const [loadingFields, setLoadingFields] = useState(false);
+  const [segments, setSegments] = useState<SegmentSummary[]>([]);
+  const [loadingSegments, setLoadingSegments] = useState(false);
+  const router = useRouter();
   const [estimatedCount, setEstimatedCount] = useState<number | null>(null);
   const [loadingCount, setLoadingCount] = useState(false);
   // The picked file's name, shown back to the user. The parsed rows
@@ -160,6 +174,26 @@ export function Step2SelectAudience({
     fetchFields();
   }, [audience.type]);
 
+  // Lazy-load segments only when that audience type is active.
+  useEffect(() => {
+    if (audience.type !== 'segment') return;
+    async function fetchSegments() {
+      setLoadingSegments(true);
+      try {
+        const res = await fetch('/api/marketing/segments');
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const body = await res.json();
+        setSegments(Array.isArray(body.segments) ? body.segments : []);
+      } catch {
+        toast.error(t('selectAudience.errorLoadSegments'));
+        setSegments([]);
+      } finally {
+        setLoadingSegments(false);
+      }
+    }
+    fetchSegments();
+  }, [audience.type, t]);
+
   const estimateSeq = useRef(0);
   const fetchEstimatedCount = useCallback(async () => {
     const seq = ++estimateSeq.current;
@@ -172,6 +206,7 @@ export function Step2SelectAudience({
         customField: audience.customField,
         csvContacts: audience.csvContacts,
         excludeTagIds: audience.excludeTagIds,
+        segmentId: audience.segmentId,
       });
     } catch {
       count = null;
@@ -185,6 +220,7 @@ export function Step2SelectAudience({
     audience.customField,
     audience.csvContacts,
     audience.excludeTagIds,
+    audience.segmentId,
   ]);
 
   useEffect(() => {
@@ -255,6 +291,7 @@ export function Step2SelectAudience({
     (audience.type === 'custom_field' &&
       !!audience.customField?.fieldId &&
       audience.customField.value.length > 0) ||
+    (audience.type === 'segment' && !!audience.segmentId) ||
     (audience.type === 'csv' &&
       audience.csvContacts &&
       audience.csvContacts.length > 0);
@@ -288,6 +325,8 @@ export function Step2SelectAudience({
                       : undefined,
                   csvContacts:
                     option.type === 'csv' ? audience.csvContacts : undefined,
+                  segmentId:
+                    option.type === 'segment' ? audience.segmentId : undefined,
                 })
               }
               className={`flex items-start gap-3 rounded-xl border p-4 text-left transition-all ${
@@ -398,6 +437,48 @@ export function Step2SelectAudience({
                 className="h-9 rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none placeholder:text-muted-foreground focus:border-primary focus:ring-1 focus:ring-primary"
               />
             </div>
+          )}
+        </div>
+      )}
+
+      {audience.type === 'segment' && (
+        <div className="space-y-3 rounded-xl border border-border bg-card/50 p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-sm font-medium text-foreground">{t('selectAudience.selectSegment')}</p>
+            <button
+              type="button"
+              onClick={() => router.push('/broadcasts/segments')}
+              className="text-xs font-medium text-primary hover:underline"
+            >
+              {t('selectAudience.manageSegments')}
+            </button>
+          </div>
+          {loadingSegments ? (
+            <Loader2 className="h-5 w-5 animate-spin text-primary" />
+          ) : segments.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              {t('selectAudience.noSegmentsFound')}
+            </p>
+          ) : (
+            <select
+              value={audience.segmentId ?? ''}
+              onChange={(e) =>
+                onUpdate({ ...audience, segmentId: e.target.value || undefined })
+              }
+              className="h-9 w-full rounded-lg border border-border bg-muted px-2.5 text-sm text-foreground outline-none focus:border-primary focus:ring-1 focus:ring-primary"
+            >
+              <option value="">{t('selectAudience.selectSegment')}</option>
+              {segments.map((segment) => (
+                <option key={segment.id} value={segment.id}>
+                  {segment.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {audience.segmentId && estimatedCount !== null && !loadingCount && (
+            <p className="text-xs text-muted-foreground">
+              {t('selectAudience.segmentMembersFound', { count: estimatedCount })}
+            </p>
           )}
         </div>
       )}
