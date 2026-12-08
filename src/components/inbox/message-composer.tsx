@@ -120,6 +120,12 @@ interface MessageComposerProps {
   onOpenTemplates: () => void;
   replyTo?: ReplyDraft | null;
   onClearReply?: () => void;
+  /**
+   * External text to fill the composer with — set by the thread's
+   * smart-reply chips. The nonce lets the same suggestion land twice;
+   * filling never sends, the agent still presses send.
+   */
+  fillText?: { text: string; nonce: number } | null;
 }
 
 function formatDuration(seconds: number): string {
@@ -142,6 +148,7 @@ export function MessageComposer({
   onOpenTemplates,
   replyTo,
   onClearReply,
+  fillText,
 }: MessageComposerProps) {
   const t = useTranslations("Inbox.composer");
   const tGate = useTranslations("GatedButton");
@@ -179,6 +186,15 @@ export function MessageComposer({
     mq.addEventListener?.("change", apply);
     return () => mq.removeEventListener?.("change", apply);
   }, []);
+
+  // A smart-reply chip (or any parent) filling the composer: set the
+  // text and focus the textarea. Never sends — that stays the agent's
+  // explicit Send press.
+  useEffect(() => {
+    if (!fillText) return;
+    setText(fillText.text);
+    textareaRef.current?.focus();
+  }, [fillText]);
 
   // Interactive-message builder dialog + quick-reply picker.
   const [interactiveOpen, setInteractiveOpen] = useState(false);

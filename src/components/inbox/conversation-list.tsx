@@ -312,6 +312,54 @@ export function ConversationList({
     [filtered, now],
   );
 
+  // Buying-intent badges (Phase 1 — AI Sales Engine). One batched
+  // lookup for the rows on screen, debounced, max 50 ids per call.
+  // Fail-silent: a failed lookup just means no badge, never a broken
+  // list. Refetches only when the visible id set changes — never on
+  // every render.
+  const intentKey = useMemo(() => {
+    const ids = visibleConversations.map((c) => c.id);
+    if (showSnoozed) ids.push(...snoozedConversations.map((c) => c.id));
+    return ids.slice(0, 50).join(",");
+  }, [visibleConversations, snoozedConversations, showSnoozed]);
+  // conversation id → matched service name, intent rows only.
+  const [buyingIntent, setBuyingIntent] = useState<Map<string, string>>(
+    new Map(),
+  );
+  useEffect(() => {
+    // No visible rows → nothing to look up. The map is only ever
+    // consulted for visible ids, so a stale entry can't render.
+    if (!intentKey) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      (async () => {
+        try {
+          const res = await fetch(
+            `/api/ai/buying-intent/batch?ids=${encodeURIComponent(intentKey)}`,
+            { cache: "no-store" },
+          );
+          if (!res.ok || cancelled) return;
+          const data = await res.json().catch(() => ({}));
+          const results = (data.results ?? {}) as Record<
+            string,
+            { intent?: boolean; serviceName?: string | null }
+          >;
+          const next = new Map<string, string>();
+          for (const [id, r] of Object.entries(results)) {
+            if (r?.intent && r.serviceName) next.set(id, r.serviceName);
+          }
+          if (!cancelled) setBuyingIntent(next);
+        } catch {
+          // Fail silently — rows render without the badge.
+        }
+      })();
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [intentKey]);
+
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
       prev.includes(id) ? prev.filter((t) => t !== id) : [...prev, id]
@@ -547,6 +595,7 @@ export function ConversationList({
                   now={now}
                   aiAccountStatus={aiAccountStatus}
                   memberNameById={memberNameById}
+                  buyingIntentService={buyingIntent.get(conv.id) ?? null}
                   t={t}
                   st={st}
                 />
@@ -585,6 +634,7 @@ export function ConversationList({
                       now={now}
                       aiAccountStatus={aiAccountStatus}
                       memberNameById={memberNameById}
+                      buyingIntentService={buyingIntent.get(conv.id) ?? null}
                       t={t}
                       st={st}
                     />
@@ -617,6 +667,8 @@ interface ConversationItemProps {
   } | null;
   /** Team roster (user id → full name) for the assignee chip. */
   memberNameById: Map<string, string>;
+  /** Matched service name when the AI flagged buying intent, else null. */
+  buyingIntentService?: string | null;
   t: ReturnType<typeof useTranslations>;
   /** Snooze strings (Inbox.snooze namespace), passed from the parent. */
   st: ReturnType<typeof useTranslations>;
@@ -630,6 +682,7 @@ function ConversationItem({
   now,
   aiAccountStatus,
   memberNameById,
+  buyingIntentService,
   t,
   st,
 }: ConversationItemProps) {
@@ -838,6 +891,14 @@ function ConversationItem({
             {conversation.last_message_text || t("noMessagesYet")}
           </p>
           <div className="flex shrink-0 items-center gap-1.5">
+            {buyingIntentService && (
+              <span
+                className="inline-flex items-center rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                title={t("orderReadyTitle", { service: buyingIntentService })}
+              >
+                {t("orderReady")}
+              </span>
+            )}
             {assigneeInitial && (
               <span
                 className="flex h-4 w-4 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary"

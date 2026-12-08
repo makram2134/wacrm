@@ -8,6 +8,8 @@ import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestInboundMessage, latestUserMessage } from './query'
+import { loadSalesKnowledge, withCombosForMessage } from './sales-knowledge'
+import { buildSalesPromptSection } from './sales-prompt'
 import { transcribeVoiceNote } from './transcribe'
 import { detectCustomerLanguage } from './language'
 import {
@@ -268,19 +270,39 @@ export async function dispatchInboundToAiReply(
           latestUserMessage(messages),
         )
 
+    // Verified store prices only — the model must never invent a
+    // price (it once quoted TikTok Likes 1K at PKR 120; the real
+    // price is Rs 150). Best-effort: `getStorePrices` falls back to
+    // the baked-in verified list when the store is unreachable, and
+    // even a throw here must not cost the customer their reply.
+    // The same list drives the combo suggestions below.
+    const priceEntries = await getStorePrices().catch(() => FALLBACK_PRICES)
+
+    // Sales guidance (Phase 1) — discounts, bundles, objections,
+    // FAQs, combos from the account's own sales data. Best-effort
+    // and fail-open: `loadSalesKnowledge` never throws, and an
+    // empty result builds '' (no section), i.e. today's behaviour.
+    // Combos are derived for the service the customer is asking
+    // about, so the model can suggest a related add-on.
+    const salesKnowledge = withCombosForMessage(
+      await loadSalesKnowledge(db, accountId).catch(() => ({
+        settings: null,
+        bundles: [],
+        objections: [],
+        faqs: [],
+        combos: [],
+      })),
+      priceEntries,
+      latestUserMessage(messages),
+    )
+
     const systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
       replyInEnglish: voiceNote,
-      // Verified store prices only — the model must never invent a
-      // price (it once quoted TikTok Likes 1K at PKR 120; the real
-      // price is Rs 150). Best-effort: `getStorePrices` falls back to
-      // the baked-in verified list when the store is unreachable, and
-      // even a throw here must not cost the customer their reply.
-      priceList: buildPriceListPromptSection(
-        await getStorePrices().catch(() => FALLBACK_PRICES),
-      ),
+      priceList: buildPriceListPromptSection(priceEntries),
+      salesSection: buildSalesPromptSection(salesKnowledge),
       // Text messages: reply in the customer's own language (Roman
       // Urdu/Hinglish or English). Voice notes stay English — the
       // `replyInEnglish` flag above overrides this instruction.

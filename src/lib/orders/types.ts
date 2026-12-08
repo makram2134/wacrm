@@ -49,6 +49,14 @@ export interface Order {
   unit_price_rs: number
   total_rs: number
   status: OrderStatus
+  /** Discount applied to this order in Rs (server-validated). */
+  discount_rs: number
+  /** Human-readable discount reasons, or null when none applied. */
+  discount_reason: string | null
+  /** Promo code redeemed on this order (uppercase), if any. */
+  promo_code: string | null
+  /** Bundle sold on this order, if any. */
+  bundle_id: string | null
   payment_proof_message_id: string | null
   payment_proof_at: string | null
   created_at: string
@@ -74,4 +82,14 @@ export interface NewOrderInput {
    * service; when the service has a single tier it may be omitted.
    */
   unit_price_rs?: number
+  /** Bundle to sell instead of a single service (see bundle_id). */
+  bundle_id?: string | null
+  /** Promo code to redeem (normalized uppercase server-side). */
+  promo_code?: string | null
+  /** Apply the account's loyalty discount (requires enough delivered orders). */
+  loyalty_apply?: boolean
+  /** Referral code of the customer who referred this buyer. */
+  referral_code?: string | null
+  /** Negotiated percent off (must be <= sales_settings ceiling). */
+  negotiated_pct?: number | null
 }

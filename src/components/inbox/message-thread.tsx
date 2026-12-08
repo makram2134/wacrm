@@ -21,6 +21,7 @@ import type {
 import {
   MessageSquare,
   ChevronDown,
+  Loader2,
   UserPlus,
   Check,
   Clock,
@@ -668,6 +669,66 @@ export function MessageThread({
       cancelled = true;
     };
   }, [conversationId, resyncToken, messages.length]);
+
+  // Smart replies (Phase 1 — AI Sales Engine). When the latest
+  // message is from the customer, fetch up to 3 suggested replies
+  // once per message; tapping one fills the composer (never
+  // auto-sends). Fail-silent: on error the chips just don't show.
+  // `composerFill` carries a nonce so the same suggestion tapped
+  // twice still lands in the composer.
+  const lastMessage = messages.length > 0 ? messages[messages.length - 1] : null;
+  const latestCustomerMessageId =
+    lastMessage && lastMessage.sender_type === "customer"
+      ? lastMessage.id
+      : null;
+  const [smartReplies, setSmartReplies] = useState<string[] | null>(null);
+  const [smartRepliesLoading, setSmartRepliesLoading] = useState(false);
+  const [smartRepliesFor, setSmartRepliesFor] = useState<string | null>(null);
+  const [composerFill, setComposerFill] = useState<{
+    text: string;
+    nonce: number;
+  } | null>(null);
+  useEffect(() => {
+    if (!conversationId || !latestCustomerMessageId) {
+      setSmartReplies(null);
+      setSmartRepliesFor(null);
+      return;
+    }
+    if (smartRepliesFor === latestCustomerMessageId) return;
+    let cancelled = false;
+    setSmartRepliesLoading(true);
+    (async () => {
+      try {
+        const res = await fetch("/api/ai/smart-replies", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ conversation_id: conversationId }),
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        const suggestions = Array.isArray(data.suggestions)
+          ? data.suggestions
+              .filter((v: unknown): v is string => typeof v === "string")
+              .slice(0, 3)
+          : [];
+        setSmartReplies(suggestions);
+        setSmartRepliesFor(latestCustomerMessageId);
+      } catch {
+        // Hide on error — and mark this message as attempted so a
+        // failing route isn't hammered on every render.
+        if (!cancelled) {
+          setSmartReplies(null);
+          setSmartRepliesFor(latestCustomerMessageId);
+        }
+      } finally {
+        if (!cancelled) setSmartRepliesLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, latestCustomerMessageId, smartRepliesFor]);
 
   const loadOlderMessages = useCallback(async () => {
     const oldest = messages.find((m) => !isTempMessage(m));
@@ -1778,6 +1839,7 @@ export function MessageThread({
       <MessageComposer
         conversationId={conversation.id}
         sessionExpired={sessionInfo.expired}
+        fillText={composerFill}
         onSend={handleSend}
         onSendMedia={handleSendMedia}
         onSendInteractive={handleSendInteractive}
@@ -1785,6 +1847,41 @@ export function MessageThread({
         replyTo={replyTo}
         onClearReply={() => setReplyTo(null)}
       />
+
+      {/* Smart replies — suggestion chips under the composer. Tapping
+          one fills the composer; the agent still presses send. */}
+      {!sessionInfo.expired &&
+        !isViewer &&
+        latestCustomerMessageId &&
+        (smartRepliesLoading ||
+          (smartReplies && smartReplies.length > 0)) && (
+          <div className="border-t border-border bg-card px-3 py-2">
+            {smartRepliesLoading ? (
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                {t("smartRepliesLoading")}
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs text-muted-foreground">
+                  {t("smartRepliesLabel")}
+                </span>
+                {smartReplies?.map((suggestion, i) => (
+                  <button
+                    key={`${latestCustomerMessageId}-${i}`}
+                    type="button"
+                    onClick={() =>
+                      setComposerFill({ text: suggestion, nonce: Date.now() })
+                    }
+                    className="max-w-full truncate rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs text-primary transition-colors hover:bg-primary/20"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
 
       <TemplatePicker
         open={templateModalOpen}

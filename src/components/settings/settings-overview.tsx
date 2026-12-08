@@ -201,6 +201,11 @@ export function SettingsOverview({
       subtitle: `${defaultCurrency} — ${currencyLabel}`,
     },
     {
+      section: 'sales',
+      loading: false,
+      subtitle: t('salesSubtitle'),
+    },
+    {
       section: 'fields',
       loading: countsLoading,
       subtitle:

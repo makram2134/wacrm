@@ -34,7 +34,45 @@ describe('buildSystemPrompt — price list (Feature 1)', () => {
   })
 })
 
+describe('buildSystemPrompt — sales section (Phase 1)', () => {
+  const priceSection = buildPriceListPromptSection(FIXTURE_ENTRIES)
+  const salesSection = 'Sales guidance — test section.'
+
+  it('leaves the prompt unchanged when no salesSection is given', () => {
+    const without = buildSystemPrompt({
+      userPrompt: 'Be friendly.',
+      mode: 'auto_reply',
+      priceList: priceSection,
+    })
+    const withEmpty = buildSystemPrompt({
+      userPrompt: 'Be friendly.',
+      mode: 'auto_reply',
+      priceList: priceSection,
+      salesSection: '   ',
+    })
+    expect(withEmpty).toBe(without)
+    expect(without).not.toContain('Sales guidance')
+  })
+
+  it('inserts the sales section exactly once, after the price list and before the business context', () => {
+    const prompt = buildSystemPrompt({
+      userPrompt: 'Be friendly.',
+      mode: 'auto_reply',
+      priceList: priceSection,
+      salesSection,
+    })
+    expect(prompt.split(salesSection).length - 1).toBe(1)
+    const priceIdx = prompt.indexOf('Verified store prices')
+    const salesIdx = prompt.indexOf(salesSection)
+    const contextIdx = prompt.indexOf('Business context and instructions:')
+    expect(priceIdx).toBeGreaterThan(-1)
+    expect(salesIdx).toBeGreaterThan(priceIdx)
+    expect(contextIdx).toBeGreaterThan(salesIdx)
+  })
+})
+
 describe('buildSystemPrompt — reply language (Feature 6)', () => {
+
   it('instructs a Roman Urdu reply for Hinglish', () => {
     const prompt = buildSystemPrompt({
       userPrompt: null,

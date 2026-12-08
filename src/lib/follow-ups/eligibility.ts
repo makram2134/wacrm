@@ -99,6 +99,8 @@ export type SkipReason =
   | 'already_pending'
   | 'not_price_question'
   | 'window_expired'
+  /** Sales scheduler: no related service to suggest for an upsell. */
+  | 'no_upsell_suggestion'
 
 export interface EligibilityInput {
   /** contacts.is_blocked */

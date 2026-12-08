@@ -69,6 +69,10 @@ export interface FollowUpRow {
   conversation_id: string
   contact_id: string
   service_name: string | null
+  /** Migration 074 kind; absent (null) on pre-074 rows — treated as 'price_question'. */
+  kind?: string | null
+  /** Migration 074 prepared text; null means "use buildReminderText". */
+  message_text?: string | null
   scheduled_for: string
   status: string
   sent_at: string | null
@@ -82,6 +86,23 @@ export interface FollowUpInsert {
   service_name: string | null
   trigger_message_id: string | null
   scheduled_for: string
+  /** Migration 074 — omitted pre-074 (adapter retries without it). */
+  kind?: string
+  /** Migration 074 — prepared text for abandoned/upsell rows. */
+  message_text?: string
+}
+
+/** One orders-table row the sales scheduler cares about. */
+export interface SalesOrderRow {
+  id: string
+  account_id: string
+  contact_id: string
+  conversation_id: string
+  service_name: string
+  status: string
+  payment_proof_message_id: string | null
+  total_rs: number
+  created_at: string
 }
 
 /** Minimal DB port — implemented by supabase-adapter.ts. */
@@ -101,6 +122,17 @@ export interface FollowUpsDb {
   hasPendingFollowUp(conversationId: string): Promise<boolean>
   /** Returns null when the insert lost a race (partial unique index). */
   insertFollowUp(row: FollowUpInsert): Promise<{ id: string } | null>
+  /**
+   * Unpaid `order_placed` orders created before `beforeIso`
+   * (payment proof still missing). Never throws — [] when the
+   * orders table (or its new columns) is unavailable.
+   */
+  listAbandonedOrders(beforeIso: string, limit: number): Promise<SalesOrderRow[]>
+  /**
+   * `delivered` orders updated since `sinceIso`. Never throws —
+   * [] when the orders table is unavailable.
+   */
+  listRecentlyDelivered(sinceIso: string, limit: number): Promise<SalesOrderRow[]>
   listDueFollowUps(nowIso: string, limit: number): Promise<FollowUpRow[]>
   getFollowUp(id: string): Promise<FollowUpRow | null>
   /** AI-toggle flags for one conversation (re-check at due time). */
@@ -255,10 +287,16 @@ export async function processDueFollowUps(
     // Window check needs the conversation's AI flags; re-read them
     // (they may have changed since scheduling).
     const conv = await db.getConversationFlags(row.conversation_id)
+    // Sales kinds (migration 074) bypass the price-question gate:
+    // the open order IS the abandoned trigger, and a delivered
+    // order is EXPECTED for an upsell — an existing order must not
+    // disqualify them. Blocked / AI-off still apply to every kind.
+    const isSalesKind =
+      row.kind === 'abandoned_order' || row.kind === 'upsell_after_delivery'
     const reason = checkEligibility({
       isBlocked: contact?.is_blocked === true,
       aiOn: conv ? isAiOnForConversation(aiConfig, conv) : false,
-      hasOrder: order,
+      hasOrder: isSalesKind ? false : order,
       alreadyPending: false,
       remindedRecently: false,
       isPriceQuestion: true,
@@ -282,7 +320,9 @@ export async function processDueFollowUps(
         userId: ownerUserId,
         conversationId: row.conversation_id,
         contactId: row.contact_id,
-        text: buildReminderText(row.service_name),
+        // Sales rows carry their prepared text; price-question rows
+        // fall back to the standard reminder.
+        text: row.message_text ?? buildReminderText(row.service_name),
       })
     } catch (err) {
       // Send failed while the window is open: leave pending so the

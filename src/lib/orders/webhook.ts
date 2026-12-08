@@ -26,8 +26,28 @@ import {
   lookupStorePrice,
   type StorePriceEntry,
 } from '../store-prices'
-import { matchesOrderConfirmIntent, parseStatedQuantity } from './intent'
+import {
+  matchesOrderConfirmIntent,
+  parseSalesOrderDetails,
+  parseStatedQuantity,
+  type SalesOrderDetails,
+} from './intent'
 import { computeTotal } from './pricing'
+import {
+  DEFAULT_SALES_SETTINGS,
+  loadSalesSettings,
+  type SalesSettings,
+} from '../sales/settings'
+import {
+  computeDiscountedTotal,
+  type PromoDiscount,
+} from '../sales/discounts'
+import { normalizePromoCode } from '../sales/promo-codes'
+import {
+  parseReferralCode,
+  referralCodeForContact,
+} from '../sales/referrals'
+import { isMissingColumnError } from '../sales/db'
 import type { Order, OrderStatus } from './types'
 
 export interface OrdersWebhookStore {
@@ -58,7 +78,45 @@ export interface OrdersWebhookStore {
     unit_price_rs: number
     total_rs: number
     status: OrderStatus
+    /** Agreed discount in Rs (migration 074 columns). */
+    discount_rs?: number
+    discount_reason?: string | null
+    /** Validated promo code, or null. */
+    promo_code?: string | null
   }): Promise<Order>
+  // --- Sales-discount lookups (Phase 1, all OPTIONAL) ------------
+  // A store without them (older fakes, older deploys) simply creates
+  // the order with no discount — the order itself never depends on
+  // them. The Supabase adapter implements all of them.
+  /** The account's sales settings, fail-open to the defaults. */
+  getSalesSettings?(accountId: string): Promise<SalesSettings>
+  /** A currently redeemable promo-code row, or null. */
+  findActivePromoCode?(
+    accountId: string,
+    code: string,
+  ): Promise<{
+    id: string
+    discount_type: string
+    discount_value: number
+    uses_count: number
+  } | null>
+  incrementPromoUses?(promoId: string, currentUses: number): Promise<void>
+  /** The contact whose deterministic referral code this is, or null. */
+  findContactByReferralCode?(
+    accountId: string,
+    code: string,
+  ): Promise<{ id: string } | null>
+  countDeliveredOrders?(
+    accountId: string,
+    contactId: string,
+  ): Promise<number>
+  recordReferral?(input: {
+    account_id: string
+    referrer_contact_id: string
+    referred_contact_id: string
+    referral_code: string
+    discount_rs: number
+  }): Promise<void>
 }
 
 export async function handleOrderPaymentProof(
@@ -81,6 +139,176 @@ export async function handleOrderPaymentProof(
   }
 }
 
+export interface WebhookDiscounts {
+  discountRs: number
+  discountReason: string | null
+  /** Validated promo code, or null when none/invalid. */
+  promoCode: string | null
+  promoRow: { id: string; uses_count: number } | null
+  referrerContactId: string | null
+  referralCode: string | null
+  /** The Rs amount the referral percent itself removed. */
+  referralCutRs: number
+}
+
+const NO_DISCOUNTS: WebhookDiscounts = {
+  discountRs: 0,
+  discountReason: null,
+  promoCode: null,
+  promoRow: null,
+  referrerContactId: null,
+  referralCode: null,
+  referralCutRs: 0,
+}
+
+/**
+ * Validate the sales details parsed from the thread against the
+ * account's own sales data and price them, server-side — the same
+ * rules POST /api/orders enforces (see src/app/api/orders/route.ts):
+ *
+ * - negotiated percent is CLAMPED to the owner's floor (the bot is
+ *   instructed never to offer more; a parsed number above the floor
+ *   is clamped, never honoured in full — the webhook cannot reject
+ *   an already-agreed order the way the API route can);
+ * - a promo code counts only when it is active, unexpired and under
+ *   its use limit; an invalid code is ignored, never blocks the order;
+ * - loyalty applies automatically when the contact's delivered-order
+ *   count reaches the owner's threshold;
+ * - a referral code counts only when it belongs to another contact
+ *   in this account and referrals are enabled.
+ *
+ * Never throws — any failure resolves to no discount, so a discount
+ * lookup can never cost the customer their order.
+ */
+export async function resolveWebhookDiscounts(
+  store: OrdersWebhookStore,
+  input: {
+    accountId: string
+    contactId: string
+    subtotal: number
+    details: SalesOrderDetails
+  },
+): Promise<WebhookDiscounts> {
+  try {
+    const settings =
+      (await store.getSalesSettings?.(input.accountId)) ??
+      DEFAULT_SALES_SETTINGS
+
+    let promo: PromoDiscount | null = null
+    let promoRow: WebhookDiscounts['promoRow'] = null
+    if (input.details.promoCode) {
+      const normalized = normalizePromoCode(input.details.promoCode)
+      const row = await store.findActivePromoCode?.(
+        input.accountId,
+        normalized,
+      )
+      if (
+        row &&
+        (row.discount_type === 'percent' || row.discount_type === 'flat')
+      ) {
+        promo = {
+          type: row.discount_type,
+          value: Number(row.discount_value),
+        }
+        promoRow = { id: row.id, uses_count: row.uses_count }
+      }
+    }
+
+    let loyaltyPct: number | null = null
+    const delivered =
+      (await store.countDeliveredOrders?.(
+        input.accountId,
+        input.contactId,
+      )) ?? 0
+    if (
+      delivered >= settings.loyalty_min_delivered_orders &&
+      settings.loyalty_discount_pct > 0
+    ) {
+      loyaltyPct = settings.loyalty_discount_pct
+    }
+
+    let referralPct: number | null = null
+    let referrerContactId: string | null = null
+    let referralCode: string | null = null
+    if (input.details.referralCode && settings.referral_enabled) {
+      const code =
+        parseReferralCode(input.details.referralCode) ??
+        input.details.referralCode.trim().toUpperCase()
+      const referrer = await store.findContactByReferralCode?.(
+        input.accountId,
+        code,
+      )
+      if (referrer && referrer.id !== input.contactId) {
+        referrerContactId = referrer.id
+        referralCode = code
+        referralPct = settings.referral_discount_pct
+      }
+    }
+
+    const negotiatedPct =
+      input.details.negotiatedPct != null
+        ? Math.min(
+            input.details.negotiatedPct,
+            settings.negotiation_max_discount_pct,
+          )
+        : null
+
+    // The referral cut, for the referral record: what the referral
+    // percent itself removed (after promo + loyalty).
+    const base = computeDiscountedTotal({
+      subtotal: input.subtotal,
+      promo,
+      loyaltyPct,
+    })
+    const withReferral = computeDiscountedTotal({
+      subtotal: input.subtotal,
+      promo,
+      loyaltyPct,
+      referralPct,
+    })
+    const referralCutRs =
+      referrerContactId != null
+        ? Math.round((base.totalRs - withReferral.totalRs) * 100) / 100
+        : 0
+
+    const full = computeDiscountedTotal({
+      subtotal: input.subtotal,
+      promo,
+      loyaltyPct,
+      referralPct,
+      negotiatedPct,
+    })
+    return {
+      discountRs: full.discountRs,
+      discountReason:
+        full.reasons.length > 0 ? full.reasons.join('; ') : null,
+      promoCode: promoRow
+        ? normalizePromoCode(input.details.promoCode ?? '')
+        : null,
+      promoRow,
+      referrerContactId,
+      referralCode,
+      referralCutRs,
+    }
+  } catch (err) {
+    console.error(
+      '[orders] discount resolution failed (order without discount):',
+      err,
+    )
+    return NO_DISCOUNTS
+  }
+}
+
+/**
+ * What `handleOrderConfirmIntent` returns: the created order plus the
+ * sales details agreed in the conversation (Phase 1). The discount
+ * itself IS persisted on the stored row (discount_rs /
+ * discount_reason / promo_code, migration 074); the three parsed
+ * fields ride along on the returned object for callers that need
+ * the raw agreement.
+ */
+export interface OrderConfirmResult extends Order, SalesOrderDetails {}
+
 export async function handleOrderConfirmIntent(
   store: OrdersWebhookStore,
   input: {
@@ -93,7 +321,7 @@ export async function handleOrderConfirmIntent(
     /** Test seam — pass the price list instead of fetching it. */
     priceEntries?: StorePriceEntry[]
   },
-): Promise<Order | null> {
+): Promise<OrderConfirmResult | null> {
   try {
     if (!matchesOrderConfirmIntent(input.text)) return null
 
@@ -114,7 +342,23 @@ export async function handleOrderConfirmIntent(
     // Auto-created orders take the lowest verified tier — the agent
     // can correct the tier on the /orders page before confirming.
     const unitPrice = match.prices[0]
-    return await store.createOrder({
+    const subtotal = computeTotal(unitPrice, quantity)
+
+    // Sales details agreed in the conversation (discount / promo /
+    // referral code), parsed from the recent thread — the discount or
+    // code may have been agreed a few messages before the confirm.
+    // Validated server-side against the owner's sales settings and
+    // persisted on the order (migration 074 columns). A failed
+    // lookup resolves to no discount — never blocks the order.
+    const details = parseSalesOrderDetails(haystack)
+    const discounts = await resolveWebhookDiscounts(store, {
+      accountId: input.accountId,
+      contactId: input.contactId,
+      subtotal,
+      details,
+    })
+
+    const created = await store.createOrder({
       account_id: input.accountId,
       user_id: input.userId,
       contact_id: input.contactId,
@@ -123,9 +367,49 @@ export async function handleOrderConfirmIntent(
       service_category: match.category,
       quantity,
       unit_price_rs: unitPrice,
-      total_rs: computeTotal(unitPrice, quantity),
+      total_rs: subtotal,
       status: 'order_placed',
+      discount_rs: discounts.discountRs,
+      discount_reason: discounts.discountReason,
+      promo_code: discounts.promoCode,
     })
+
+    // Best-effort side effects, after the order exists — a failure
+    // here must never undo the order. A redeemed promo counts once
+    // per successful order; a valid referral is recorded as pending
+    // (the referrer's own reward is redeemed on their next order —
+    // see the referrals API).
+    if (discounts.promoRow) {
+      try {
+        await store.incrementPromoUses?.(
+          discounts.promoRow.id,
+          discounts.promoRow.uses_count,
+        )
+      } catch (err) {
+        console.error(
+          '[orders] failed to increment promo uses_count (order kept):',
+          err,
+        )
+      }
+    }
+    if (discounts.referrerContactId && discounts.referralCode) {
+      try {
+        await store.recordReferral?.({
+          account_id: input.accountId,
+          referrer_contact_id: discounts.referrerContactId,
+          referred_contact_id: input.contactId,
+          referral_code: discounts.referralCode,
+          discount_rs: discounts.referralCutRs,
+        })
+      } catch (err) {
+        console.error(
+          '[orders] failed to record referral (order kept):',
+          err,
+        )
+      }
+    }
+
+    return { ...created, ...details }
   } catch (err) {
     console.error('[orders] order-confirm hook failed:', err)
     return null
@@ -192,15 +476,107 @@ export function createSupabaseOrdersWebhookStore(admin: any): OrdersWebhookStore
         .reverse()
     },
     async createOrder(orderInput) {
+      // Pre-074 database: the discount columns do not exist yet.
+      // Retry without them so auto-orders keep working until the
+      // migration is applied; the discount is then simply not
+      // recorded (the order itself is still priced correctly).
       const { data, error } = await admin
         .from('orders')
         .insert(orderInput)
         .select('*')
         .single()
-      if (error || !data) {
-        throw new Error(error?.message ?? 'order insert failed')
+      if (!error && data) return data as Order
+      if (error && isMissingColumnError(error)) {
+        const legacyInput = { ...orderInput }
+        delete legacyInput.discount_rs
+        delete legacyInput.discount_reason
+        delete legacyInput.promo_code
+        const retry = await admin
+          .from('orders')
+          .insert(legacyInput)
+          .select('*')
+          .single()
+        if (!retry.error && retry.data) return retry.data as Order
+        throw new Error(retry.error?.message ?? 'order insert failed')
       }
-      return data as Order
+      throw new Error(error?.message ?? 'order insert failed')
+    },
+    async getSalesSettings(accountId) {
+      return loadSalesSettings(admin, accountId)
+    },
+    async findActivePromoCode(accountId, code) {
+      const { data, error } = await admin
+        .from('promo_codes')
+        .select(
+          'id, discount_type, discount_value, expires_at, max_uses, uses_count',
+        )
+        .eq('account_id', accountId)
+        .eq('code', code)
+        .eq('is_active', true)
+        .maybeSingle()
+      if (error || !data) return null
+      if (
+        data.expires_at &&
+        new Date(data.expires_at).getTime() <= Date.now()
+      ) {
+        return null
+      }
+      if (
+        data.max_uses !== null &&
+        data.max_uses !== undefined &&
+        data.uses_count >= data.max_uses
+      ) {
+        return null
+      }
+      return data as {
+        id: string
+        discount_type: string
+        discount_value: number
+        uses_count: number
+      }
+    },
+    async incrementPromoUses(promoId, currentUses) {
+      const { error } = await admin
+        .from('promo_codes')
+        .update({ uses_count: currentUses + 1 })
+        .eq('id', promoId)
+      if (error) throw new Error(error.message)
+    },
+    async findContactByReferralCode(accountId, code) {
+      // The code is deterministic from a contact id, so the
+      // referrer is found by scanning this account's contacts
+      // (same approach as POST /api/orders).
+      const { data, error } = await admin
+        .from('contacts')
+        .select('id')
+        .eq('account_id', accountId)
+      if (error || !data) return null
+      return (
+        (data as { id: string }[]).find(
+          (c) => referralCodeForContact(c) === code,
+        ) ?? null
+      )
+    },
+    async countDeliveredOrders(accountId, contactId) {
+      const { count, error } = await admin
+        .from('orders')
+        .select('id', { count: 'exact', head: true })
+        .eq('account_id', accountId)
+        .eq('contact_id', contactId)
+        .eq('status', 'delivered')
+      if (error) return 0
+      return count ?? 0
+    },
+    async recordReferral(referralInput) {
+      const { error } = await admin.from('referrals').insert({
+        account_id: referralInput.account_id,
+        referrer_contact_id: referralInput.referrer_contact_id,
+        referred_contact_id: referralInput.referred_contact_id,
+        referral_code: referralInput.referral_code,
+        discount_rs: referralInput.discount_rs,
+        status: 'pending',
+      })
+      if (error) throw new Error(error.message)
     },
   }
 }

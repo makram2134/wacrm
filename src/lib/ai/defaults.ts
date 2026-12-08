@@ -70,13 +70,22 @@ export function buildSystemPrompt(args: {
    */
   priceList?: string
   /**
+   * Sales guidance section (see `buildSalesPromptSection` in
+   * `./sales-prompt`): the sales flow, the owner's discount floors,
+   * bundles, objections, FAQs and combos. Appended as its own part
+   * AFTER the price list and BEFORE the business context, so the
+   * verified prices are already in scope when the sales rules refer
+   * to them. Empty / absent → omitted, prompt unchanged.
+   */
+  salesSection?: string
+  /**
    * Language the customer wrote in (text messages only). Adds a
    * "reply in the same language" instruction. Ignored when
    * `replyInEnglish` is set — voice notes are always English.
    */
   replyLanguage?: CustomerLanguage
 }): string {
-  const { userPrompt, mode, knowledge, replyInEnglish, priceList, replyLanguage } = args
+  const { userPrompt, mode, knowledge, replyInEnglish, priceList, salesSection, replyLanguage } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -107,6 +116,10 @@ export function buildSystemPrompt(args: {
 
   if (priceList && priceList.trim()) {
     parts.push(priceList.trim())
+  }
+
+  if (salesSection && salesSection.trim()) {
+    parts.push(salesSection.trim())
   }
 
   if (userPrompt && userPrompt.trim()) {

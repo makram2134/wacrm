@@ -56,6 +56,8 @@ function fakeDb(over: Partial<FollowUpsDb> = {}): FollowUpsDb {
     getLatestFollowUp: vi.fn().mockResolvedValue(null),
     hasPendingFollowUp: vi.fn().mockResolvedValue(false),
     insertFollowUp: vi.fn().mockResolvedValue({ id: 'fu-new' }),
+    listAbandonedOrders: vi.fn().mockResolvedValue([]),
+    listRecentlyDelivered: vi.fn().mockResolvedValue([]),
     listDueFollowUps: vi.fn().mockResolvedValue([]),
     getFollowUp: vi.fn().mockResolvedValue(null),
     getConversationFlags: vi.fn().mockResolvedValue({
@@ -271,6 +273,70 @@ describe('processDueFollowUps', () => {
   it('skips when AI was turned off since scheduling', async () => {
     const db = dueDb({ getAiConfig: vi.fn().mockResolvedValue({ is_active: false, auto_reply_enabled: true }) })
     const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.skippedReasons.ai_off).toBe(1)
+    expect(sender).not.toHaveBeenCalled()
+  })
+
+  it('sends an upsell row with its prepared text even though an order exists', async () => {
+    const db = dueDb({
+      hasOrderDeal: vi.fn().mockResolvedValue(true),
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({
+          kind: 'upsell_after_delivery',
+          message_text: 'Shukriya! Aap ka TikTok 1000 Likes deliver ho gaya.',
+        }),
+      ]),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(1)
+    expect(out.skippedReasons.has_order).toBeUndefined()
+    expect(sender).toHaveBeenCalledWith(
+      expect.objectContaining({
+        text: 'Shukriya! Aap ka TikTok 1000 Likes deliver ho gaya.',
+      }),
+    )
+  })
+
+  it('sends an abandoned-order row with its prepared text even though an order exists', async () => {
+    const db = dueDb({
+      hasActiveOrder: vi.fn().mockResolvedValue(true),
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({
+          kind: 'abandoned_order',
+          message_text: 'Salam! Payment abhi pending hai.',
+        }),
+      ]),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(1)
+    expect(out.skippedReasons.has_order).toBeUndefined()
+    expect(sender).toHaveBeenCalledWith(
+      expect.objectContaining({ text: 'Salam! Payment abhi pending hai.' }),
+    )
+  })
+
+  it('still skips a sales row when the contact is blocked', async () => {
+    const db = dueDb({
+      getContact: vi.fn().mockResolvedValue({ is_blocked: true }),
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({ kind: 'abandoned_order', message_text: 'Salam! Payment pending.' }),
+      ]),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(0)
+    expect(out.skippedReasons.blocked).toBe(1)
+    expect(sender).not.toHaveBeenCalled()
+  })
+
+  it('still skips a sales row when AI is off', async () => {
+    const db = dueDb({
+      getAiConfig: vi.fn().mockResolvedValue({ is_active: false, auto_reply_enabled: true }),
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({ kind: 'upsell_after_delivery', message_text: 'Shukriya!' }),
+      ]),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(0)
     expect(out.skippedReasons.ai_off).toBe(1)
     expect(sender).not.toHaveBeenCalled()
   })

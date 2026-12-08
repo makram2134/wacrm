@@ -20,6 +20,7 @@ import type {
   FollowUpInsert,
   FollowUpRow,
   FollowUpsDb,
+  SalesOrderRow,
 } from './runner'
 
 const CONVERSATION_COLUMNS =
@@ -44,11 +45,73 @@ function toFollowUpRow(row: Record<string, unknown>): FollowUpRow {
     conversation_id: row.conversation_id as string,
     contact_id: row.contact_id as string,
     service_name: (row.service_name as string | null) ?? null,
+    kind: (row.kind as string | null) ?? null,
+    message_text: (row.message_text as string | null) ?? null,
     scheduled_for: row.scheduled_for as string,
     status: row.status as string,
     sent_at: (row.sent_at as string | null) ?? null,
     created_at: row.created_at as string,
   }
+}
+
+/** Orders-table row for the sales scheduler (runner.ts SalesOrderRow). */
+function toSalesOrderRow(row: Record<string, unknown>): SalesOrderRow | null {
+  // A follow-up needs a conversation to send into; orders without
+  // one (e.g. created from the dashboard) can't be recovered here.
+  if (typeof row.conversation_id !== 'string' || !row.conversation_id) return null
+  return {
+    id: row.id as string,
+    account_id: row.account_id as string,
+    contact_id: row.contact_id as string,
+    conversation_id: row.conversation_id,
+    service_name: row.service_name as string,
+    status: row.status as string,
+    payment_proof_message_id: (row.payment_proof_message_id as string | null) ?? null,
+    total_rs: Number(row.total_rs ?? 0),
+    created_at: row.created_at as string,
+  }
+}
+
+/**
+ * follow_ups column lists. Migration 074 adds `kind` /
+ * `message_text`; until it is applied, selecting them fails with
+ * PGRST204 (unknown column in the schema cache) — the fallback
+ * list keeps the existing price-question flow working.
+ */
+const FOLLOW_UP_COLUMNS =
+  'id, account_id, conversation_id, contact_id, service_name, kind, message_text, scheduled_for, status, sent_at, created_at'
+const FOLLOW_UP_COLUMNS_LEGACY =
+  'id, account_id, conversation_id, contact_id, service_name, scheduled_for, status, sent_at, created_at'
+
+type FollowUpQueryResult = {
+  data: unknown
+  error: { code?: string; message?: string } | null
+}
+
+/** True when a PostgREST error means "column does not exist yet". */
+function isMissingColumnError(error: { code?: string; message?: string } | null): boolean {
+  if (!error) return false
+  if (error.code === 'PGRST204' || error.code === '42703') return true
+  return (
+    typeof error.message === 'string' &&
+    error.message.includes('column') &&
+    (error.message.includes('Could not find') || error.message.includes('does not exist'))
+  )
+}
+
+/**
+ * Runs a follow_ups select with the migration-074 columns, falling
+ * back to the legacy column list when they don't exist yet.
+ */
+async function selectFollowUps(
+  run: (columns: string) => PromiseLike<FollowUpQueryResult>,
+): Promise<FollowUpQueryResult> {
+  const first = await run(FOLLOW_UP_COLUMNS)
+  if (!first.error || !isMissingColumnError(first.error)) return first
+  console.warn(
+    '[follow-ups] kind/message_text columns missing (migration 074 not applied yet); reading legacy columns',
+  )
+  return run(FOLLOW_UP_COLUMNS_LEGACY)
 }
 
 export class SupabaseFollowUpsDb implements FollowUpsDb {
@@ -155,13 +218,15 @@ export class SupabaseFollowUpsDb implements FollowUpsDb {
   }
 
   async getLatestFollowUp(conversationId: string): Promise<FollowUpRow | null> {
-    const { data, error } = await this.db
-      .from('follow_ups')
-      .select('id, account_id, conversation_id, contact_id, service_name, scheduled_for, status, sent_at, created_at')
-      .eq('conversation_id', conversationId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle()
+    const { data, error } = await selectFollowUps((columns) =>
+      this.db
+        .from('follow_ups')
+        .select(columns)
+        .eq('conversation_id', conversationId)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    )
     if (error || !data) return null
     return toFollowUpRow(data as Record<string, unknown>)
   }
@@ -179,17 +244,46 @@ export class SupabaseFollowUpsDb implements FollowUpsDb {
   }
 
   async insertFollowUp(row: FollowUpInsert): Promise<{ id: string } | null> {
+    const base = {
+      account_id: row.account_id,
+      conversation_id: row.conversation_id,
+      contact_id: row.contact_id,
+      service_name: row.service_name,
+      trigger_message_id: row.trigger_message_id,
+      scheduled_for: row.scheduled_for,
+      status: 'pending',
+    }
+    // Sales rows (migration 074) carry kind + message_text. When
+    // the columns don't exist yet the insert fails with PGRST204 —
+    // retry without them so the tick still schedules the reminder
+    // as a plain price_question row instead of failing outright.
+    if (row.kind !== undefined || row.message_text !== undefined) {
+      const first = await this.db
+        .from('follow_ups')
+        .insert({
+          ...base,
+          kind: row.kind ?? 'price_question',
+          message_text: row.message_text ?? null,
+        })
+        .select('id')
+        .single()
+      if (!first.error && first.data) return { id: (first.data as { id: string }).id }
+      if (first.error) {
+        // A unique-violation here is the partial index doing its job
+        // (another tick scheduled first) — not an error, no retry.
+        if ((first.error as { code?: string }).code === '23505') return null
+        if (!isMissingColumnError(first.error as { code?: string; message?: string })) {
+          return null
+        }
+        console.warn(
+          '[follow-ups] insert with kind/message_text failed (migration 074 not applied yet), retrying without:',
+          first.error.message,
+        )
+      }
+    }
     const { data, error } = await this.db
       .from('follow_ups')
-      .insert({
-        account_id: row.account_id,
-        conversation_id: row.conversation_id,
-        contact_id: row.contact_id,
-        service_name: row.service_name,
-        trigger_message_id: row.trigger_message_id,
-        scheduled_for: row.scheduled_for,
-        status: 'pending',
-      })
+      .insert(base)
       .select('id')
       .single()
     // A unique-violation here is the partial index doing its job
@@ -198,24 +292,61 @@ export class SupabaseFollowUpsDb implements FollowUpsDb {
     return { id: (data as { id: string }).id }
   }
 
-  async listDueFollowUps(nowIso: string, limit: number): Promise<FollowUpRow[]> {
+  async listAbandonedOrders(beforeIso: string, limit: number): Promise<SalesOrderRow[]> {
+    // Migration 069's `orders` table may not be applied yet. A query
+    // error (missing table) means "no abandoned orders" — never a crash.
     const { data, error } = await this.db
-      .from('follow_ups')
-      .select('id, account_id, conversation_id, contact_id, service_name, scheduled_for, status, sent_at, created_at')
-      .eq('status', 'pending')
-      .lte('scheduled_for', nowIso)
-      .order('scheduled_for', { ascending: true })
+      .from('orders')
+      .select('id, account_id, contact_id, conversation_id, service_name, status, payment_proof_message_id, total_rs, created_at')
+      .eq('status', 'order_placed')
+      .is('payment_proof_message_id', null)
+      .lt('created_at', beforeIso)
+      .order('created_at', { ascending: true })
       .limit(limit)
+    if (error || !data) {
+      if (error) console.warn('[follow-ups] listAbandonedOrders failed, treating as none:', error.message)
+      return []
+    }
+    return (data as Record<string, unknown>[])
+      .map(toSalesOrderRow)
+      .filter((row): row is SalesOrderRow => row !== null)
+  }
+
+  async listRecentlyDelivered(sinceIso: string, limit: number): Promise<SalesOrderRow[]> {
+    const { data, error } = await this.db
+      .from('orders')
+      .select('id, account_id, contact_id, conversation_id, service_name, status, payment_proof_message_id, total_rs, created_at')
+      .eq('status', 'delivered')
+      .gte('updated_at', sinceIso)
+      .order('updated_at', { ascending: false })
+      .limit(limit)
+    if (error || !data) {
+      if (error) console.warn('[follow-ups] listRecentlyDelivered failed, treating as none:', error.message)
+      return []
+    }
+    return (data as Record<string, unknown>[])
+      .map(toSalesOrderRow)
+      .filter((row): row is SalesOrderRow => row !== null)
+  }
+
+  async listDueFollowUps(nowIso: string, limit: number): Promise<FollowUpRow[]> {
+    const { data, error } = await selectFollowUps((columns) =>
+      this.db
+        .from('follow_ups')
+        .select(columns)
+        .eq('status', 'pending')
+        .lte('scheduled_for', nowIso)
+        .order('scheduled_for', { ascending: true })
+        .limit(limit),
+    )
     if (error || !data) return []
     return (data as Record<string, unknown>[]).map(toFollowUpRow)
   }
 
   async getFollowUp(id: string): Promise<FollowUpRow | null> {
-    const { data, error } = await this.db
-      .from('follow_ups')
-      .select('id, account_id, conversation_id, contact_id, service_name, scheduled_for, status, sent_at, created_at')
-      .eq('id', id)
-      .maybeSingle()
+    const { data, error } = await selectFollowUps((columns) =>
+      this.db.from('follow_ups').select(columns).eq('id', id).maybeSingle(),
+    )
     if (error || !data) return null
     return toFollowUpRow(data as Record<string, unknown>)
   }

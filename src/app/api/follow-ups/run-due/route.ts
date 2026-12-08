@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { engineSendText } from '@/lib/flows/meta-send'
 import { createFollowUpsDb } from '@/lib/follow-ups/supabase-adapter'
 import { runFollowUps } from '@/lib/follow-ups/runner'
+import { scheduleSalesFollowUps } from '@/lib/sales/recovery'
 import { getStorePrices } from '@/lib/store-prices'
 
 /**
@@ -22,6 +23,9 @@ import { getStorePrices } from '@/lib/store-prices'
  * hello_world template is approved and it is useless as a reminder,
  * so `queued` is the expected common outcome until the owner
  * approves a follow-up template. Budgeted (50 per phase per tick).
+ * Sales follow-ups (abandoned orders + post-delivery upsells,
+ * src/lib/sales/recovery.ts) are scheduled after (a)+(b) and sent
+ * by a later tick's (b) — same sender, same window rules.
  */
 export async function GET(request: Request) {
   const expected = process.env.AUTOMATION_CRON_SECRET
@@ -45,7 +49,24 @@ export async function GET(request: Request) {
       entries,
       (args) => engineSendText(args),
     )
-    return NextResponse.json(summary)
+    // Sales follow-ups ride the same tick, after the price-question
+    // phases: abandoned orders + post-delivery upsells are
+    // SCHEDULED here; they are SENT by the next tick's
+    // processDueFollowUps (same sender, same window rules). A
+    // sales-scheduling failure must never fail the whole tick —
+    // the price-question summary above already ran.
+    let sales = { abandonedScheduled: 0, upsellScheduled: 0 }
+    try {
+      sales = await scheduleSalesFollowUps(createFollowUpsDb(), entries)
+    } catch (err) {
+      console.error('[follow-ups run-due] sales scheduling failed (continuing):', err)
+    }
+    return NextResponse.json({
+      ...summary,
+      salesScheduled: sales.abandonedScheduled + sales.upsellScheduled,
+      abandonedScheduled: sales.abandonedScheduled,
+      upsellScheduled: sales.upsellScheduled,
+    })
   } catch (err) {
     console.error('[follow-ups run-due] error:', err)
     return NextResponse.json(

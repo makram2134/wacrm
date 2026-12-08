@@ -3,6 +3,7 @@ import { FALLBACK_PRICES } from '../store-prices'
 import {
   computeTotal,
   findVerifiedService,
+  resolveDiscountedPricing,
   resolveOrderPricing,
 } from './pricing'
 
@@ -93,5 +94,48 @@ describe('resolveOrderPricing', () => {
         }),
       ).toEqual({ error: 'invalid_quantity' })
     }
+  })
+})
+
+describe('resolveDiscountedPricing', () => {
+  it('resolves verified pricing first, then applies discounts', () => {
+    const resolved = resolveDiscountedPricing(
+      FALLBACK_PRICES,
+      { service_name: 'TikTok 1000 Likes', quantity: 2 },
+      { promo: { type: 'percent', value: 10 }, loyaltyPct: 5 },
+    )
+    // 300 -> 270 (promo) -> 256.5 (loyalty)
+    expect(resolved).toMatchObject({
+      serviceName: 'TikTok 1000 Likes',
+      totalRs: 300,
+      discountRs: 43.5,
+      totalAfterDiscountRs: 256.5,
+    })
+    if (!('error' in resolved)) {
+      expect(resolved.discountReason).toContain('Promo')
+      expect(resolved.discountReason).toContain('Loyalty')
+    }
+  })
+
+  it('returns no discount when none is given', () => {
+    const resolved = resolveDiscountedPricing(FALLBACK_PRICES, {
+      service_name: 'Canva Pro (1 Month)',
+    })
+    expect(resolved).toMatchObject({
+      totalRs: 299,
+      discountRs: 0,
+      discountReason: null,
+      totalAfterDiscountRs: 299,
+    })
+  })
+
+  it('still rejects an unknown service before any discount math', () => {
+    expect(
+      resolveDiscountedPricing(
+        FALLBACK_PRICES,
+        { service_name: 'Netflix Premium' },
+        { promo: { type: 'percent', value: 50 } },
+      ),
+    ).toEqual({ error: 'unknown_service' })
   })
 })

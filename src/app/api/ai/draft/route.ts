@@ -6,6 +6,9 @@ import { buildConversationContext } from '@/lib/ai/context'
 import { retrieveKnowledge } from '@/lib/ai/knowledge'
 import { generateReply } from '@/lib/ai/generate'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
+import { loadSalesKnowledge, withCombosForMessage } from '@/lib/ai/sales-knowledge'
+import { buildSalesPromptSection } from '@/lib/ai/sales-prompt'
+import { FALLBACK_PRICES, getStorePrices } from '@/lib/store-prices'
 import { latestUserMessage } from '@/lib/ai/query'
 import { maybeTranscribeLatestVoiceNote } from '@/lib/ai/draft-context'
 import { logAiUsage } from '@/lib/ai/usage'
@@ -128,6 +131,24 @@ export async function POST(request: Request) {
       // A transcribed voice note is answered in English, per the
       // owner's rule — same as auto-reply.
       replyInEnglish: voiceNote === 'transcribed',
+      // Sales guidance (Phase 1) — same fail-open load as auto-reply:
+      // an empty result builds '' (no section), i.e. today's behaviour.
+      // Combos are derived for the service the customer is asking
+      // about, from the verified price list (fail-open to the baked-in
+      // list when the store is unreachable).
+      salesSection: buildSalesPromptSection(
+        withCombosForMessage(
+          await loadSalesKnowledge(supabase, accountId).catch(() => ({
+            settings: null,
+            bundles: [],
+            objections: [],
+            faqs: [],
+            combos: [],
+          })),
+          await getStorePrices().catch(() => FALLBACK_PRICES),
+          latestUserMessage(messages),
+        ),
+      ),
     })
 
     const { text, usage } = await generateReply({ config, systemPrompt, messages })
