@@ -82,7 +82,12 @@ export function InteractiveBuilder({
 
   const switchKind = (kind: "buttons" | "list") => {
     if (kind === value.kind) return;
-    const shared = { body: value.body, header: value.header, footer: value.footer };
+    const shared = {
+      body: value.body,
+      header: value.header,
+      header_image_url: value.header_image_url,
+      footer: value.footer,
+    };
     onChange(
       kind === "buttons"
         ? { ...blankButtonsPayload(), ...shared }
@@ -149,6 +154,20 @@ export function InteractiveBuilder({
               />
             </Field>
           </div>
+
+          {/* Header image — when set it replaces the text header on
+              WhatsApp (one header per message), so the poster rides on
+              the same message as the body + buttons. */}
+          <Field label={t("headerImageUrl")}>
+            <Input
+              value={value.header_image_url ?? ""}
+              onChange={(e) =>
+                setField({ header_image_url: e.target.value || undefined })
+              }
+              placeholder={t("headerImageUrlPlaceholder")}
+              className="bg-muted text-foreground"
+            />
+          </Field>
 
           {value.kind === "buttons" ? (
             <ButtonsEditor value={value} onChange={onChange} advanced={advanced} />

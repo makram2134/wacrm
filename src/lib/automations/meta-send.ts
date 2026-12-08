@@ -95,6 +95,7 @@ export async function engineSendInteractive(
       ...common,
       bodyText: payload.body,
       headerText: payload.header,
+      headerImageUrl: payload.header_image_url,
       footerText: payload.footer,
       buttons: payload.buttons,
     })
@@ -104,6 +105,7 @@ export async function engineSendInteractive(
     bodyText: payload.body,
     buttonLabel: payload.button_label,
     headerText: payload.header,
+    headerImageUrl: payload.header_image_url,
     footerText: payload.footer,
     sections: payload.sections,
   })

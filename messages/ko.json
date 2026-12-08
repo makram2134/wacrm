@@ -2480,7 +2480,9 @@
     "rowDescriptionPlaceholder": "설명 (선택)",
     "addRow": "행 추가",
     "addSection": "섹션 추가",
-    "defaultListButton": "메뉴"
+    "defaultListButton": "메뉴",
+    "headerImageUrl": "헤더 이미지 URL",
+    "headerImageUrlPlaceholder": "https://…/poster.jpg — 텍스트 헤더를 대체합니다"
   },
   "DashboardShell": {
     "loading": "불러오는 중..."

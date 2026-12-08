@@ -954,6 +954,13 @@ export interface SendInteractiveButtonsArgs {
   bodyText: string
   /** Optional plain-text header (≤ 60 chars). */
   headerText?: string
+  /**
+   * Optional header IMAGE (public URL Meta fetches). When set it replaces
+   * the text header — an interactive message has exactly one header.
+   * This is how a service poster rides on the same message as the body
+   * + buttons instead of arriving as a separate image message.
+   */
+  headerImageUrl?: string
   /** Optional grey footer line under the buttons (≤ 60 chars). */
   footerText?: string
   /** 1–3 buttons. Validated against Meta's limits before sending. */
@@ -975,7 +982,7 @@ export async function sendInteractiveButtons(
 ): Promise<MetaSendResult> {
   const {
     phoneNumberId, accessToken, to,
-    bodyText, headerText, footerText, buttons, contextMessageId,
+    bodyText, headerText, headerImageUrl, footerText, buttons, contextMessageId,
   } = args
   validateInteractiveBody(bodyText)
   validateInteractiveHeaderFooter(headerText, footerText)
@@ -1012,7 +1019,11 @@ export async function sendInteractiveButtons(
       })),
     },
   }
-  if (headerText) interactive.header = { type: 'text', text: headerText }
+  if (headerImageUrl) {
+    interactive.header = { type: 'image', image: { link: headerImageUrl } }
+  } else if (headerText) {
+    interactive.header = { type: 'text', text: headerText }
+  }
   if (footerText) interactive.footer = { text: footerText }
 
   const body: Record<string, unknown> = {
@@ -1062,6 +1073,8 @@ export interface SendInteractiveListArgs {
   /** Label of the tap-to-expand button on the message bubble. */
   buttonLabel: string
   headerText?: string
+  /** Optional header IMAGE (public URL). Replaces the text header when set. */
+  headerImageUrl?: string
   footerText?: string
   /**
    * 1–10 rows TOTAL across all sections. Meta caps the *total*, not
@@ -1082,7 +1095,7 @@ export async function sendInteractiveList(
 ): Promise<MetaSendResult> {
   const {
     phoneNumberId, accessToken, to,
-    bodyText, buttonLabel, headerText, footerText, sections, contextMessageId,
+    bodyText, buttonLabel, headerText, headerImageUrl, footerText, sections, contextMessageId,
   } = args
   validateInteractiveBody(bodyText)
   validateInteractiveHeaderFooter(headerText, footerText)
@@ -1143,7 +1156,11 @@ export async function sendInteractiveList(
       })),
     },
   }
-  if (headerText) interactive.header = { type: 'text', text: headerText }
+  if (headerImageUrl) {
+    interactive.header = { type: 'image', image: { link: headerImageUrl } }
+  } else if (headerText) {
+    interactive.header = { type: 'text', text: headerText }
+  }
   if (footerText) interactive.footer = { text: footerText }
 
   const body: Record<string, unknown> = {

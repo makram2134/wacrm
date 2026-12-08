@@ -2480,7 +2480,9 @@
     "rowDescriptionPlaceholder": "Descrição (opcional)",
     "addRow": "Adicionar linha",
     "addSection": "Adicionar seção",
-    "defaultListButton": "Menu"
+    "defaultListButton": "Menu",
+    "headerImageUrl": "URL da imagem de cabeçalho",
+    "headerImageUrlPlaceholder": "https://…/poster.jpg — substitui o cabeçalho de texto"
   },
   "DashboardShell": {
     "loading": "Carregando..."

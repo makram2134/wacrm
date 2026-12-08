@@ -139,6 +139,37 @@ describe("sendInteractiveButtons — validation", () => {
       },
     });
   });
+  it("sends an image header when headerImageUrl is set (replaces the text header)", async () => {
+    let captured: { body: unknown } | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured = { body: JSON.parse(String(init.body)) };
+        return new Response(
+          JSON.stringify({ messages: [{ id: "wamid.PASS" }] }),
+          { status: 200 },
+        );
+      }),
+    );
+
+    const result = await sendInteractiveButtons({
+      ...BASE_ARGS,
+      headerText: "AH Vision",
+      headerImageUrl: "https://example.com/tiktok-poster.jpg",
+      buttons: [{ id: "yes", title: "Yes" }],
+    });
+
+    expect(result).toEqual({ messageId: "wamid.PASS" });
+    expect(captured).not.toBeNull();
+    expect(
+      (captured!.body as Record<string, unknown>).interactive,
+    ).toMatchObject({
+      header: {
+        type: "image",
+        image: { link: "https://example.com/tiktok-poster.jpg" },
+      },
+    });
+  });
 });
 
 describe("sendInteractiveList — validation", () => {

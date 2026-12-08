@@ -36,6 +36,14 @@ export interface InteractiveButtonsPayload {
   body: string
   /** Optional plain-text header (≤ 60 chars). */
   header?: string
+  /**
+   * Optional header IMAGE (public URL Meta fetches at send time).
+   * When set, the image header replaces the text `header` — an
+   * interactive message has exactly one header, and the image wins.
+   * This is how a service poster rides on the same message as the
+   * prices + buttons instead of arriving as a separate image message.
+   */
+  header_image_url?: string
   /** Optional grey footer line (≤ 60 chars). */
   footer?: string
   /** 1–3 buttons. */
@@ -61,6 +69,8 @@ export interface InteractiveListPayload {
   kind: 'list'
   body: string
   header?: string
+  /** Optional header IMAGE (public URL). Replaces the text `header` when set — see InteractiveButtonsPayload. */
+  header_image_url?: string
   footer?: string
   /** Label of the tap-to-expand button on the message bubble (≤ 20 chars). */
   button_label: string
@@ -127,6 +137,17 @@ export function validateInteractivePayload(
   }
   const hf = validateHeaderFooter(p.header, p.footer)
   if (!hf.ok) return hf
+
+  if (p.header_image_url !== undefined && p.header_image_url !== '') {
+    try {
+      const u = new URL(String(p.header_image_url))
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+        return fail('Header image URL must be a valid http(s) URL.')
+      }
+    } catch {
+      return fail('Header image URL must be a valid http(s) URL.')
+    }
+  }
 
   if (p.kind === 'buttons') {
     const buttons = (p as InteractiveButtonsPayload).buttons

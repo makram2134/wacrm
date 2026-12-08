@@ -36,6 +36,24 @@ describe('validateInteractivePayload — buttons', () => {
     expect(validateInteractivePayload(validButtons)).toEqual({ ok: true })
   })
 
+  it('accepts a header image URL and rejects a non-http(s) one', () => {
+    expect(
+      validateInteractivePayload({
+        ...validButtons,
+        header_image_url: 'https://example.com/poster.jpg',
+      }),
+    ).toEqual({ ok: true })
+    expect(
+      validateInteractivePayload({
+        ...validButtons,
+        header_image_url: 'ftp://example.com/poster.jpg',
+      }).ok,
+    ).toBe(false)
+    expect(
+      validateInteractivePayload({ ...validButtons, header_image_url: 'not a url' }).ok,
+    ).toBe(false)
+  })
+
   it('rejects a missing/empty payload', () => {
     expect(validateInteractivePayload(undefined).ok).toBe(false)
     expect(validateInteractivePayload(null).ok).toBe(false)

@@ -2480,7 +2480,9 @@
     "rowDescriptionPlaceholder": "Description (optional)",
     "addRow": "Add row",
     "addSection": "Add section",
-    "defaultListButton": "Menu"
+    "defaultListButton": "Menu",
+    "headerImageUrl": "Header image URL",
+    "headerImageUrlPlaceholder": "https://…/poster.jpg — replaces the text header"
   },
   "DashboardShell": {
     "loading": "Loading..."

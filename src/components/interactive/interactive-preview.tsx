@@ -45,11 +45,21 @@ export function InteractivePreview({
       )}
     >
       <div className="px-3 py-2">
-        {payload.header ? (
-          <p className="mb-1 break-words text-sm font-semibold">
-            {payload.header}
-          </p>
-        ) : null}
+        {payload.header_image_url ? (
+        // Header image replaces the text header on WhatsApp — an
+        // interactive message has exactly one header. Show the image
+        // full-bleed at the top of the card, like the phone does.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={payload.header_image_url}
+          alt=""
+          className="-mx-3 -mt-2 mb-2 block w-[calc(100%+24px)] max-w-none"
+        />
+      ) : payload.header ? (
+        <p className="mb-1 break-words text-sm font-semibold">
+          {payload.header}
+        </p>
+      ) : null}
         <p className="whitespace-pre-wrap break-words text-sm">
           {payload.body || (
             <span className="text-muted-foreground">{bodyLabel}</span>
