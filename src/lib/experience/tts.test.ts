@@ -1,12 +1,94 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import {
   getTtsStatus,
   resolveTtsSynthesis,
+  resolveTtsVoice,
   validateTtsText,
+  DEFAULT_TTS_VOICE,
   TTS_MAX_CHARS,
   TTS_NOT_CONFIGURED_CODE,
   TTS_PROVIDER_NOT_SUPPORTED_CODE,
+  TTS_AI_UNAVAILABLE_CODE,
+  TTS_PROVIDER_ERROR_CODE,
+  TTS_EMPTY_AUDIO_CODE,
+  TTS_UPLOAD_FAILED_CODE,
+  type TtsStorage,
+  type VoiceSettingsRow,
 } from './tts'
+
+const GEMINI_SETTINGS: VoiceSettingsRow = {
+  tts_enabled: true,
+  tts_provider: 'gemini',
+  voice_clone_status: 'none',
+  clone_sample_url: null,
+}
+
+function fakeStorage(): {
+  storage: TtsStorage
+  uploads: { path: string; ogg: Buffer }[]
+} {
+  const uploads: { path: string; ogg: Buffer }[] = []
+  return {
+    uploads,
+    storage: {
+      async uploadOgg(path: string, ogg: Buffer) {
+        uploads.push({ path, ogg })
+        return { error: null }
+      },
+      publicUrl(path: string) {
+        return `https://example.supabase.co/storage/v1/object/public/chat-media/${path}`
+      },
+    },
+  }
+}
+
+/** 1 frame (20 ms) of 24 kHz sine PCM, base64-encoded like Gemini. */
+function pcmBase64(samples = 480): string {
+  const pcm = Buffer.alloc(samples * 2)
+  for (let i = 0; i < samples; i++) {
+    pcm.writeInt16LE(
+      Math.round(12000 * Math.sin((i * 2 * Math.PI * 440) / 24000)),
+      i * 2,
+    )
+  }
+  return pcm.toString('base64')
+}
+
+function geminiOkFetch(capture?: { body?: unknown }) {
+  return vi.fn(async (_url: string, init: { body?: string }) => {
+    if (capture) capture.body = JSON.parse(init.body ?? '{}')
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        candidates: [
+          { content: { parts: [{ inlineData: { data: pcmBase64() } }] } },
+        ],
+      }),
+    } as unknown as Response
+  })
+}
+
+describe('resolveTtsVoice', () => {
+  it('defaults to the male voice Fenrir', () => {
+    expect(resolveTtsVoice(null)).toBe(DEFAULT_TTS_VOICE)
+    expect(DEFAULT_TTS_VOICE).toBe('Fenrir')
+    expect(resolveTtsVoice(GEMINI_SETTINGS)).toBe('Fenrir')
+  })
+
+  it('uses a saved voice name', () => {
+    expect(resolveTtsVoice({ ...GEMINI_SETTINGS, voice: 'Charon' })).toBe(
+      'Charon',
+    )
+  })
+
+  it('falls back to Fenrir for an implausible saved voice', () => {
+    expect(resolveTtsVoice({ ...GEMINI_SETTINGS, voice: '  ' })).toBe('Fenrir')
+    expect(
+      resolveTtsVoice({ ...GEMINI_SETTINGS, voice: 'not a voice!' }),
+    ).toBe('Fenrir')
+  })
+})
 
 describe('getTtsStatus', () => {
   it('reports not configured when there are no settings', () => {
@@ -18,7 +100,7 @@ describe('getTtsStatus', () => {
   it('reports not configured when the toggle is off', () => {
     const status = getTtsStatus({
       tts_enabled: false,
-      tts_provider: 'elevenlabs',
+      tts_provider: 'gemini',
       voice_clone_status: 'none',
       clone_sample_url: null,
     })
@@ -47,6 +129,21 @@ describe('getTtsStatus', () => {
     expect(status.configured).toBe(false)
     expect(status.code).toBe(TTS_PROVIDER_NOT_SUPPORTED_CODE)
   })
+
+  it('reports configured for gemini with the male default voice', () => {
+    const status = getTtsStatus(GEMINI_SETTINGS)
+    expect(status.configured).toBe(true)
+    expect(status.provider).toBe('gemini')
+    expect(status.voice).toBe('Fenrir')
+    expect(status.code).toBeNull()
+    expect(status.message).toContain('Fenrir')
+  })
+
+  it('reports the saved voice when one is set', () => {
+    const status = getTtsStatus({ ...GEMINI_SETTINGS, voice: 'Charon' })
+    expect(status.configured).toBe(true)
+    expect(status.voice).toBe('Charon')
+  })
 })
 
 describe('validateTtsText', () => {
@@ -74,11 +171,22 @@ describe('validateTtsText', () => {
 })
 
 describe('resolveTtsSynthesis', () => {
-  it('never fabricates audio — always not-configured today', async () => {
-    const result = await resolveTtsSynthesis(
-      { tts_enabled: true, tts_provider: 'elevenlabs', voice_clone_status: 'none', clone_sample_url: null },
-      'Hello',
-    )
+  const accountId = '11111111-2222-3333-4444-555555555555'
+  const aiConfig = { apiKey: 'test-key', baseUrl: null }
+
+  it('never fabricates audio for an unwired provider', async () => {
+    const result = await resolveTtsSynthesis({
+      settings: {
+        tts_enabled: true,
+        tts_provider: 'elevenlabs',
+        voice_clone_status: 'none',
+        clone_sample_url: null,
+      },
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+    })
     expect(result.ok).toBe(false)
     if (!result.ok) {
       expect(result.code).toBe(TTS_PROVIDER_NOT_SUPPORTED_CODE)
@@ -87,8 +195,150 @@ describe('resolveTtsSynthesis', () => {
   })
 
   it('returns tts_not_configured with no settings at all', async () => {
-    const result = await resolveTtsSynthesis(null, 'Hello')
+    const result = await resolveTtsSynthesis({
+      settings: null,
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+    })
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.code).toBe(TTS_NOT_CONFIGURED_CODE)
+  })
+
+  it('returns tts_ai_unavailable when the AI key is missing', async () => {
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      aiConfig: null,
+      storage: fakeStorage().storage,
+      accountId,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe(TTS_AI_UNAVAILABLE_CODE)
+  })
+
+  it('synthesises with the male voice and uploads real Ogg/Opus', async () => {
+    const { storage, uploads } = fakeStorage()
+    const capture: { body?: unknown } = {}
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Assalam-o-Alaikum!',
+      aiConfig,
+      storage,
+      accountId,
+      fetchImpl: geminiOkFetch(capture) as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    if (result.ok) {
+      expect(result.audioUrl).toContain('chat-media')
+      expect(result.storagePath).toMatch(
+        new RegExp(`^account-${accountId}/\\d+-tts-voice\\.ogg$`),
+      )
+    }
+    // The Gemini request asked for the male voice Fenrir.
+    const body = capture.body as {
+      generationConfig?: {
+        speechConfig?: {
+          voiceConfig?: { prebuiltVoiceConfig?: { voiceName?: string } }
+        }
+      }
+    }
+    expect(
+      body.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig
+        ?.voiceName,
+    ).toBe('Fenrir')
+    // The uploaded bytes are a real Ogg Opus file, not the raw PCM.
+    expect(uploads).toHaveLength(1)
+    expect(uploads[0].ogg.subarray(0, 4).toString('ascii')).toBe('OggS')
+    expect(uploads[0].ogg.includes(Buffer.from('OpusHead'))).toBe(true)
+  })
+
+  it('sends the saved voice when one is set', async () => {
+    const capture: { body?: unknown } = {}
+    const result = await resolveTtsSynthesis({
+      settings: { ...GEMINI_SETTINGS, voice: 'Charon' },
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+      fetchImpl: geminiOkFetch(capture) as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    const body = capture.body as {
+      generationConfig?: {
+        speechConfig?: {
+          voiceConfig?: { prebuiltVoiceConfig?: { voiceName?: string } }
+        }
+      }
+    }
+    expect(
+      body.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig
+        ?.voiceName,
+    ).toBe('Charon')
+  })
+
+  it('returns tts_provider_error when Gemini fails', async () => {
+    const failingFetch = vi.fn(async () => {
+      return {
+        ok: false,
+        status: 400,
+        text: async () => 'model not found',
+      } as unknown as Response
+    })
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+      fetchImpl: failingFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.code).toBe(TTS_PROVIDER_ERROR_CODE)
+      expect(result.message).toContain('400')
+    }
+  })
+
+  it('returns tts_empty_audio when Gemini returns no audio', async () => {
+    const emptyFetch = vi.fn(async () => {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [] }),
+      } as unknown as Response
+    })
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+      fetchImpl: emptyFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe(TTS_EMPTY_AUDIO_CODE)
+  })
+
+  it('returns tts_upload_failed when the bucket upload fails', async () => {
+    const failingStorage: TtsStorage = {
+      async uploadOgg() {
+        return { error: new Error('row-level security') }
+      },
+      publicUrl(path: string) {
+        return `https://example.invalid/${path}`
+      },
+    }
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      aiConfig,
+      storage: failingStorage,
+      accountId,
+      fetchImpl: geminiOkFetch() as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe(TTS_UPLOAD_FAILED_CODE)
   })
 })

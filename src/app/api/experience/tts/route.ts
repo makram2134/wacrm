@@ -1,10 +1,16 @@
 import { NextResponse } from 'next/server';
+import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { isMissingTableError } from '@/lib/sales/db';
+import { loadAiConfig } from '@/lib/ai/config';
 import {
   getTtsStatus,
   resolveTtsSynthesis,
   validateTtsText,
+  TTS_AI_UNAVAILABLE_CODE,
+  TTS_AI_UNAVAILABLE_MESSAGE,
+  type TtsStorage,
+  type VoiceSettingsRow,
 } from '@/lib/experience/tts';
 
 /**
@@ -13,35 +19,75 @@ import {
  * configured", never a 500.
  *
  * POST /api/experience/tts — synthesise a typed reply to a voice
- * note. Body: { text, conversation_id? }.
+ * note with the male Gemini voice (Fenrir by default, override in
+ * voice_settings.voice). Body: { text, conversation_id? }.
  *
- * HONEST LIMIT: no TTS provider is configured in this
- * environment, so this always answers 503 `tts_not_configured`
- * (or `tts_provider_not_supported` when a provider name is saved
- * but unwired). It NEVER returns fake audio and never sends a
- * silent/placeholder voice note. When a provider is wired into
- * src/lib/experience/tts.ts, a success returns
- * { audio_url, storage_path } and the composer sends it via the
- * existing voice:true media send.
+ * The synthesis uses the SAME Gemini key the AI chat already uses
+ * (loaded via loadAiConfig — no new credential), converts the
+ * returned PCM to Ogg/Opus in pure JS, and uploads it to the
+ * chat-media bucket. A success returns { audio_url, storage_path }
+ * and the composer sends it via the existing voice:true media
+ * send. Every failure is a 503 with a machine code — it NEVER
+ * returns fake audio and never sends a silent/placeholder voice
+ * note.
  */
+
+const VOICE_SETTINGS_COLUMNS =
+  'tts_enabled, tts_provider, voice_clone_status, clone_sample_url, voice';
+const VOICE_SETTINGS_COLUMNS_LEGACY =
+  'tts_enabled, tts_provider, voice_clone_status, clone_sample_url';
+
+/** PostgREST "column not in schema cache" — the voice column (migration
+ *  079) is not applied yet. */
+function isMissingColumnError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const err = error as { code?: unknown; message?: unknown };
+  if (err.code === 'PGRST204') return true;
+  return (
+    typeof err.message === 'string' &&
+    err.message.includes("Could not find the 'voice' column")
+  );
+}
+
+/**
+ * Read the account's voice_settings row. Returns null when the table
+ * or the row is missing; tolerates the `voice` column not existing
+ * yet (migration 079 pending) by re-reading without it — the code
+ * default voice (Fenrir) applies until then.
+ */
+async function loadVoiceSettings(
+  supabase: SupabaseClient,
+  accountId: string,
+): Promise<VoiceSettingsRow | null> {
+  const { data, error } = await supabase
+    .from('voice_settings')
+    .select(VOICE_SETTINGS_COLUMNS)
+    .eq('account_id', accountId)
+    .maybeSingle();
+
+  if (!error) return (data ?? null) as VoiceSettingsRow | null;
+  if (isMissingTableError(error)) return null;
+  if (isMissingColumnError(error)) {
+    const legacy = await supabase
+      .from('voice_settings')
+      .select(VOICE_SETTINGS_COLUMNS_LEGACY)
+      .eq('account_id', accountId)
+      .maybeSingle();
+    if (legacy.error) {
+      if (isMissingTableError(legacy.error)) return null;
+      throw legacy.error;
+    }
+    return (legacy.data ?? null) as VoiceSettingsRow | null;
+  }
+  throw error;
+}
+
 export async function GET() {
   try {
     const { supabase, accountId } = await requireRole('agent');
 
-    const { data, error } = await supabase
-      .from('voice_settings')
-      .select('tts_enabled, tts_provider, voice_clone_status, clone_sample_url')
-      .eq('account_id', accountId)
-      .maybeSingle();
-
-    if (error) {
-      if (isMissingTableError(error)) {
-        return NextResponse.json(getTtsStatus(null));
-      }
-      return NextResponse.json({ error: error.message }, { status: 500 });
-    }
-
-    return NextResponse.json(getTtsStatus(data ?? null));
+    const settings = await loadVoiceSettings(supabase, accountId);
+    return NextResponse.json(getTtsStatus(settings));
   } catch (error) {
     return toErrorResponse(error);
   }
@@ -64,27 +110,60 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: validated.error }, { status: 400 });
     }
 
-    const { data, error } = await supabase
-      .from('voice_settings')
-      .select('tts_enabled, tts_provider, voice_clone_status, clone_sample_url')
-      .eq('account_id', accountId)
-      .maybeSingle();
-
-    if (error) {
-      if (isMissingTableError(error)) {
-        return NextResponse.json(
-          {
-            error:
-              'Text-to-speech is not configured — no TTS provider is set up for this account.',
-            code: 'tts_not_configured',
-          },
-          { status: 503 },
-        );
-      }
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    const settings = await loadVoiceSettings(supabase, accountId);
+    if (settings === null) {
+      // No voice_settings row at all (migration 077 not applied, or
+      // the account never saved one): same honest answer as before.
+      const status = getTtsStatus(null);
+      return NextResponse.json(
+        { error: status.message, code: status.code },
+        { status: 503 },
+      );
     }
 
-    const result = await resolveTtsSynthesis(data ?? null, validated.text);
+    // TTS rides on the account's Gemini key only — the assistant's
+    // on/off switch governs replies, not the agent's own voice-note
+    // sending, so the key is loaded without requiring it active.
+    // A decrypt failure reads as "unavailable", never a 500 and
+    // never any key material in the response.
+    let aiConfig: { apiKey: string; baseUrl?: string | null } | null = null;
+    try {
+      const loaded = await loadAiConfig(supabase, accountId, {
+        requireActive: false,
+      });
+      aiConfig = loaded
+        ? { apiKey: loaded.apiKey, baseUrl: loaded.baseUrl }
+        : null;
+    } catch {
+      aiConfig = null;
+    }
+    if (!aiConfig) {
+      return NextResponse.json(
+        { error: TTS_AI_UNAVAILABLE_MESSAGE, code: TTS_AI_UNAVAILABLE_CODE },
+        { status: 503 },
+      );
+    }
+
+    const storage: TtsStorage = {
+      async uploadOgg(path, ogg) {
+        const { error } = await supabase.storage
+          .from('chat-media')
+          .upload(path, ogg, { contentType: 'audio/ogg', upsert: false });
+        return { error: error ? new Error(error.message) : null };
+      },
+      publicUrl(path) {
+        return supabase.storage.from('chat-media').getPublicUrl(path).data
+          .publicUrl;
+      },
+    };
+
+    const result = await resolveTtsSynthesis({
+      settings,
+      text: validated.text,
+      aiConfig,
+      storage,
+      accountId,
+    });
     if (!result.ok) {
       return NextResponse.json(
         { error: result.message, code: result.code },
