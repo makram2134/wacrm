@@ -995,11 +995,13 @@ async function processMessage(
     }).catch((err) => console.error('[automations] dispatch failed:', err))
   }
 
-  // AI auto-reply. Runs only for plain-text inbound the deterministic
-  // flow runner did NOT consume (flows win over the LLM), and only when
-  // the account has enabled it. Awaited inside `after()` (same reason as
-  // the webhook dispatch below); `dispatchInboundToAiReply` owns its
-  // eligibility gates + try/catch and never throws.
+  // AI auto-reply. Runs for plain-text inbound — and for voice notes
+  // (audio), which the AI layer transcribes with Gemini and answers in
+  // English — that the deterministic flow runner did NOT consume (flows
+  // win over the LLM), and only when the account has enabled it. Awaited
+  // inside `after()` (same reason as the webhook dispatch below);
+  // `dispatchInboundToAiReply` owns its eligibility gates + try/catch
+  // and never throws.
   //
   // One exception: a contact's first-ever message in a pinned-on chat —
   // manually pinned, or just auto-pinned above — IS answered even
@@ -1011,7 +1013,7 @@ async function processMessage(
   if (
     (!contentConsumed || (isFirstInboundMessage && aiAutoPinned)) &&
     !interactiveReplyId &&
-    inboundText.trim()
+    (inboundText.trim() || contentType === 'audio')
   ) {
     await dispatchInboundToAiReply({
       accountId,

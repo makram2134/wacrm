@@ -816,6 +816,42 @@ describe('inbound webhook: auto-ON chatbot for new contacts', () => {
   })
 })
 
+describe('inbound webhook: voice notes reach the AI', () => {
+  const VOICE_MESSAGE = {
+    id: 'wamid.VOICE1',
+    from: '15551230000',
+    timestamp: '1700000000',
+    type: 'audio',
+    audio: { id: 'media-voice-1', mime_type: 'audio/ogg; codecs=opus' },
+  }
+
+  it('dispatches the AI auto-reply for a voice note (no text)', async () => {
+    // Regression 2026-12-08: the dispatch gate required non-empty
+    // inbound text, so voice notes never reached the AI layer at all
+    // — the transcription added in the auto-reply never ran.
+    await runWebhook(VOICE_MESSAGE)
+
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({ inboundMessageId: 'wamid.VOICE1' }),
+    )
+  })
+
+  it('still does not dispatch for a non-text, non-audio message', async () => {
+    // An image has no text and the AI cannot see it — no dispatch.
+    const IMAGE_MESSAGE = {
+      id: 'wamid.IMG2',
+      from: '15551230000',
+      timestamp: '1700000000',
+      type: 'image',
+      image: { id: 'img-1', mime_type: 'image/jpeg' },
+    }
+    await runWebhook(IMAGE_MESSAGE)
+
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+})
+
 // ============================================================
 // Business-scoped user IDs (issue #519)
 //
