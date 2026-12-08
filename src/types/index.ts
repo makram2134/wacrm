@@ -205,6 +205,14 @@ export interface Conversation {
   ai_autoreply_override?: boolean;
   ai_reply_count?: number;
   ai_handoff_summary?: string | null;
+  /**
+   * Snooze deadline (migration 071, feature 9): while this is a
+   * future timestamp the chat hides from the main inbox list; once
+   * it passes (or is NULL) the chat shows normally. NULL = not
+   * snoozed. Read fail-open — the column does not exist until the
+   * migration is applied, in which case this is undefined.
+   */
+  snooze_until?: string | null;
 }
 
 // ============================================================
@@ -282,6 +290,12 @@ export interface Message {
    * badge in the inbox. Migration 033.
    */
   ai_generated?: boolean;
+  /**
+   * Starred by an agent from the inbox message toolbar (feature 11).
+   * Toggled via POST /api/messages/[id]/star. Migration 072.
+   * Absent (undefined) on rows fetched before the migration lands.
+   */
+  is_starred?: boolean;
   /**
    * Meta's reason for a failed send, from the `failed` status webhook's
    * `errors[0]` (code / title / error_data.details). Only set when

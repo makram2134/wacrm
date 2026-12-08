@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState, type ReactNode } from "react";
-import { CornerUpLeft, Copy, SmilePlus, Trash2 } from "lucide-react";
+import { CornerUpLeft, Copy, SmilePlus, Star, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { shouldOpenTouchToolbar } from "@/lib/inbox/context-menu";
@@ -23,6 +23,12 @@ interface MessageActionsProps {
   onReact: (emoji: string) => void;
   /** Shown only when the parent wires it (delete is a local-only removal). */
   onDelete?: () => void;
+  /**
+   * Star toggle (feature 11). Shown only when the parent wires it,
+   * like onDelete. `starred` drives the filled state.
+   */
+  onStar?: () => void;
+  starred?: boolean;
   children: ReactNode;
 }
 
@@ -36,6 +42,8 @@ export function MessageActions({
   onReply,
   onReact,
   onDelete,
+  onStar,
+  starred = false,
   children,
 }: MessageActionsProps) {
   const t = useTranslations("Inbox.actions");
@@ -90,6 +98,11 @@ export function MessageActions({
 
   const handleDelete = () => {
     onDelete?.();
+    setTouchOpen(false);
+  };
+
+  const handleStar = () => {
+    onStar?.();
     setTouchOpen(false);
   };
 
@@ -164,6 +177,25 @@ export function MessageActions({
         >
           <Copy className="h-3.5 w-3.5" />
         </button>
+        {onStar && (
+          <button
+            type="button"
+            onClick={handleStar}
+            className={cn(
+              "flex h-5 w-5 items-center justify-center rounded-full hover:bg-muted hover:text-foreground",
+              starred
+                ? "text-amber-500"
+                : "text-popover-foreground",
+            )}
+            aria-label={starred ? t("unstar") : t("star")}
+            aria-pressed={starred}
+          >
+            <Star
+              className="h-3.5 w-3.5"
+              fill={starred ? "currentColor" : "none"}
+            />
+          </button>
+        )}
         {onDelete && (
           <button
             type="button"

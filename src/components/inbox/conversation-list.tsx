@@ -10,10 +10,16 @@ import {
 import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, MoreVertical, Ban, Trash2 } from "lucide-react";
+import { Search, ChevronDown, X, MoreVertical, Ban, Trash2, Clock } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { formatLastActive } from "@/lib/time/last-active";
+import {
+  computeSnoozeUntil,
+  describeSnoozeUntil,
+  isSnoozed,
+  type SnoozeOption,
+} from "@/lib/conversations/snooze";
 import { useAuth } from "@/hooks/use-auth";
 import { fetchAiAccountStatus } from "@/lib/ai/account-status-cache";
 import { isSupportContact, resolveAiListStatus } from "@/lib/ai/ai-list-status";
@@ -65,6 +71,10 @@ export function ConversationList({
   initialFilter = "all",
 }: ConversationListProps) {
   const t = useTranslations("Inbox.conversationList");
+  // Snooze strings live under their own namespace (Inbox.snooze) so
+  // they merge cleanly; the keys land in messages/*.json via the
+  // coordinator — until then next-intl falls back to the key itself.
+  const st = useTranslations("Inbox.snooze");
   const { accountId } = useAuth();
 
   // Account-level AI picture, fetched once (30s module cache, shared
@@ -98,6 +108,10 @@ export function ConversationList({
 
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>(initialFilter);
+  // Snoozed chats hide from the main list; the toggle below reveals
+  // them in a collapsible section. `now` ticks every minute, so a
+  // chat whose snooze deadline passes reappears on its own.
+  const [showSnoozed, setShowSnoozed] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
@@ -153,7 +167,36 @@ export function ConversationList({
         return;
       }
 
-      onConversationsLoadedRef.current(normalizeConversations(data ?? []));
+      // Snooze state (feature 9, migration 071) is read separately
+      // and FAIL-OPEN: the `snooze_until` column does not exist until
+      // the migration is applied, and a failed select here must never
+      // break the inbox — every chat just behaves as unsnoozed.
+      // CONVERSATION_SELECT is deliberately NOT extended with the
+      // column for the same reason. Post-migration `*` also carries
+      // the column, so the explicit map below wins when present.
+      let snoozeById = new Map<string, string | null>();
+      try {
+        const { data: snoozeRows, error: snoozeError } = await supabase
+          .from("conversations")
+          .select("id, snooze_until");
+        if (!snoozeError && snoozeRows) {
+          snoozeById = new Map(
+            (snoozeRows as { id: string; snooze_until?: string | null }[]).map(
+              (r) => [r.id, r.snooze_until ?? null],
+            ),
+          );
+        }
+      } catch {
+        // No snooze state available — proceed with all chats visible.
+      }
+
+      const loaded = normalizeConversations(data ?? []).map((c) => ({
+        ...c,
+        snooze_until: snoozeById.has(c.id)
+          ? snoozeById.get(c.id) ?? null
+          : (c.snooze_until ?? null),
+      }));
+      onConversationsLoadedRef.current(loaded);
       setLoading(false);
     })();
 
@@ -164,7 +207,6 @@ export function ConversationList({
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
   }, [resyncToken]);
-
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
   useEffect(() => {
@@ -222,6 +264,18 @@ export function ConversationList({
 
     return result;
   }, [conversations, filter, now, search, selectedTagIds, selectedCompany]);
+
+  // Snooze split — applied AFTER the existing filter/search, so those
+  // keep behaving exactly as before. A snoozed chat is one whose
+  // deadline is still in the future; a due one rejoins `visible`.
+  const visibleConversations = useMemo(
+    () => filtered.filter((c) => !isSnoozed(c.snooze_until, now)),
+    [filtered, now],
+  );
+  const snoozedConversations = useMemo(
+    () => filtered.filter((c) => isSnoozed(c.snooze_until, now)),
+    [filtered, now],
+  );
 
   const toggleTag = useCallback((id: string) => {
     setSelectedTagIds((prev) =>
@@ -434,24 +488,72 @@ export function ConversationList({
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
-        ) : filtered.length === 0 ? (
+        ) : visibleConversations.length === 0 &&
+          snoozedConversations.length === 0 ? (
           <div className="px-4 py-12 text-center">
             <p className="text-sm text-muted-foreground">{t("noConversations")}</p>
           </div>
         ) : (
           <div className="flex flex-col">
-            {filtered.map((conv) => (
-              <ConversationItem
-                key={conv.id}
-                conversation={conv}
-                isActive={conv.id === activeConversationId}
-                onSelect={handleSelect}
-                onConversationChanged={onConversationChanged}
-                now={now}
-                aiAccountStatus={aiAccountStatus}
-                t={t}
-              />
-            ))}
+            {visibleConversations.length === 0 ? (
+              <div className="px-4 py-8 text-center">
+                <p className="text-sm text-muted-foreground">
+                  {st("allSnoozed")}
+                </p>
+              </div>
+            ) : (
+              visibleConversations.map((conv) => (
+                <ConversationItem
+                  key={conv.id}
+                  conversation={conv}
+                  isActive={conv.id === activeConversationId}
+                  onSelect={handleSelect}
+                  onConversationChanged={onConversationChanged}
+                  now={now}
+                  aiAccountStatus={aiAccountStatus}
+                  t={t}
+                  st={st}
+                />
+              ))
+            )}
+
+            {/* Snoozed section — hidden chats live here until due,
+                when they rejoin the main list on their own. */}
+            {snoozedConversations.length > 0 && (
+              <>
+                <button
+                  onClick={() => setShowSnoozed((v) => !v)}
+                  className="flex items-center gap-1.5 border-t border-border px-3 py-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  {showSnoozed
+                    ? st("hideSnoozed")
+                    : st("showSnoozed", {
+                        count: snoozedConversations.length,
+                      })}
+                  <ChevronDown
+                    className={cn(
+                      "h-3 w-3 transition-transform",
+                      showSnoozed && "rotate-180",
+                    )}
+                  />
+                </button>
+                {showSnoozed &&
+                  snoozedConversations.map((conv) => (
+                    <ConversationItem
+                      key={conv.id}
+                      conversation={conv}
+                      isActive={conv.id === activeConversationId}
+                      onSelect={handleSelect}
+                      onConversationChanged={onConversationChanged}
+                      now={now}
+                      aiAccountStatus={aiAccountStatus}
+                      t={t}
+                      st={st}
+                    />
+                  ))}
+              </>
+            )}
           </div>
         )}
       </ScrollArea>
@@ -477,6 +579,8 @@ interface ConversationItemProps {
     hasActiveMessageAutomations: boolean;
   } | null;
   t: ReturnType<typeof useTranslations>;
+  /** Snooze strings (Inbox.snooze namespace), passed from the parent. */
+  st: ReturnType<typeof useTranslations>;
 }
 
 function ConversationItem({
@@ -487,11 +591,16 @@ function ConversationItem({
   now,
   aiAccountStatus,
   t,
+  st,
 }: ConversationItemProps) {
   const contact = conversation.contact;
   const displayName = contact?.name || contact?.phone || t("unknown");
   const initials = displayName.charAt(0).toUpperCase();
   const isBlocked = contact?.is_blocked ?? false;
+  const snoozed = isSnoozed(conversation.snooze_until, now);
+  const snoozeDesc = snoozed
+    ? describeSnoozeUntil(conversation.snooze_until ?? "", new Date(now))
+    : null;
 
   const handleClick = useCallback(() => {
     onSelect(conversation);
@@ -545,6 +654,32 @@ function ConversationItem({
       toast.error(t("deleteChatFailed", { reason }));
     }
   }, [displayName, postAction, onConversationChanged, t, conversation.id]);
+
+  const handleSnooze = useCallback(async (option: SnoozeOption) => {
+    try {
+      await postAction(`/api/conversations/${conversation.id}/snooze`, {
+        snooze_until: computeSnoozeUntil(option),
+      });
+      toast.success(st("snoozeSet"));
+      onConversationChanged?.(conversation.id, false);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : t("actionFailed");
+      toast.error(st("snoozeFailed", { reason }));
+    }
+  }, [postAction, onConversationChanged, st, t, conversation.id]);
+
+  const handleUnsnooze = useCallback(async () => {
+    try {
+      await postAction(`/api/conversations/${conversation.id}/snooze`, {
+        snooze_until: null,
+      });
+      toast.success(st("snoozeCleared"));
+      onConversationChanged?.(conversation.id, false);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : t("actionFailed");
+      toast.error(st("snoozeFailed", { reason }));
+    }
+  }, [postAction, onConversationChanged, st, t, conversation.id]);
 
   // "Last active" — relative time of the last message, in Roman Urdu
   // ("2 ghante pehle"). Derived from the last message timestamp only;
@@ -614,6 +749,22 @@ function ConversationItem({
                 {t("blocked")}
               </span>
             )}
+            {snoozed && snoozeDesc && (
+              <span
+                className="inline-flex items-center gap-1 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"
+                title={st("snoozed")}
+              >
+                <Clock className="h-2.5 w-2.5" />
+                {snoozeDesc.day === "today"
+                  ? st("snoozedUntilToday", { time: snoozeDesc.time })
+                  : snoozeDesc.day === "tomorrow"
+                    ? st("snoozedUntilTomorrow", { time: snoozeDesc.time })
+                    : st("snoozedUntilDate", {
+                        date: snoozeDesc.date,
+                        time: snoozeDesc.time,
+                      })}
+              </span>
+            )}
             {aiStatus === "ai" && (
               <span
                 className="inline-flex items-center gap-1 text-[10px] font-medium text-primary"
@@ -669,6 +820,36 @@ function ConversationItem({
             <MoreVertical className="h-4 w-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="border-border bg-popover">
+            <DropdownMenuItem
+              onClick={() => handleSnooze("1h")}
+              className="text-sm text-popover-foreground"
+            >
+              <Clock className="mr-2 h-4 w-4" />
+              {st("snooze1h")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => handleSnooze("3h")}
+              className="text-sm text-popover-foreground"
+            >
+              <Clock className="mr-2 h-4 w-4" />
+              {st("snooze3h")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              onClick={() => handleSnooze("tomorrow")}
+              className="text-sm text-popover-foreground"
+            >
+              <Clock className="mr-2 h-4 w-4" />
+              {st("snoozeTomorrow")}
+            </DropdownMenuItem>
+            {snoozed && (
+              <DropdownMenuItem
+                onClick={handleUnsnooze}
+                className="text-sm text-popover-foreground"
+              >
+                <Clock className="mr-2 h-4 w-4" />
+                {st("unsnooze")}
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               onClick={handleBlockToggle}
               className="text-sm text-popover-foreground"

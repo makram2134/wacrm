@@ -28,6 +28,10 @@ import {
   RefreshCw,
   PanelRightOpen,
   PanelRightClose,
+  FileText,
+  Image as ImageIcon,
+  Music,
+  Video,
 } from "lucide-react";
 import { format, isToday, isYesterday, differenceInHours } from "date-fns";
 import { useLocale, useTranslations } from "next-intl";
@@ -44,6 +48,7 @@ import { MessageBubble } from "./message-bubble";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
 import { collectMediaGallery } from "@/lib/media/gallery";
+import { useMediaBlobUrl } from "@/hooks/use-media-blob-url";
 import {
   MessageComposer,
   CHAT_MEDIA_BUCKET,
@@ -166,6 +171,216 @@ function groupMessagesByDate(messages: Message[]) {
   return groups;
 }
 
+// --- Starred messages + Media tab (feature 11) -----------------------
+// The gallery is derived from the messages the thread already holds
+// (no extra fetch), mirroring `collectMediaGallery` — except it also
+// covers audio + documents, which the lightbox can't page through
+// (nothing to look at / handed to the OS instead). Those render as
+// icon + label cards; images and videos open the shared lightbox.
+
+const GALLERY_CONTENT_TYPES: Message["content_type"][] = [
+  "image",
+  "video",
+  "document",
+  "audio",
+];
+
+function ThreadTabButton({
+  active,
+  onClick,
+  icon,
+  label,
+  count,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+  count?: number;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+        active
+          ? "bg-muted text-foreground"
+          : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+      )}
+    >
+      {icon}
+      {label}
+      {typeof count === "number" && (
+        <span className="rounded-full bg-muted px-1.5 py-px text-[10px] tabular-nums text-muted-foreground">
+          {count}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function GalleryImageThumb({
+  message,
+  onOpen,
+}: {
+  message: Message;
+  onOpen: () => void;
+}) {
+  const tBubble = useTranslations("Inbox.bubble");
+  const { src, status } = useMediaBlobUrl(message.media_url);
+  const [broken, setBroken] = useState(false);
+
+  if (status === "error" || broken) {
+    return (
+      <div className="flex aspect-square items-center justify-center bg-muted">
+        <ImageIcon className="h-6 w-6 text-muted-foreground" />
+      </div>
+    );
+  }
+  if (status !== "ready" || !src) {
+    return (
+      <div className="flex aspect-square items-center justify-center bg-muted">
+        <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      aria-label={tBubble("viewImage")}
+      className="block aspect-square w-full cursor-zoom-in overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={message.content_text || tBubble("imageAlt")}
+        onError={() => setBroken(true)}
+        className="h-full w-full object-cover"
+      />
+    </button>
+  );
+}
+
+function ThreadMediaGallery({
+  items,
+  onOpenMedia,
+}: {
+  items: Message[];
+  /** Opens the thread lightbox (image/video only). */
+  onOpenMedia: (messageId: string) => void;
+}) {
+  const t = useTranslations("Inbox.messageThread");
+  const tBubble = useTranslations("Inbox.bubble");
+
+  if (items.length === 0) {
+    return (
+      <div className="flex flex-col items-center justify-center py-12">
+        <p className="text-sm text-muted-foreground">{t("mediaEmpty")}</p>
+      </div>
+    );
+  }
+
+  const typeLabel = (m: Message) =>
+    m.content_type === "video"
+      ? tBubble("video")
+      : m.content_type === "audio"
+        ? tBubble("audio")
+        : tBubble("document");
+
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {items.map((m) => {
+        const label = m.content_text || typeLabel(m);
+        const when = format(new Date(m.created_at), "MMM d, HH:mm");
+        const caption = (
+          <div className="min-w-0 px-2 py-1.5">
+            <p className="truncate text-xs font-medium text-foreground">
+              {label}
+            </p>
+            <p className="text-[10px] tabular-nums text-muted-foreground">
+              {when}
+            </p>
+          </div>
+        );
+        if (m.content_type === "image") {
+          return (
+            <div
+              key={m.id}
+              className="overflow-hidden rounded-lg border border-border bg-card"
+            >
+              <GalleryImageThumb
+                message={m}
+                onOpen={() => onOpenMedia(m.id)}
+              />
+              {caption}
+            </div>
+          );
+        }
+        if (m.content_type === "video") {
+          return (
+            <div
+              key={m.id}
+              className="overflow-hidden rounded-lg border border-border bg-card"
+            >
+              <button
+                type="button"
+                onClick={() => onOpenMedia(m.id)}
+                aria-label={tBubble("expandVideo")}
+                className="flex aspect-square w-full flex-col items-center justify-center gap-1 bg-muted text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+              >
+                <Video className="h-7 w-7" />
+                <span className="text-[10px]">{tBubble("video")}</span>
+              </button>
+              {caption}
+            </div>
+          );
+        }
+        if (m.content_type === "audio") {
+          return (
+            <div
+              key={m.id}
+              className="overflow-hidden rounded-lg border border-border bg-card"
+            >
+              <div className="flex aspect-square flex-col items-center justify-center gap-2 bg-muted px-2">
+                <Music className="h-7 w-7 text-muted-foreground" />
+                {/* Plain URL, not a blob — streams instead of buffering. */}
+                <audio
+                  src={m.media_url}
+                  controls
+                  preload="none"
+                  className="w-full max-w-44"
+                />
+              </div>
+              {caption}
+            </div>
+          );
+        }
+        // document — handed to the OS/browser, not rendered inline.
+        return (
+          <div
+            key={m.id}
+            className="overflow-hidden rounded-lg border border-border bg-card"
+          >
+            <a
+              href={m.media_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex aspect-square flex-col items-center justify-center gap-1 bg-muted text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+            >
+              <FileText className="h-7 w-7" />
+              <span className="text-[10px]">{tBubble("document")}</span>
+            </a>
+            {caption}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 const STATUS_OPTIONS: { label: string; value: ConversationStatus; color: string }[] = [
   { label: "Open", value: "open", color: "text-primary" },
   { label: "Pending", value: "pending", color: "text-amber-400" },
@@ -272,6 +487,9 @@ export function MessageThread({
     }, 700);
   }, [isRefreshing, onRefresh]);
   const [replyTo, setReplyTo] = useState<ReplyDraft | null>(null);
+  // Messages vs Media gallery view (feature 11). Resets to messages
+  // when the active conversation changes, like the reply draft.
+  const [threadTab, setThreadTab] = useState<"messages" | "media">("messages");
   // Which attachment the media viewer is showing. Lives here rather than in
   // the bubble so the viewer can page through every image/video in the
   // thread (issue #373). Paired with the conversation it belongs to and read
@@ -595,6 +813,7 @@ export function MessageThread({
   // a quote pulled from conversation A shouldn't bleed into conversation B.
   useEffect(() => {
     setReplyTo(null);
+    setThreadTab("messages");
   }, [conversationId]);
 
   // Reset the server-side unread_count to 0 whenever an unread count
@@ -618,8 +837,10 @@ export function MessageThread({
       });
   }, [conversationId, hasUnread]);
 
-  // Auto-scroll to bottom on new messages
+  // Auto-scroll to bottom on new messages — messages view only, so a
+  // new arrival doesn't yank the Media gallery to its bottom.
   useLayoutEffect(() => {
+    if (threadTab !== "messages") return;
     const el = scrollRef.current;
     if (!el) return;
     const anchor = scrollAnchorRef.current;
@@ -629,7 +850,7 @@ export function MessageThread({
       return;
     }
     el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, threadTab]);
 
   const handleSend = useCallback(
     async (text: string, replyToId?: string) => {
@@ -909,6 +1130,18 @@ export function MessageThread({
   // pages through with ← / →.
   const mediaGallery = useMemo(() => collectMediaGallery(messages), [messages]);
 
+  // Media tab (feature 11): every media message in the thread — image,
+  // video, document and audio with a media_url. Derived from the same
+  // messages the thread already holds, so no extra fetch.
+  const threadMedia = useMemo(
+    () =>
+      messages.filter(
+        (m) =>
+          GALLERY_CONTENT_TYPES.includes(m.content_type) && Boolean(m.media_url),
+      ),
+    [messages],
+  );
+
   // Bucket reactions by their target message_id for O(1) per-bubble lookup.
   const reactionsByMessageId = useMemo(() => {
     const map = new Map<string, MessageReaction[]>();
@@ -1025,6 +1258,40 @@ export function MessageThread({
       }
     },
     [onRefresh, t],
+  );
+
+  // Star / unstar a message (feature 11). Optimistic: the filled star
+  // shows immediately; a failed POST rolls the flag back. Temp
+  // (not-yet-sent) messages can't be starred server-side, so they are
+  // refused like reactions and deletes are. Until migration 072 is
+  // applied the route answers 503 and the flag rolls back — the
+  // thread keeps working, the star just doesn't stick yet.
+  const handleToggleStar = useCallback(
+    async (message: Message) => {
+      if (message.id.startsWith("temp-")) {
+        toast.error(t("waitForSending"));
+        return;
+      }
+      const next = !message.is_starred;
+      onUpdateMessage(message.id, { is_starred: next });
+      try {
+        const res = await fetch(`/api/messages/${message.id}/star`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ starred: next }),
+        });
+        if (!res.ok) {
+          const payload = await res.json().catch(() => ({}));
+          throw new Error(payload?.error || `HTTP ${res.status}`);
+        }
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : t("networkError");
+        console.error("Failed to star message:", reason);
+        toast.error(t("starFailed", { reason }));
+        onUpdateMessage(message.id, { is_starred: message.is_starred });
+      }
+    },
+    [onUpdateMessage, t],
   );
 
   const handleAssignChange = useCallback(
@@ -1338,9 +1605,29 @@ export function MessageThread({
         </div>
       </div>
 
+      {/* Messages / Media tabs (feature 11) — the gallery replaces the
+          message list; header, AI banner and composer stay put. */}
+      <div className="flex items-center gap-1 border-b border-border bg-card px-3 py-1.5">
+        <ThreadTabButton
+          active={threadTab === "messages"}
+          onClick={() => setThreadTab("messages")}
+          icon={<MessageSquare className="h-3.5 w-3.5" />}
+          label={t("messagesTab")}
+        />
+        <ThreadTabButton
+          active={threadTab === "media"}
+          onClick={() => setThreadTab("media")}
+          icon={<ImageIcon className="h-3.5 w-3.5" />}
+          label={t("mediaTab")}
+          count={threadMedia.length}
+        />
+      </div>
+
       {/* Messages Area */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-4">
-        {loading ? (
+        {threadTab === "media" ? (
+          <ThreadMediaGallery items={threadMedia} onOpenMedia={handleMediaChange} />
+        ) : loading ? (
           <div className="flex items-center justify-center py-12">
             <div className="h-5 w-5 animate-spin rounded-full border-2 border-primary border-t-transparent" />
           </div>
@@ -1411,6 +1698,8 @@ export function MessageThread({
                           if (emoji) void postReaction(msg.id, emoji);
                         }}
                         onDelete={() => void handleDeleteMessage(msg.id)}
+                        onStar={() => void handleToggleStar(msg)}
+                        starred={msg.is_starred}
                       >
                         <MessageBubble
                           message={msg}
