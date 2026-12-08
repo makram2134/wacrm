@@ -444,15 +444,19 @@ export interface SendMediaMessageArgs {
  * throws on non-2xx, returns Meta's message id.
  *
  * Audio is special-cased in two ways. Meta rejects `caption` and
- * `filename` on audio messages, so we send `{ link, ptt: true }` only.
- * And `ptt: true` is what makes the audio a VOICE MESSAGE (push-to-talk)
- * rather than a plain audio file: without it WhatsApp renders the clip
- * as a downloadable audio file, which the recipient's phone saves into
- * their Gallery. With it, the clip stays a voice message in the chat —
+ * `filename` on audio messages, so we send `{ link, voice: true }` only.
+ * And `voice: true` is what makes the audio a VOICE MESSAGE rather than
+ * a plain audio file: without it WhatsApp renders the clip as a
+ * downloadable audio file, which the recipient's phone saves into their
+ * Gallery. With it, the clip stays a voice message in the chat —
  * waveform + play button, never saved to the Gallery. Every audio send
  * in this system is a recorded voice note (the composer has no audio
  * picker; flows/automations only send voice notes), so audio is always
- * ptt here.
+ * a voice message here.
+ *
+ * NOTE: the Cloud API field is `voice`, not `ptt` — `ptt` is the
+ * Baileys/WAProto name and Meta rejects it, which broke voice sends
+ * outright (2026-12-08). Do not "fix" this back to `ptt`.
  */
 export async function sendMediaMessage(
   args: SendMediaMessageArgs,
@@ -467,9 +471,10 @@ export async function sendMediaMessage(
   const media: Record<string, unknown> = { link }
   if (caption && kind !== 'audio') media.caption = caption
   if (kind === 'document' && filename) media.filename = filename
-  // Voice message flag — see the doc comment above. Without ptt the
-  // recipient gets a plain audio file saved to their Gallery.
-  if (kind === 'audio') media.ptt = true
+  // Voice message flag — see the doc comment above. Without `voice`
+  // the recipient gets a plain audio file saved to their Gallery.
+  // (Cloud API field is `voice`, NOT `ptt` — `ptt` gets rejected.)
+  if (kind === 'audio') media.voice = true
 
   const body: Record<string, unknown> = {
     messaging_product: 'whatsapp',
