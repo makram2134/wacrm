@@ -61,6 +61,14 @@ export interface SalesPromptArgs {
    * orders, statuses or amounts. Optional; omitted when empty.
    */
   customerOrders?: CustomerOrder[]
+  /**
+   * SMM manual-order workflow (Feature 9): the customer in this
+   * chat has a payment-confirmed order (`payment_done`). Tell the
+   * model to ask for the service link, which the owner needs before
+   * the order can be placed on the SMM panel. Only set when a
+   * payment is actually confirmed — never otherwise.
+   */
+  collectServiceLink?: boolean
 }
 
 function cleanPct(value: number | null | undefined): number | null {
@@ -87,6 +95,7 @@ export function buildSalesPromptSection(args: SalesPromptArgs): string {
   const customerOrders = (args.customerOrders ?? []).filter(
     (o) => o.id?.trim() && o.service_name?.trim(),
   )
+  const collectServiceLink = args.collectServiceLink === true
 
   const negotiationMax = cleanPct(settings?.negotiationMaxDiscountPct)
   const loyalty = cleanPct(settings?.loyaltyDiscountPct)
@@ -100,7 +109,8 @@ export function buildSalesPromptSection(args: SalesPromptArgs): string {
     objections.length > 0 ||
     faqs.length > 0 ||
     combos.length > 0 ||
-    customerOrders.length > 0
+    customerOrders.length > 0 ||
+    collectServiceLink
   if (!hasAnything) return ''
 
   const lines: string[] = [
@@ -178,6 +188,12 @@ export function buildSalesPromptSection(args: SalesPromptArgs): string {
               `- Order #${o.id.slice(0, 8)} — ${o.service_name.trim()} — ${orderStatusLabel(o.status)} — Amount due: Rs ${o.amountDueRs}`,
           )
           .join('\n'),
+    )
+  }
+
+  if (collectServiceLink) {
+    lines.push(
+      'SERVICE LINK — this customer has a payment-confirmed order. Ask them to send the link to the post or video they want the service on (their TikTok video link, YouTube video link, Instagram post/reel link, or Facebook post link). The link is needed before the order can be placed — do not promise a delivery time, and never invent a link or an order number.',
     )
   }
 

@@ -126,4 +126,16 @@ describe('buildSalesPromptSection', () => {
       }),
     ).not.toContain("CUSTOMER'S ORDERS")
   })
+
+  it('asks for the service link only when collectServiceLink is set (Feature 9)', () => {
+    const section = buildSalesPromptSection({ collectServiceLink: true })
+    expect(section).toContain('SERVICE LINK')
+    expect(section).toContain('TikTok video link')
+    expect(section).toContain('Instagram post/reel link')
+    expect(section).toContain('do not promise a delivery time')
+    expect(section).toContain('never invent a link')
+    // Off by default — no link instruction without a confirmed payment.
+    expect(buildSalesPromptSection({})).toBe('')
+    expect(buildSalesPromptSection({ collectServiceLink: false })).toBe('')
+  })
 })

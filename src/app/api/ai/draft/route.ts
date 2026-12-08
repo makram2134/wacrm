@@ -4,7 +4,7 @@ import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit
 import { loadAiConfig } from '@/lib/ai/config'
 import { buildConversationContext } from '@/lib/ai/context'
 import { retrieveKnowledge } from '@/lib/ai/knowledge'
-import { generateReply } from '@/lib/ai/generate'
+import { generateReplyWithPool } from '@/lib/ai/key-pool'
 import { buildSystemPrompt } from '@/lib/ai/defaults'
 import { loadSalesKnowledge, withCombosForMessage } from '@/lib/ai/sales-knowledge'
 import { buildSalesPromptSection } from '@/lib/ai/sales-prompt'
@@ -151,7 +151,15 @@ export async function POST(request: Request) {
       ),
     })
 
-    const { text, usage } = await generateReply({ config, systemPrompt, messages })
+    // Key-pool fallback (Feature 2, batch 8): a 429/quota failure on
+    // the primary key retries the same draft with the next pool key.
+    const { text, usage } = await generateReplyWithPool({
+      config,
+      systemPrompt,
+      messages,
+      db: supabase,
+      accountId,
+    })
 
     // Record spend on the account's BYO key. Best-effort + via the
     // service role (the log has no `authenticated` INSERT policy). This

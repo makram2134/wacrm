@@ -2,11 +2,13 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import {
   runFollowUps,
   scheduleNewFollowUps,
+  scheduleSmartSequences,
   processDueFollowUps,
   isAiOnForConversation,
   type FollowUpsDb,
   type FollowUpRow,
   type ConversationCandidate,
+  type ConversationMessage,
   type CustomerMessage,
 } from './runner'
 import { FALLBACK_PRICES } from '@/lib/store-prices'
@@ -37,7 +39,9 @@ function followUp(over: Partial<FollowUpRow> = {}): FollowUpRow {
     scheduled_for: iso(NOW - 60 * 1000),
     status: 'pending',
     sent_at: null,
-    created_at: iso(NOW - 24 * 60 * 60 * 1000),
+    // Scheduled 30 min ago — after the last inbound (1h ago) in the
+    // due-processing fixtures, so stop-on-reply does not cancel it.
+    created_at: iso(NOW - 30 * 60 * 1000),
     ...over,
   }
 }
@@ -47,6 +51,8 @@ function fakeDb(over: Partial<FollowUpsDb> = {}): FollowUpsDb {
   return {
     listRecentConversations: vi.fn().mockResolvedValue([]),
     getLatestCustomerMessage: vi.fn().mockResolvedValue(null),
+    getLatestMessage: vi.fn().mockResolvedValue(null),
+    listRecentMessages: vi.fn().mockResolvedValue([]),
     getLatestInboundAt: vi.fn().mockResolvedValue(null),
     getContact: vi.fn().mockResolvedValue({ is_blocked: false }),
     getAiConfig: vi.fn().mockResolvedValue({ is_active: true, auto_reply_enabled: true }),
@@ -362,6 +368,300 @@ describe('runFollowUps', () => {
     const out = await runFollowUps(db, FALLBACK_PRICES, sender, NOW)
     expect(out).toEqual(
       expect.objectContaining({ scheduled: 1, sent: 0, queued: 0, skipped: 0 }),
+    )
+  })
+})
+
+describe('scheduleSmartSequences', () => {
+  const detailsMessage = (createdAt: number): ConversationMessage => ({
+    id: 'msg-out-1',
+    sender_type: 'business',
+    content_text: 'TikTok 1000 Likes — Rs 150. Order karne ke liye reply karein!',
+    created_at: iso(createdAt),
+  })
+  const busyMessage = (createdAt: number, text = 'main thoda busy hoon'): ConversationMessage => ({
+    id: 'msg-in-1',
+    sender_type: 'customer',
+    content_text: text,
+    created_at: iso(createdAt),
+  })
+  const serviceContext = (createdAt: number): ConversationMessage[] => [
+    {
+      id: 'msg-in-0',
+      sender_type: 'customer',
+      content_text: 'TikTok 1K Likes ki price kya hai?',
+      created_at: iso(createdAt),
+    },
+  ]
+
+  function seqDb(over: Partial<FollowUpsDb> = {}): FollowUpsDb {
+    return fakeDb({
+      listRecentConversations: vi.fn().mockResolvedValue([conv()]),
+      ...over,
+    })
+  }
+
+  it('schedules step 1 of the silent sequence 10 min after details were sent', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(detailsMessage(NOW - 5 * 60 * 1000)),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(1)
+    expect(db.insertFollowUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversation_id: 'conv-1',
+        service_name: 'TikTok 1000 Likes',
+        trigger_message_id: 'msg-out-1',
+        scheduled_for: iso(NOW - 5 * 60 * 1000 + 10 * 60 * 1000),
+        kind: 'silent_after_details',
+        step: 1,
+        message_text: expect.stringContaining('complete details share kar di hain'),
+      }),
+    )
+  })
+
+  it('schedules step 1 of the busy sequence 6h after the promise', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(busyMessage(NOW - 30 * 60 * 1000, 'main payment karta hoon')),
+      listRecentMessages: vi.fn().mockResolvedValue(serviceContext(NOW - 60 * 60 * 1000)),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(1)
+    expect(db.insertFollowUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'busy_payment_pending',
+        step: 1,
+        scheduled_for: iso(NOW - 30 * 60 * 1000 + 6 * 60 * 60 * 1000),
+        message_text: expect.stringContaining('koi jaldi nahi'),
+      }),
+    )
+  })
+
+  it('does not start a busy sequence without service context', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(busyMessage(NOW - 30 * 60 * 1000)),
+      listRecentMessages: vi.fn().mockResolvedValue([]),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(0)
+    expect(db.insertFollowUp).not.toHaveBeenCalled()
+  })
+
+  it('does not start a sequence for an outbound greeting (no details sent)', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(detailsMessage(NOW - 5 * 60 * 1000)),
+    })
+    vi.mocked(db.getLatestMessage).mockResolvedValue({
+      id: 'msg-out-2',
+      sender_type: 'business',
+      content_text: 'Salam! Kaise hain aap?',
+      created_at: iso(NOW - 5 * 60 * 1000),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(0)
+    expect(db.insertFollowUp).not.toHaveBeenCalled()
+  })
+
+  it('does not start a sequence for an ordinary inbound message', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(busyMessage(NOW - 30 * 60 * 1000, 'hello, thanks')),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(0)
+    expect(db.insertFollowUp).not.toHaveBeenCalled()
+  })
+
+  it('enforces one sequence per conversation per 7 days', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(detailsMessage(NOW - 5 * 60 * 1000)),
+      getLatestFollowUp: vi.fn().mockResolvedValue(
+        followUp({ status: 'sent', sent_at: iso(NOW - 2 * 24 * 60 * 60 * 1000) }),
+      ),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(0)
+    expect(out.skippedReasons.reminded_recently).toBe(1)
+  })
+
+  it('schedules again when the last follow-up is older than 7 days', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(detailsMessage(NOW - 5 * 60 * 1000)),
+      getLatestFollowUp: vi.fn().mockResolvedValue(
+        followUp({ status: 'sent', sent_at: iso(NOW - 8 * 24 * 60 * 60 * 1000) }),
+      ),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(1)
+  })
+
+  it('skips a stale trigger (details sent 5h ago, step 1 long overdue)', async () => {
+    const db = seqDb({
+      getLatestMessage: vi.fn().mockResolvedValue(detailsMessage(NOW - 5 * 60 * 60 * 1000)),
+    })
+    const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(0)
+    expect(out.skippedReasons.stale_trigger).toBe(1)
+  })
+
+  it('skips a blocked contact, an AI-off chat, an existing order, or a pending row', async () => {
+    const cases: [Partial<FollowUpsDb>, string][] = [
+      [{ getContact: vi.fn().mockResolvedValue({ is_blocked: true }) }, 'blocked'],
+      [{ getAiConfig: vi.fn().mockResolvedValue({ is_active: false, auto_reply_enabled: true }) }, 'ai_off'],
+      [{ hasOrderDeal: vi.fn().mockResolvedValue(true) }, 'has_order'],
+      [{ hasPendingFollowUp: vi.fn().mockResolvedValue(true) }, 'already_pending'],
+    ]
+    for (const [over, reason] of cases) {
+      const db = fakeDb({
+        listRecentConversations: vi.fn().mockResolvedValue([conv()]),
+        getLatestMessage: vi.fn().mockResolvedValue(detailsMessage(NOW - 5 * 60 * 1000)),
+        ...over,
+      })
+      const out = await scheduleSmartSequences(db, FALLBACK_PRICES, NOW)
+      expect(out.scheduled).toBe(0)
+      expect(out.skippedReasons[reason as 'blocked']).toBe(1)
+    }
+  })
+})
+
+describe('processDueFollowUps — stop-on-reply and chaining', () => {
+  const sender = vi.fn().mockResolvedValue({ whatsapp_message_id: 'wamid-1' })
+
+  beforeEach(() => {
+    sender.mockClear()
+  })
+
+  function seqDueDb(over: Partial<FollowUpsDb> = {}): FollowUpsDb {
+    return fakeDb({
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({
+          kind: 'silent_after_details',
+          step: 1,
+          message_text: 'Sir, humne aapke saath TikTok 1000 Likes ki complete details share kar di hain.',
+          created_at: iso(NOW - 2 * 60 * 60 * 1000),
+        }),
+      ]),
+      getLatestInboundAt: vi.fn().mockResolvedValue(iso(NOW - 3 * 60 * 60 * 1000)),
+      ...over,
+    })
+  }
+
+  it('cancels the pending step when the customer replied after scheduling', async () => {
+    const db = seqDueDb({
+      // Reply arrived 1h ago — after the step was scheduled 2h ago.
+      getLatestInboundAt: vi.fn().mockResolvedValue(iso(NOW - 60 * 60 * 1000)),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(0)
+    expect(out.skippedReasons.customer_replied).toBe(1)
+    expect(sender).not.toHaveBeenCalled()
+    expect(db.updateFollowUp).toHaveBeenCalledWith('fu-1', { status: 'cancelled' })
+  })
+
+  it('does not cancel when the last reply predates scheduling', async () => {
+    const db = seqDueDb()
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(1)
+    expect(out.skippedReasons.customer_replied).toBeUndefined()
+  })
+
+  it('chains the next step after a sent sequence step (5 min later for silent)', async () => {
+    const db = seqDueDb()
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(1)
+    expect(db.insertFollowUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversation_id: 'conv-1',
+        kind: 'silent_after_details',
+        step: 2,
+        scheduled_for: iso(NOW + 5 * 60 * 1000),
+        message_text: expect.stringContaining('confirm karna tha'),
+      }),
+    )
+  })
+
+  it('queues busy step 2 — it falls 30h after the promise, outside the 24h window', async () => {
+    const db = seqDueDb({
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({
+          kind: 'busy_payment_pending',
+          step: 2,
+          message_text: 'Sir, bas halka sa reminder.',
+          created_at: iso(NOW - 30 * 60 * 60 * 1000),
+        }),
+      ]),
+      // Last inbound was the busy promise 30h ago — before scheduling,
+      // so no stop-on-reply, but the 24h window has expired.
+      getLatestInboundAt: vi.fn().mockResolvedValue(iso(NOW - 30 * 60 * 60 * 1000)),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(0)
+    expect(out.queued).toBe(1)
+    expect(sender).not.toHaveBeenCalled()
+    expect(db.insertFollowUp).not.toHaveBeenCalled()
+    expect(db.updateFollowUp).toHaveBeenCalledWith('fu-1', { status: 'queued' })
+  })
+
+  it('does not chain after the last silent step', async () => {
+    const db = seqDueDb({
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({
+          kind: 'silent_after_details',
+          step: 12,
+          message_text: 'Sir, order abhi bhi open hai.',
+          created_at: iso(NOW - 2 * 60 * 60 * 1000),
+        }),
+      ]),
+      getLatestInboundAt: vi.fn().mockResolvedValue(iso(NOW - 3 * 60 * 60 * 1000)),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(1)
+    expect(db.insertFollowUp).not.toHaveBeenCalled()
+  })
+
+  it('still skips a sequence row when an order was placed since scheduling', async () => {
+    const db = seqDueDb({ hasOrderDeal: vi.fn().mockResolvedValue(true) })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(0)
+    expect(out.skippedReasons.has_order).toBe(1)
+    expect(sender).not.toHaveBeenCalled()
+  })
+
+  it('does not chain a one-shot price-question row', async () => {
+    const db = fakeDb({
+      listDueFollowUps: vi.fn().mockResolvedValue([followUp()]),
+      getLatestInboundAt: vi.fn().mockResolvedValue(iso(NOW - 60 * 60 * 1000)),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(1)
+    expect(db.insertFollowUp).not.toHaveBeenCalled()
+  })
+})
+
+describe('runFollowUps — sequence precedence', () => {
+  it('reports sequencesScheduled and does not double-schedule the legacy reminder', async () => {
+    let pending = false
+    const db = fakeDb({
+      listRecentConversations: vi.fn().mockResolvedValue([conv()]),
+      getLatestMessage: vi.fn().mockResolvedValue({
+        id: 'msg-out-1',
+        sender_type: 'business',
+        content_text: 'TikTok 1000 Likes — Rs 150. Order karne ke liye reply karein!',
+        created_at: iso(NOW - 5 * 60 * 1000),
+      }),
+      getLatestCustomerMessage: vi.fn().mockResolvedValue(priceMessage(NOW - 60 * 60 * 1000)),
+      hasPendingFollowUp: vi.fn(async () => pending),
+      insertFollowUp: vi.fn(async () => {
+        pending = true
+        return { id: 'fu-new' }
+      }),
+      listDueFollowUps: vi.fn().mockResolvedValue([]),
+    })
+    const out = await runFollowUps(db, FALLBACK_PRICES, vi.fn(), NOW)
+    expect(out.scheduled).toBe(1)
+    expect(out.sequencesScheduled).toBe(1)
+    expect(db.insertFollowUp).toHaveBeenCalledTimes(1)
+    expect(db.insertFollowUp).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'silent_after_details' }),
     )
   })
 })

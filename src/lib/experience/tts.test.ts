@@ -3,8 +3,10 @@ import {
   getTtsStatus,
   resolveTtsSynthesis,
   resolveTtsVoice,
+  synthesizeVoiceWithFallback,
   validateTtsText,
   DEFAULT_TTS_VOICE,
+  GEMINI_FEMALE_VOICE,
   TTS_MAX_CHARS,
   TTS_NOT_CONFIGURED_CODE,
   TTS_PROVIDER_NOT_SUPPORTED_CODE,
@@ -87,6 +89,21 @@ describe('resolveTtsVoice', () => {
     expect(
       resolveTtsVoice({ ...GEMINI_SETTINGS, voice: 'not a voice!' }),
     ).toBe('Fenrir')
+  })
+
+  it('prefers a per-reply override (Feature 3: female / random mode)', () => {
+    expect(resolveTtsVoice(GEMINI_SETTINGS, 'Aoede')).toBe('Aoede')
+    expect(resolveTtsVoice(GEMINI_SETTINGS, GEMINI_FEMALE_VOICE)).toBe('Aoede')
+    expect(resolveTtsVoice({ ...GEMINI_SETTINGS, voice: 'Charon' }, 'Aoede')).toBe(
+      'Aoede',
+    )
+  })
+
+  it('ignores an implausible override and falls back to the saved voice', () => {
+    expect(
+      resolveTtsVoice({ ...GEMINI_SETTINGS, voice: 'Charon' }, 'not a voice!'),
+    ).toBe('Charon')
+    expect(resolveTtsVoice(GEMINI_SETTINGS, '')).toBe('Fenrir')
   })
 })
 
@@ -340,5 +357,108 @@ describe('resolveTtsSynthesis', () => {
     })
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.code).toBe(TTS_UPLOAD_FAILED_CODE)
+  })
+})
+
+describe('synthesizeVoiceWithFallback (Feature 2)', () => {
+  const accountId = '11111111-2222-3333-4444-555555555555'
+
+  it('tries the next key when the first hits a provider error (429 simulation)', async () => {
+    const seenKeys: string[] = []
+    const flakyFetch = vi.fn(async (_url: string, init: { headers?: Record<string, string> }) => {
+      const key = init.headers?.['x-goog-api-key'] ?? ''
+      seenKeys.push(key)
+      if (key === 'key-1') {
+        return {
+          ok: false,
+          status: 429,
+          text: async () => 'quota exceeded',
+        } as unknown as Response
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ inlineData: { data: pcmBase64() } }] } },
+          ],
+        }),
+      } as unknown as Response
+    })
+    const { storage } = fakeStorage()
+    const result = await synthesizeVoiceWithFallback({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      candidates: [
+        { apiKey: 'key-1', baseUrl: null },
+        { apiKey: 'key-2', baseUrl: null },
+      ],
+      storage,
+      accountId,
+      fetchImpl: flakyFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    expect(seenKeys).toEqual(['key-1', 'key-2'])
+  })
+
+  it('does NOT retry when the failure is key-independent (empty audio)', async () => {
+    const emptyFetch = vi.fn(async () => {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ candidates: [] }),
+      } as unknown as Response
+    })
+    const result = await synthesizeVoiceWithFallback({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      candidates: [
+        { apiKey: 'key-1', baseUrl: null },
+        { apiKey: 'key-2', baseUrl: null },
+      ],
+      storage: fakeStorage().storage,
+      accountId,
+      fetchImpl: emptyFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe(TTS_EMPTY_AUDIO_CODE)
+    expect(emptyFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns tts_ai_unavailable with no candidates', async () => {
+    const result = await synthesizeVoiceWithFallback({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      candidates: [],
+      storage: fakeStorage().storage,
+      accountId,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe(TTS_AI_UNAVAILABLE_CODE)
+  })
+
+  it('synthesises with the per-reply voice override (female mode)', async () => {
+    const capture: { body?: unknown } = {}
+    const result = await synthesizeVoiceWithFallback({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      candidates: [{ apiKey: 'key-1', baseUrl: null }],
+      storage: fakeStorage().storage,
+      accountId,
+      voiceOverride: 'Aoede',
+      fetchImpl: geminiOkFetch(capture) as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    const body = capture.body as {
+      generationConfig?: {
+        speechConfig?: {
+          voiceConfig?: { prebuiltVoiceConfig?: { voiceName?: string } }
+        }
+      }
+    }
+    expect(
+      body.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig
+        ?.voiceName,
+    ).toBe('Aoede')
   })
 })

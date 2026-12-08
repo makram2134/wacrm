@@ -3,9 +3,10 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireRole, toErrorResponse } from '@/lib/auth/account';
 import { isMissingTableError } from '@/lib/sales/db';
 import { loadAiConfig } from '@/lib/ai/config';
+import { loadKeyPool, geminiPoolKeys } from '@/lib/ai/key-pool';
 import {
   getTtsStatus,
-  resolveTtsSynthesis,
+  synthesizeVoiceWithFallback,
   validateTtsText,
   TTS_AI_UNAVAILABLE_CODE,
   TTS_AI_UNAVAILABLE_MESSAGE,
@@ -126,6 +127,12 @@ export async function POST(request: Request) {
     // sending, so the key is loaded without requiring it active.
     // A decrypt failure reads as "unavailable", never a 500 and
     // never any key material in the response.
+    //
+    // Key-pool fallback (Feature 2, batch 8): the primary key is
+    // tried first, then the account's Gemini pool keys in rotation
+    // order — a 429/quota failure on one key falls through to the
+    // next via `synthesizeVoiceWithFallback`. A pool Gemini key can
+    // also serve TTS when no primary key is configured at all.
     let aiConfig: { apiKey: string; baseUrl?: string | null } | null = null;
     try {
       const loaded = await loadAiConfig(supabase, accountId, {
@@ -137,7 +144,15 @@ export async function POST(request: Request) {
     } catch {
       aiConfig = null;
     }
-    if (!aiConfig) {
+    const poolKeys = await loadKeyPool(supabase, accountId);
+    const candidates: { apiKey: string; baseUrl?: string | null }[] = [
+      ...(aiConfig ? [aiConfig] : []),
+      ...geminiPoolKeys(poolKeys).map((key) => ({
+        apiKey: key.apiKey,
+        baseUrl: key.baseUrl,
+      })),
+    ];
+    if (candidates.length === 0) {
       return NextResponse.json(
         { error: TTS_AI_UNAVAILABLE_MESSAGE, code: TTS_AI_UNAVAILABLE_CODE },
         { status: 503 },
@@ -157,10 +172,10 @@ export async function POST(request: Request) {
       },
     };
 
-    const result = await resolveTtsSynthesis({
+    const result = await synthesizeVoiceWithFallback({
       settings,
       text: validated.text,
-      aiConfig,
+      candidates,
       storage,
       accountId,
     });

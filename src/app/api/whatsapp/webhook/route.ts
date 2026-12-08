@@ -12,6 +12,10 @@ import {
   handleOrderConfirmIntent,
   handleOrderPaymentProof,
 } from '@/lib/orders/webhook'
+import {
+  createSupabaseSmmWebhookStore,
+  handleServiceLinkMessage,
+} from '@/lib/smm/webhook'
 import { loadAiConfig } from '@/lib/ai/config'
 import { createSupabasePaymentProofsStore } from '@/lib/payments/proofs-store'
 import { handlePaymentImageAnalysis } from '@/lib/payments/webhook'
@@ -1024,6 +1028,20 @@ async function processMessage(
         contactId: contactRecord.id,
         text: contentText,
       })
+      // SMM manual-order queue (Feature 9) — when a payment is
+      // confirmed for an order and the customer then sends a service
+      // link, queue a manual-order entry. Never consumes or
+      // reclassifies the message: it still flows on to flows /
+      // automations / AI exactly as before.
+      await handleServiceLinkMessage(
+        createSupabaseSmmWebhookStore(supabaseAdmin()),
+        {
+          accountId,
+          conversationId: conversation.id,
+          contactId: contactRecord.id,
+          text: contentText,
+        },
+      )
     }
   } catch (err) {
     console.error('[webhook] orders hook failed (continuing):', err)

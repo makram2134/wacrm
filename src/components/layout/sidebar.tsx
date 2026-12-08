@@ -8,6 +8,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
 import {
+  BadgePercent,
   Bell,
   Bot,
   CalendarClock,
@@ -108,11 +109,13 @@ const navItems: NavItem[] = [
   { href: "/contacts", labelKey: "contacts", icon: Users },
   { href: "/pipelines", labelKey: "pipelines", icon: GitBranch },
   { href: "/orders", labelKey: "orders", icon: ShoppingBag },
+  { href: "/smm-manual-orders", labelKey: "smmManualOrders", icon: ShoppingBag },
   { href: "/follow-ups", labelKey: "followUps", icon: Clock },
   { href: "/broadcasts", labelKey: "broadcasts", icon: Radio },
   { href: "/broadcasts/segments", labelKey: "segments", icon: Layers },
   { href: "/broadcasts/recurring", labelKey: "recurring", icon: Repeat },
   { href: "/broadcasts/scheduled", labelKey: "scheduled", icon: CalendarClock },
+  { href: "/deals", labelKey: "deals", icon: BadgePercent },
   { href: "/marketing", labelKey: "marketing", icon: Megaphone },
   { href: "/experience", labelKey: "experience", icon: Sparkles },
   { href: "/automations", labelKey: "automations", icon: Zap },

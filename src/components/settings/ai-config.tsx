@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/select';
 import { SettingsPanelHead } from './settings-panel-head';
 import { AiKnowledgeCard } from './ai-knowledge';
+import { AiHierarchyCard } from './ai-hierarchy';
 import { AI_PROVIDER_DEFAULT_MODEL } from '@/lib/ai/defaults';
 import type { AiProvider } from '@/lib/ai/types';
 import type { AccountMember } from '@/types';
@@ -551,6 +552,11 @@ export function AiConfig() {
               : hasStoredEmbeddingsKey
           }
         />
+
+        {/* HEAD → MANAGER → AGENT hierarchy + key pool (Feature 2,
+            batch 8): the head's mind, up to 6 pool keys, and the
+            managers with their single-purpose agents. */}
+        <AiHierarchyCard />
 
         <div className="flex items-center justify-between">
           {configured ? (

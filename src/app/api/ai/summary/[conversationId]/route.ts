@@ -94,7 +94,14 @@ export async function POST(request: Request, { params }: Params) {
       )
     }
 
-    const { summary, usage } = await summarizeConversation({ config, messages })
+    // Key-pool fallback (Feature 2, batch 8): a 429/quota failure on
+    // the primary key retries the same summary with the next pool key.
+    const { summary, usage } = await summarizeConversation({
+      config,
+      messages,
+      db: supabase,
+      accountId,
+    })
     if (!summary) {
       return NextResponse.json(
         { error: t('ai.summaryFailed'), code: 'summary_empty' },

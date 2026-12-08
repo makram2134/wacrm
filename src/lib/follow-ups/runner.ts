@@ -6,12 +6,18 @@
  *   (a) schedule — scan conversations whose latest message is a
  *       recent customer price question and insert one follow_up
  *       scheduled for last-customer-message + 24h, when eligible;
+ *   (a2) smart sequences (Feature 5, scheduleSmartSequences) —
+ *       runs BEFORE (a): details-sent silence starts the
+ *       10m/5m/30m cadence, a busy/pay-later promise starts the
+ *       6h/24h cadence; one sequence per conversation per 7 days;
  *   (b) process due — for pending rows with scheduled_for <= now,
  *       re-check eligibility, then send via the Flows engine's
  *       `engineSendText` ONLY inside the 24h customer-service
  *       window; outside the window the row is marked `queued`
  *       (never sent, never failed silently — it waits for an
  *       approved template or a manual send inside a fresh window).
+ *       A customer reply after scheduling cancels the pending step
+ *       (stop-on-reply); a sent sequence step chains the next one.
  *
  * All database access goes through the `FollowUpsDb` port so this
  * module is unit-testable with a fake (runner.test.ts). The real
@@ -33,6 +39,20 @@
  *   bounded by the window itself.
  */
 import { isPriceQuestion } from './detection'
+import { detectBusyPaymentIntent } from './intent'
+import {
+  buildSequenceText,
+  firstStepDelayMs,
+  hasNextStep,
+  isDetailsMessage,
+  isSequenceKind,
+  messageHasServiceContext,
+  nextStepDelayMs,
+  BUSY_TRIGGER_LOOKBACK_MS,
+  SEQUENCE_STALE_GRACE_MS,
+  SILENT_TRIGGER_LOOKBACK_MS,
+  type SequenceKind,
+} from './sequences'
 import {
   buildReminderText,
   checkEligibility,
@@ -46,6 +66,7 @@ import {
   type SkipReason,
 } from './eligibility'
 import type { StorePriceEntry } from '@/lib/store-prices'
+import { lookupStorePrice } from '@/lib/store-prices'
 
 export interface ConversationCandidate {
   id: string
@@ -63,6 +84,14 @@ export interface CustomerMessage {
   created_at: string
 }
 
+/** Latest message in a conversation, either direction. */
+export interface ConversationMessage {
+  id: string
+  sender_type: string
+  content_text: string | null
+  created_at: string
+}
+
 export interface FollowUpRow {
   id: string
   account_id: string
@@ -73,6 +102,8 @@ export interface FollowUpRow {
   kind?: string | null
   /** Migration 074 prepared text; null means "use buildReminderText". */
   message_text?: string | null
+  /** Smart-sequence step (1-based); null on pre-fragment rows — treated as 1. */
+  step?: number | null
   scheduled_for: string
   status: string
   sent_at: string | null
@@ -90,6 +121,8 @@ export interface FollowUpInsert {
   kind?: string
   /** Migration 074 — prepared text for abandoned/upsell rows. */
   message_text?: string
+  /** Smart-sequence step (1-based); omitted for one-shot reminders. */
+  step?: number
 }
 
 /** One orders-table row the sales scheduler cares about. */
@@ -109,6 +142,14 @@ export interface SalesOrderRow {
 export interface FollowUpsDb {
   listRecentConversations(sinceIso: string, limit: number): Promise<ConversationCandidate[]>
   getLatestCustomerMessage(conversationId: string): Promise<CustomerMessage | null>
+  /** Latest message of either direction (smart-sequence triggers). */
+  getLatestMessage(conversationId: string): Promise<ConversationMessage | null>
+  /**
+   * Recent messages (newest first) for the service-context check —
+   * a busy message only starts a sequence inside a service
+   * conversation. Never throws — [] on error.
+   */
+  listRecentMessages(conversationId: string, limit: number): Promise<ConversationMessage[]>
   getLatestInboundAt(conversationId: string): Promise<string | null>
   getContact(contactId: string): Promise<{ is_blocked: boolean } | null>
   getAiConfig(accountId: string): Promise<{ is_active: boolean; auto_reply_enabled: boolean } | null>
@@ -150,6 +191,8 @@ export type FollowUpSender = (args: {
 
 export interface RunSummary {
   scheduled: number
+  /** Smart-sequence step-1 rows scheduled this tick (subset of `scheduled`). */
+  sequencesScheduled: number
   sent: number
   queued: number
   skipped: number
@@ -261,6 +304,123 @@ export async function scheduleNewFollowUps(
 }
 
 /**
+ * Phase (a2): schedule smart sequences (Feature 5).
+ *
+ * Runs BEFORE the legacy price-question scheduler so a conversation
+ * that already got service details takes the aggressive sequence
+ * instead of the 24h reminder — the legacy phase then sees the
+ * pending sequence row and stands down (`already_pending`).
+ *
+ * Triggers, evaluated on the conversation's LATEST message:
+ *   silent_after_details — latest message is an OUTBOUND service
+ *     details + pricing message (names a real service + a rupee
+ *     figure) and the customer has gone silent since.
+ *   busy_payment_pending — latest message is an INBOUND busy /
+ *     pay-later / confirm-later promise AND the recent conversation
+ *     is about a real store service.
+ *
+ * Guards (same as the legacy phase, plus the 7-day reconciliation):
+ * blocked, AI-off, an order already exists, a pending follow-up
+ * already exists, or ANY follow-up sent/created inside 7 days —
+ * one sequence per conversation per 7 days. Steps inside an active
+ * sequence are continuations, not new reminders, so chaining in
+ * processDueFollowUps bypasses the 7-day check.
+ */
+export async function scheduleSmartSequences(
+  db: FollowUpsDb,
+  entries: StorePriceEntry[],
+  now: number = Date.now(),
+): Promise<{ scheduled: number; skipped: number; skippedReasons: Partial<Record<SkipReason, number>> }> {
+  const summary = { scheduled: 0, skipped: 0, skippedReasons: {} as Partial<Record<SkipReason, number>> }
+  const lookbackMs = Math.max(SILENT_TRIGGER_LOOKBACK_MS, BUSY_TRIGGER_LOOKBACK_MS)
+  const since = new Date(now - lookbackMs).toISOString()
+  const conversations = await db.listRecentConversations(since, RUN_BUDGET)
+  for (const conv of conversations) {
+    const latest = await db.getLatestMessage(conv.id)
+    if (!latest || !latest.content_text) continue
+    const triggerAt = new Date(latest.created_at).getTime()
+    if (Number.isNaN(triggerAt)) continue
+
+    // --- work out which sequence (if any) this latest message starts
+    let kind: SequenceKind | null = null
+    let serviceName: string | null = null
+    if (latest.sender_type === 'customer') {
+      const intent = detectBusyPaymentIntent(latest.content_text)
+      if (!intent) continue
+      // A busy message only starts a sequence inside a service
+      // conversation — check the recent history for service context.
+      const recent = await db.listRecentMessages(conv.id, 20)
+      const hasContext = recent.some((m) =>
+        m.content_text ? messageHasServiceContext(m.content_text, entries) : false,
+      )
+      if (!hasContext) continue
+      kind = 'busy_payment_pending'
+    } else {
+      if (!isDetailsMessage(latest.content_text, entries)) continue
+      kind = 'silent_after_details'
+      serviceName = lookupStorePrice(entries, latest.content_text)?.name ?? null
+    }
+
+    // --- stale trigger: step 1 should have fired long ago (cron was down).
+    // (No separate per-kind lookback cut-off here: a trigger older
+    // than its lookback is exactly a stale one — step-1 due is more
+    // than the 1h grace in the past — so the check below counts it
+    // as `stale_trigger` instead of dropping it silently.)
+
+    // --- stale trigger: step 1 should have fired long ago (cron was down)
+    const step1Due = triggerAt + firstStepDelayMs(kind)
+    if (step1Due < now - SEQUENCE_STALE_GRACE_MS) {
+      summary.skipped += 1
+      summary.skippedReasons.stale_trigger = (summary.skippedReasons.stale_trigger ?? 0) + 1
+      continue
+    }
+
+    const [contact, aiConfig, latestFollowUp, pending] = await Promise.all([
+      db.getContact(conv.contact_id),
+      db.getAiConfig(conv.account_id),
+      db.getLatestFollowUp(conv.id),
+      db.hasPendingFollowUp(conv.id),
+    ])
+    const reminded = latestFollowUp
+      ? isRemindedRecently(latestFollowUp.sent_at ?? latestFollowUp.created_at, now)
+      : false
+    const order = await hasOrder(db, conv.account_id, conv.contact_id, conv.id)
+    const reason = checkEligibility({
+      isBlocked: contact?.is_blocked === true,
+      aiOn: isAiOnForConversation(aiConfig, conv),
+      hasOrder: order,
+      alreadyPending: pending,
+      remindedRecently: reminded,
+      isPriceQuestion: true,
+    })
+    if (reason) {
+      summary.skipped += 1
+      summary.skippedReasons[reason] = (summary.skippedReasons[reason] ?? 0) + 1
+      continue
+    }
+
+    const inserted = await db.insertFollowUp({
+      account_id: conv.account_id,
+      conversation_id: conv.id,
+      contact_id: conv.contact_id,
+      service_name: serviceName,
+      trigger_message_id: latest.id,
+      scheduled_for: new Date(step1Due).toISOString(),
+      kind,
+      message_text: buildSequenceText(kind, 1, serviceName),
+      step: 1,
+    })
+    if (!inserted) {
+      summary.skipped += 1
+      summary.skippedReasons.already_pending = (summary.skippedReasons.already_pending ?? 0) + 1
+      continue
+    }
+    summary.scheduled += 1
+  }
+  return summary
+}
+
+/**
  * Phase (b): process due follow-ups. Re-checks eligibility at due
  * time (blocked? AI off? order placed since scheduling? window?),
  * sends inside the window, queues outside it.
@@ -269,8 +429,8 @@ export async function processDueFollowUps(
   db: FollowUpsDb,
   sender: FollowUpSender,
   now: number = Date.now(),
-): Promise<Omit<RunSummary, 'scheduled' | 'continued'>> {
-  const summary: Omit<RunSummary, 'scheduled' | 'continued'> = {
+): Promise<Omit<RunSummary, 'scheduled' | 'continued' | 'sequencesScheduled'>> {
+  const summary: Omit<RunSummary, 'scheduled' | 'continued' | 'sequencesScheduled'> = {
     sent: 0,
     queued: 0,
     skipped: 0,
@@ -284,6 +444,21 @@ export async function processDueFollowUps(
       hasOrder(db, row.account_id, row.contact_id, row.conversation_id),
       db.getLatestInboundAt(row.conversation_id),
     ])
+    // STOP-ON-REPLY: the customer replied after this step was
+    // scheduled — the sequence ends here and the AI answers the
+    // reply per the conversation instead. Any pending step for a
+    // conversation the customer has re-entered is cancelled, never
+    // sent. (This also protects the payment-proof flow: a payment
+    // screenshot sent after scheduling cancels the nudge.)
+    if (
+      lastInboundAt &&
+      row.created_at &&
+      new Date(lastInboundAt).getTime() > new Date(row.created_at).getTime()
+    ) {
+      await db.updateFollowUp(row.id, { status: 'cancelled' })
+      bump(summary, 'customer_replied')
+      continue
+    }
     // Window check needs the conversation's AI flags; re-read them
     // (they may have changed since scheduling).
     const conv = await db.getConversationFlags(row.conversation_id)
@@ -334,6 +509,33 @@ export async function processDueFollowUps(
     }
     await db.updateFollowUp(row.id, { status: 'sent', sent_at: new Date(now).toISOString() })
     summary.sent += 1
+    // CHAIN THE SEQUENCE: a sent sequence step schedules the next
+    // one (the one-pending-per-conversation index is free now that
+    // this row is sent). Steps are continuations of the same
+    // reminder, so chaining bypasses the 7-day cap — the cap was
+    // already enforced when the sequence STARTED. A chain insert
+    // that loses a race (null) just means another tick chained
+    // first; the sequence continues from that row.
+    if (row.kind && isSequenceKind(row.kind)) {
+      const step = row.step ?? 1
+      if (hasNextStep(row.kind, step)) {
+        const nextStep = step + 1
+        const chained = await db.insertFollowUp({
+          account_id: row.account_id,
+          conversation_id: row.conversation_id,
+          contact_id: row.contact_id,
+          service_name: row.service_name,
+          trigger_message_id: null,
+          scheduled_for: new Date(now + nextStepDelayMs(row.kind, step)).toISOString(),
+          kind: row.kind,
+          message_text: buildSequenceText(row.kind, nextStep, row.service_name),
+          step: nextStep,
+        })
+        if (!chained) {
+          console.warn('[follow-ups] sequence chain insert lost a race, continuing:', row.id)
+        }
+      }
+    }
   }
   return summary
 }
@@ -345,14 +547,22 @@ export async function runFollowUps(
   sender: FollowUpSender,
   now: number = Date.now(),
 ): Promise<RunSummary> {
+  // Smart sequences FIRST: a conversation that already got service
+  // details takes the aggressive sequence; the legacy phase then
+  // sees the pending sequence row and stands down.
+  const sequences = await scheduleSmartSequences(db, entries, now)
   const scheduled = await scheduleNewFollowUps(db, entries, now)
   const processed = await processDueFollowUps(db, sender, now)
   return {
-    scheduled: scheduled.scheduled,
+    scheduled: scheduled.scheduled + sequences.scheduled,
+    sequencesScheduled: sequences.scheduled,
     sent: processed.sent,
     queued: processed.queued,
-    skipped: scheduled.skipped + processed.skipped,
-    skippedReasons: mergeReasons(scheduled.skippedReasons, processed.skippedReasons),
+    skipped: scheduled.skipped + sequences.skipped + processed.skipped,
+    skippedReasons: mergeReasons(
+      mergeReasons(scheduled.skippedReasons, sequences.skippedReasons),
+      processed.skippedReasons,
+    ),
     continued: false,
   }
 }

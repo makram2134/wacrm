@@ -116,6 +116,10 @@ describe('POST /api/ai/summary/[conversationId]', () => {
     expect(h.summarizeConversation).toHaveBeenCalledWith({
       config: expect.objectContaining({ model: 'gemini-3.5-flash-lite' }),
       messages: MESSAGES,
+      // Pool fallback (Feature 2, batch 8): the route passes its
+      // client + account so the summary can retry on the next key.
+      db: expect.anything(),
+      accountId: 'acc-1',
     })
   })
 

@@ -330,7 +330,7 @@ describe('dispatchInboundToAiReply — voice notes', () => {
     media_type: 'audio/ogg; codecs=opus',
   }
 
-  it('transcribes a voice note and answers it in English', async () => {
+  it('transcribes a voice note and answers it in the customer’s language (Hinglish)', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.latestInboundMessage.mockResolvedValue(voiceRow)
     h.transcribeVoiceNote.mockResolvedValue('TikTok followers chahiye')
@@ -347,7 +347,10 @@ describe('dispatchInboundToAiReply — voice notes', () => {
       role: 'user',
       content: '[Voice message] TikTok followers chahiye',
     })
-    expect(generateArgs.systemPrompt).toContain('Reply in English')
+    // Feature 3 (batch 8) SUPERSEDES the old "voice-note replies stay
+    // English" rule: a Hinglish transcript gets a Hinglish reply.
+    expect(generateArgs.systemPrompt).toContain('Roman Urdu / Hinglish')
+    expect(generateArgs.systemPrompt).not.toContain('Reply in English')
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
@@ -754,7 +757,9 @@ describe('dispatchInboundToAiReply — language-aware replies (Feature 6)', () =
     expect(systemPrompt).not.toContain('The customer wrote in Urdu')
   })
 
-  it('voice-note replies stay English even when the transcript is Hinglish', async () => {
+  it('voice-note replies follow the transcript language (Hinglish → Hinglish)', async () => {
+    // Feature 3 (batch 8) SUPERSEDES the old "voice-note replies stay
+    // English" rule: the transcript's language drives the reply.
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.latestInboundMessage.mockResolvedValue({
       content_type: 'audio',
@@ -765,7 +770,7 @@ describe('dispatchInboundToAiReply — language-aware replies (Feature 6)', () =
     h.transcribeVoiceNote.mockResolvedValue('TikTok followers chahiye')
     await dispatchInboundToAiReply(ARGS)
     const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
-    expect(systemPrompt).toContain('Reply in English')
-    expect(systemPrompt).not.toContain('Roman Urdu / Hinglish')
+    expect(systemPrompt).toContain('Roman Urdu / Hinglish')
+    expect(systemPrompt).not.toContain('Reply in English')
   })
 })

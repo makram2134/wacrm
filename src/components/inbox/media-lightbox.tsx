@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  EyeOff,
   ImageOff,
   Loader2,
   ZoomIn,
@@ -26,7 +27,17 @@ import {
 } from "@/components/ui/dialog";
 import { useMediaBlobUrl } from "@/hooks/use-media-blob-url";
 import { downloadMediaMessage } from "@/lib/media/download";
+import {
+  blurAndVerify,
+  blurOutcomeToast,
+  downloadBlob,
+  downloadBlurredPaymentScreenshot,
+  type NormalizedBox,
+} from "@/lib/media/blur-image";
+import { loadMediaBlob } from "@/lib/media/blob-cache";
+import { mediaFilename } from "@/lib/media/filename";
 import { galleryIndexOf, type MediaGalleryItem } from "@/lib/media/gallery";
+import { BlurRegionPicker } from "./blur-region-picker";
 
 /**
  * Full-size viewer for the images and videos in the open conversation
@@ -70,6 +81,16 @@ export function MediaLightbox({
   const [zoomedId, setZoomedId] = useState<string | null>(null);
   const zoomed = activeId !== null && zoomedId === activeId;
   const [downloading, setDownloading] = useState(false);
+  // Manual blur (Feature 1): only on payment-proof images. The mode
+  // and the drawn regions reset when the viewer moves to another
+  // photo, so a box can never land on the wrong image.
+  const [blurMode, setBlurMode] = useState(false);
+  const [manualBoxes, setManualBoxes] = useState<NormalizedBox[]>([]);
+  const [blurringManual, setBlurringManual] = useState(false);
+  useEffect(() => {
+    setBlurMode(false);
+    setManualBoxes([]);
+  }, [activeId]);
 
   const toggleZoom = useCallback(() => {
     setZoomedId((current) => (current === activeId ? null : activeId));
@@ -107,6 +128,19 @@ export function MediaLightbox({
     if (!item || downloading) return;
     setDownloading(true);
     try {
+      // Payment-proof images download blurred (Feature 1): locate,
+      // blur, re-read — nothing is saved when the number can't be
+      // hidden; the toast points at manual selection instead.
+      if (item.isPaymentProof && item.kind === "image") {
+        const outcome = await downloadBlurredPaymentScreenshot(item.message);
+        const toastInfo = blurOutcomeToast(outcome);
+        if (outcome.status === "failed" && outcome.error) {
+          toast.error(outcome.error);
+        } else {
+          toast[toastInfo.kind](t(toastInfo.key));
+        }
+        return;
+      }
       await downloadMediaMessage(item.message);
     } catch {
       toast.error(t("downloadFailed"));
@@ -114,6 +148,38 @@ export function MediaLightbox({
       setDownloading(false);
     }
   }, [downloading, item, t]);
+
+  // Manual blur download: the agent drew the regions in the picker.
+  // Same honest bar as the auto path — the blurred bytes are re-read
+  // and the file is only saved when no number is readable any more.
+  const handleDownloadBlurredManual = useCallback(async () => {
+    if (!item || manualBoxes.length === 0 || blurringManual) return;
+    setBlurringManual(true);
+    try {
+      const blob = await loadMediaBlob(item.url);
+      const result = await blurAndVerify(blob, manualBoxes);
+      if (!result.ok) {
+        toast.error(
+          result.reason === "not_verified"
+            ? t("blurNotVerified")
+            : t("blurFailed"),
+        );
+        return;
+      }
+      downloadBlob(
+        result.blob,
+        mediaFilename(item.message, "image/jpeg").replace(
+          /(\.[^.]+)?$/,
+          "-blurred$1",
+        ),
+      );
+      toast.success(t("blurDownloaded"));
+    } catch {
+      toast.error(t("blurFailed"));
+    } finally {
+      setBlurringManual(false);
+    }
+  }, [item, manualBoxes, blurringManual, t]);
 
   if (!item) return null;
 
@@ -149,6 +215,16 @@ export function MediaLightbox({
                 onClick={toggleZoom}
               />
             )}
+            {/* Manual blur (Feature 1): only on payment-proof images.
+                While selecting, zoom is toolbar-only — a click on the
+                image starts a region instead. */}
+            {item.kind === "image" && item.isPaymentProof && (
+              <ToolbarButton
+                icon={EyeOff}
+                label={t("blurSelectAreas")}
+                onClick={() => setBlurMode((v) => !v)}
+              />
+            )}
             <a
               href={item.url}
               target="_blank"
@@ -175,6 +251,9 @@ export function MediaLightbox({
               zoomed={zoomed}
               onToggleZoom={toggleZoom}
               t={t}
+              blurMode={blurMode}
+              blurBoxes={manualBoxes}
+              onBlurBoxesChange={setManualBoxes}
             />
           ) : (
             <video
@@ -211,6 +290,34 @@ export function MediaLightbox({
             {item.caption}
           </p>
         )}
+
+        {blurMode && item.kind === "image" && item.isPaymentProof && (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[#667781]">
+              {t("blurRegionsSelected", { count: manualBoxes.length })}
+            </span>
+            <span className="text-[#667781]">{t("blurManualHint")}</span>
+            <button
+              type="button"
+              onClick={handleDownloadBlurredManual}
+              disabled={manualBoxes.length === 0 || blurringManual}
+              className="ml-auto flex items-center gap-1 rounded-md bg-[#00A884] px-2 py-1 font-medium text-white hover:bg-[#008069] disabled:opacity-60"
+            >
+              {blurringManual && (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              )}
+              {t("blurDownloadBlurred")}
+            </button>
+            <button
+              type="button"
+              onClick={() => setManualBoxes([])}
+              disabled={manualBoxes.length === 0}
+              className="rounded-md border border-[#E9EDEF] px-2 py-1 font-medium text-[#667781] hover:bg-[#F5F6F6] disabled:opacity-60"
+            >
+              {t("blurClear")}
+            </button>
+          </div>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -221,11 +328,19 @@ function LightboxImage({
   zoomed,
   onToggleZoom,
   t,
+  blurMode = false,
+  blurBoxes = [],
+  onBlurBoxesChange,
 }: {
   item: MediaGalleryItem;
   zoomed: boolean;
   onToggleZoom: () => void;
   t: Translator;
+  /** Manual blur-region selection is active on this image. */
+  blurMode?: boolean;
+  /** Regions drawn by the agent (normalized 0–1000). */
+  blurBoxes?: NormalizedBox[];
+  onBlurBoxesChange?: (boxes: NormalizedBox[]) => void;
 }) {
   // Hits the blob cache when the thumbnail already pulled these bytes, so
   // opening the viewer is instant rather than a second trip through Meta.
@@ -245,6 +360,21 @@ function LightboxImage({
     return (
       <div className="flex h-64 w-full min-w-64 items-center justify-center rounded-lg bg-[#F0F2F5]">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#00A884] border-t-transparent" />
+      </div>
+    );
+  }
+
+  if (blurMode && onBlurBoxesChange) {
+    return (
+      <div className={cn("w-full", MEDIA_MAX_HEIGHT, zoomed && "overflow-auto")}>
+        <BlurRegionPicker
+          src={src}
+          alt={item.caption || t("imageAlt")}
+          zoomed={zoomed}
+          boxes={blurBoxes}
+          onBoxesChange={onBlurBoxesChange}
+          onToggleZoom={onToggleZoom}
+        />
       </div>
     );
   }

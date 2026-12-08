@@ -176,6 +176,12 @@ const FAQ_KEYWORD_RE =
 const PAYMENT_CONFIRMATION_RE =
   /\b(payment|paid|paisa|paisay|screenshot|amount)\b[\s\S]{0,40}\b(kar di(ya|a)?|bhej di(ya|a)?|de di(ya|a)?|done|ho ?ga(y|ya|i)|sent|paid)\b/i
 
+/** Exported for the AI proof-sending path (`../ai/proof-sending.ts`):
+ * a proof request must never match a payment confirmation — the two
+ * are different intents and the confirmation belongs to the payment
+ * flow, not to proof sending. */
+export { PAYMENT_CONFIRMATION_RE }
+
 const ORDER_STATUS_LABELS: Record<string, string> = {
   order_placed: 'Order placed',
   payment_done: 'Payment done',

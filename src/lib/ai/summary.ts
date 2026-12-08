@@ -1,5 +1,7 @@
 import type { AiConfig, AiUsage, ChatMessage } from './types'
 import { generateReply } from './generate'
+import { generateReplyWithPool } from './key-pool'
+import type { SupabaseClient } from '@supabase/supabase-js'
 
 /**
  * Per-chat AI summary (2026-12-08) — for the agent only, never sent
@@ -32,6 +34,13 @@ export interface SummarizeArgs {
   config: AiConfig
   /** Recent conversation turns, oldest first (see buildConversationContext). */
   messages: ChatMessage[]
+  /**
+   * Pool fallback (Feature 2, batch 8): when both are given, the
+   * summary runs through the shared key pool (retry on 429/quota
+   * with the next key). Omitted → the primary key only, as before.
+   */
+  db?: SupabaseClient | null
+  accountId?: string
 }
 
 export interface SummaryResult {
@@ -45,12 +54,23 @@ export interface SummaryResult {
 export async function summarizeConversation({
   config,
   messages,
+  db = null,
+  accountId,
 }: SummarizeArgs): Promise<SummaryResult> {
   const systemPrompt =
     SUMMARY_SYSTEM_PROMPT +
     (config.systemPrompt?.trim()
       ? `\n\nBusiness context:\n${config.systemPrompt.trim()}`
       : '')
-  const { text, usage } = await generateReply({ config, systemPrompt, messages })
+  const { text, usage } =
+    db && accountId
+      ? await generateReplyWithPool({
+          config,
+          systemPrompt,
+          messages,
+          db,
+          accountId,
+        })
+      : await generateReply({ config, systemPrompt, messages })
   return { summary: text.trim(), usage }
 }

@@ -16,6 +16,7 @@ import {
 } from './eligibility'
 import type {
   ConversationCandidate,
+  ConversationMessage,
   CustomerMessage,
   FollowUpInsert,
   FollowUpRow,
@@ -47,9 +48,19 @@ function toFollowUpRow(row: Record<string, unknown>): FollowUpRow {
     service_name: (row.service_name as string | null) ?? null,
     kind: (row.kind as string | null) ?? null,
     message_text: (row.message_text as string | null) ?? null,
+    step: typeof row.step === 'number' ? row.step : null,
     scheduled_for: row.scheduled_for as string,
     status: row.status as string,
     sent_at: (row.sent_at as string | null) ?? null,
+    created_at: row.created_at as string,
+  }
+}
+
+function toConversationMessage(row: Record<string, unknown>): ConversationMessage {
+  return {
+    id: row.id as string,
+    sender_type: row.sender_type as string,
+    content_text: (row.content_text as string | null) ?? null,
     created_at: row.created_at as string,
   }
 }
@@ -74,12 +85,13 @@ function toSalesOrderRow(row: Record<string, unknown>): SalesOrderRow | null {
 
 /**
  * follow_ups column lists. Migration 074 adds `kind` /
- * `message_text`; until it is applied, selecting them fails with
- * PGRST204 (unknown column in the schema cache) — the fallback
- * list keeps the existing price-question flow working.
+ * `message_text`; the Feature-5 fragment adds `step`; until they
+ * are applied, selecting them fails with PGRST204 (unknown column
+ * in the schema cache) — the fallback list keeps the existing
+ * price-question flow working.
  */
 const FOLLOW_UP_COLUMNS =
-  'id, account_id, conversation_id, contact_id, service_name, kind, message_text, scheduled_for, status, sent_at, created_at'
+  'id, account_id, conversation_id, contact_id, service_name, kind, message_text, step, scheduled_for, status, sent_at, created_at'
 const FOLLOW_UP_COLUMNS_LEGACY =
   'id, account_id, conversation_id, contact_id, service_name, scheduled_for, status, sent_at, created_at'
 
@@ -148,6 +160,32 @@ export class SupabaseFollowUpsDb implements FollowUpsDb {
   async getLatestInboundAt(conversationId: string): Promise<string | null> {
     const latest = await this.getLatestCustomerMessage(conversationId)
     return latest?.created_at ?? null
+  }
+
+  async getLatestMessage(conversationId: string): Promise<ConversationMessage | null> {
+    const { data, error } = await this.db
+      .from('messages')
+      .select('id, sender_type, content_text, created_at')
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle()
+    if (error || !data) return null
+    return toConversationMessage(data as Record<string, unknown>)
+  }
+
+  async listRecentMessages(
+    conversationId: string,
+    limit: number,
+  ): Promise<ConversationMessage[]> {
+    const { data, error } = await this.db
+      .from('messages')
+      .select('id, sender_type, content_text, created_at')
+      .eq('conversation_id', conversationId)
+      .order('created_at', { ascending: false })
+      .limit(limit)
+    if (error || !data) return []
+    return (data as Record<string, unknown>[]).map(toConversationMessage)
   }
 
   async getContact(contactId: string): Promise<{ is_blocked: boolean } | null> {
@@ -253,17 +291,22 @@ export class SupabaseFollowUpsDb implements FollowUpsDb {
       scheduled_for: row.scheduled_for,
       status: 'pending',
     }
-    // Sales rows (migration 074) carry kind + message_text. When
-    // the columns don't exist yet the insert fails with PGRST204 —
-    // retry without them so the tick still schedules the reminder
-    // as a plain price_question row instead of failing outright.
-    if (row.kind !== undefined || row.message_text !== undefined) {
+    // Sales rows (migration 074) carry kind + message_text, and
+    // smart-sequence rows (Feature 5) carry kind + message_text +
+    // step. When the columns don't exist yet the insert fails with
+    // PGRST204 — retry without them so the tick still schedules the
+    // reminder as a plain price_question row instead of failing
+    // outright. (A sequence row retried this way degrades to a
+    // one-shot step-1 reminder — the chain can't advance without
+    // the step column, so apply the Feature-5 fragment.)
+    if (row.kind !== undefined || row.message_text !== undefined || row.step !== undefined) {
       const first = await this.db
         .from('follow_ups')
         .insert({
           ...base,
           kind: row.kind ?? 'price_question',
           message_text: row.message_text ?? null,
+          step: row.step ?? 1,
         })
         .select('id')
         .single()
@@ -276,7 +319,7 @@ export class SupabaseFollowUpsDb implements FollowUpsDb {
           return null
         }
         console.warn(
-          '[follow-ups] insert with kind/message_text failed (migration 074 not applied yet), retrying without:',
+          '[follow-ups] insert with kind/message_text/step failed (migration 074 / Feature-5 fragment not applied yet), retrying without:',
           first.error.message,
         )
       }

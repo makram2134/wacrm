@@ -3,7 +3,21 @@ import { supabaseAdmin } from './admin-client'
 import { loadAiConfig } from './config'
 import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
-import { generateReply } from './generate'
+import { runHeadTask } from './hierarchy'
+import { loadKeyPool, geminiPoolKeys } from './key-pool'
+import { loadChatVoiceMode, decideVoiceReply } from './voice-mode'
+import {
+  resolveTtsVoice,
+  synthesizeVoiceWithFallback,
+  TTS_AI_UNAVAILABLE_CODE,
+  TTS_AI_UNAVAILABLE_MESSAGE,
+  type TtsStorage,
+  type TtsSynthesisResult,
+  type VoiceSettingsRow,
+} from '@/lib/experience/tts'
+import type { AiConfig } from './types'
+import type { PoolKey } from './key-pool'
+import { isMissingColumnError } from '@/lib/sales/db'
 import { buildSystemPrompt } from './defaults'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
@@ -20,9 +34,18 @@ import {
 } from '@/lib/store-prices'
 import { isSupportConversation } from './support'
 import {
+  engineSendMedia,
   engineSendText,
   loadAccountMetaCredentials,
 } from '@/lib/flows/meta-send'
+import {
+  findServiceProof,
+  isProofRequest,
+  matchProofService,
+  proofCaption,
+  proofInstructionForSystemPrompt,
+  type ServiceProof,
+} from './proof-sending'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
 
@@ -237,10 +260,12 @@ export async function dispatchInboundToAiReply(
     }
 
     // Transcribe the pending voice note now that we're committed.
-    // Success → the transcript becomes the latest user turn, and the
-    // reply is in English (owner's rule for voice notes). Failure →
-    // send the fixed "couldn't hear it, please type" reply instead of
-    // calling the model on nothing.
+    // Success → the transcript becomes the latest user turn. The
+    // reply follows the customer's own language (Feature 3, batch 8:
+    // Hindi → Hindi, English → English, Hinglish → Hinglish) — this
+    // SUPERSEDES the old standing rule that voice-note replies stay
+    // English. Failure → send the fixed "couldn't hear it, please
+    // type" reply instead of calling the model on nothing.
     let voiceNote = false
     let voiceFallback = false
     if (pendingVoice) {
@@ -308,23 +333,62 @@ export async function dispatchInboundToAiReply(
       contactId,
     ).catch(() => [])
 
-    const systemPrompt = buildSystemPrompt({
+    // Automatic proof sending (AI automation batch, Feature 4) — the
+    // customer asked about a service AND asked for proof. Detection
+    // runs on the latest user turn (a voice transcript included) and
+    // NEVER matches a payment confirmation: `isProofRequest`
+    // excludes PAYMENT_CONFIRMATION_RE, so a "payment kar di,
+    // screenshot bhej di" message can never be consumed or
+    // reclassified here — it stays on the payment flow. The lookup
+    // is fail-open (no proof found → null) and the model is told
+    // either way, so the reply stays consistent with what is sent.
+    // Skipped when the voice note could not be transcribed — there
+    // is no text to match on, and the fixed fallback reply goes out
+    // instead.
+    let proofService: ReturnType<typeof matchProofService> = null
+    let proofToSend: ServiceProof | null = null
+    if (!voiceFallback && isProofRequest(latestUserMessage(messages))) {
+      proofService = matchProofService(
+        latestUserMessage(messages),
+        priceEntries,
+      )
+      if (proofService) {
+        proofToSend = await findServiceProof(db, accountId, proofService)
+      }
+    }
+
+    let systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
-      replyInEnglish: voiceNote,
       priceList: buildPriceListPromptSection(priceEntries),
       salesSection: buildSalesPromptSection({
         ...salesKnowledge,
         customerOrders,
+        // SMM manual-order workflow (Feature 9): only when this
+        // customer actually has a payment-confirmed order does the
+        // model ask for the service link.
+        collectServiceLink: customerOrders.some(
+          (o) => o.status === 'payment_done',
+        ),
       }),
-      // Text messages: reply in the customer's own language (Roman
-      // Urdu/Hinglish or English). Voice notes stay English — the
-      // `replyInEnglish` flag above overrides this instruction.
-      replyLanguage: voiceNote
-        ? undefined
-        : detectCustomerLanguage(latestUserMessage(messages)),
+      // Reply in the customer's own language — text AND voice notes
+      // alike (Feature 3, batch 8). The old "voice notes stay
+      // English" rule is superseded: `replyInEnglish` is no longer
+      // set here, and the transcript's language drives the reply.
+      replyLanguage: detectCustomerLanguage(latestUserMessage(messages)),
     })
+    if (proofService) {
+      systemPrompt +=
+        '\n\n' + proofInstructionForSystemPrompt({
+          service: proofService,
+          proof: proofToSend,
+        })
+    }
+
+    // The key pool, loaded once for this dispatch: the head run
+    // below and the voice synthesis after it share it.
+    const poolKeys = await loadKeyPool(db, accountId)
 
     // Voice-note fallback: nothing to answer from, so skip the model
     // and send the fixed reply. The handoff path below is bypassed —
@@ -333,23 +397,38 @@ export async function dispatchInboundToAiReply(
     if (voiceFallback) {
       replyText = VOICE_TRANSCRIPTION_FALLBACK
     } else {
-      const { text, handoff, usage } = await generateReply({
+      // HEAD → MANAGER → AGENT (Feature 2, batch 8): the head routes
+      // this reply to the owning domain manager's agent, which runs
+      // it with its own key and its own ONE instruction. No hierarchy
+      // configured → head-direct through the shared pool helper
+      // (today's behaviour, unchanged).
+      const {
+        text,
+        handoff,
+        usage,
+        provider: answerProvider,
+        model: answerModel,
+      } = await runHeadTask({
         config,
         systemPrompt,
         messages,
+        db,
+        accountId,
+        poolKeys,
       })
 
       // Record token spend on the account's BYO key. Fire-and-forget so it
       // never adds latency to the customer-facing send: `logAiUsage`
       // swallows its own errors, so the floating promise can't reject.
       // Logged regardless of handoff — the provider call happened either
-      // way.
+      // way. Attributed to the key that actually answered (an agent's
+      // key may be a different provider/model than the primary).
       void logAiUsage(db, {
         accountId,
         conversationId,
         mode: 'auto_reply',
-        provider: config.provider,
-        model: config.model,
+        provider: answerProvider ?? config.provider,
+        model: answerModel ?? config.model,
         usage,
       })
 
@@ -442,14 +521,97 @@ export async function dispatchInboundToAiReply(
       return
     }
 
-    await engineSendText({
-      accountId,
-      userId: configOwnerUserId,
-      conversationId,
-      contactId,
-      text: replyText,
-      aiGenerated: true,
+    // Proof media goes out FIRST (Feature 4), so the text reply can
+    // refer to it ("proof upar bhej di hai"). Best-effort: a failed
+    // media send must never cost the customer their text reply — the
+    // model was already told a proof is being sent, and if the send
+    // fails the text still goes out (the agent sees the missing media
+    // in the thread). Only when a proof was actually found for the
+    // service the customer named.
+    if (proofService && proofToSend) {
+      try {
+        await engineSendMedia({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          kind: proofToSend.kind,
+          link: proofToSend.mediaUrl,
+          caption: proofCaption(proofService),
+        })
+      } catch (proofErr) {
+        console.error(
+          '[ai auto-reply] proof media send failed (sending text reply anyway):',
+          proofErr,
+        )
+      }
+    }
+
+    // AI voice reply (Feature 3, batch 8): the per-chat mode decides
+    // whether this reply goes out as a voice note. Automatic follows
+    // the customer's message type (voice in → voice out, text in →
+    // text out). The transcription-fallback reply stays text — there
+    // is nothing to voice back about a message we could not hear.
+    // A real voice note goes out through the existing voice:true
+    // media path — never fake audio. On synthesis failure the reply
+    // falls back to text, EXCEPT in voice_only mode, where a text
+    // fallback is not allowed: the reply stays unsent and the inbound
+    // waits in the inbox for a human.
+    const voiceMode = await loadChatVoiceMode(db, conversationId)
+    const voiceSettings = await loadVoiceSettingsForDispatch(db, accountId)
+    const decision = decideVoiceReply({
+      mode: voiceMode,
+      inboundIsVoice: voiceNote,
+      defaultVoice: resolveTtsVoice(voiceSettings),
     })
+    let sentAsVoice = false
+    if (decision.sendVoice && decision.voiceName && !voiceFallback) {
+      const audio = await synthesizeAiVoiceReply({
+        db,
+        accountId,
+        config,
+        poolKeys,
+        settings: voiceSettings,
+        voiceName: decision.voiceName,
+        text: replyText,
+      })
+      if (audio.ok) {
+        try {
+          await engineSendMedia({
+            accountId,
+            userId: configOwnerUserId,
+            conversationId,
+            contactId,
+            kind: 'audio',
+            link: audio.audioUrl,
+            // Meta ignores captions on audio; the text is stored as
+            // the message's content_text so the thread + AI context
+            // keep the reply's words.
+            caption: replyText,
+          })
+          sentAsVoice = true
+        } catch (sendErr) {
+          console.error('[ai auto-reply] voice-note send failed:', sendErr)
+        }
+      } else {
+        console.error(
+          '[ai auto-reply] voice synthesis failed:',
+          audio.code,
+          audio.message,
+        )
+        if (voiceMode === 'voice_only') return
+      }
+    }
+    if (!sentAsVoice) {
+      await engineSendText({
+        accountId,
+        userId: configOwnerUserId,
+        conversationId,
+        contactId,
+        text: replyText,
+        aiGenerated: true,
+      })
+    }
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
   }
@@ -527,4 +689,105 @@ async function showTypingIndicator(
   } catch (err) {
     console.warn('[ai auto-reply] typing indicator failed (continuing):', err)
   }
+}
+
+const VOICE_SETTINGS_COLUMNS =
+  'tts_enabled, tts_provider, voice_clone_status, clone_sample_url, voice'
+const VOICE_SETTINGS_COLUMNS_LEGACY =
+  'tts_enabled, tts_provider, voice_clone_status, clone_sample_url'
+
+/**
+ * Read the account's voice_settings row for the auto-reply voice
+ * path (same shape the TTS route reads). Null when the table/row is
+ * missing, or when the `voice` column isn't applied yet (migration
+ * 079 pending) — the code default voice (Fenrir) applies until then.
+ * Never throws: a failed lookup means "TTS not configured", which
+ * the synthesis reports honestly as tts_not_configured.
+ */
+async function loadVoiceSettingsForDispatch(
+  db: ReturnType<typeof supabaseAdmin>,
+  accountId: string,
+): Promise<VoiceSettingsRow | null> {
+  try {
+    const { data, error } = await db
+      .from('voice_settings')
+      .select(VOICE_SETTINGS_COLUMNS)
+      .eq('account_id', accountId)
+      .maybeSingle()
+    if (!error) return (data ?? null) as VoiceSettingsRow | null
+    if (isMissingColumnError(error)) {
+      const legacy = await db
+        .from('voice_settings')
+        .select(VOICE_SETTINGS_COLUMNS_LEGACY)
+        .eq('account_id', accountId)
+        .maybeSingle()
+      if (legacy.error) return null
+      return (legacy.data ?? null) as VoiceSettingsRow | null
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Synthesise the auto-reply's voice note (Feature 3, batch 8).
+ *
+ * TTS is Gemini-native, so only Gemini-capable keys can do it: the
+ * account's primary key when it is a Gemini key, then the pool's
+ * Gemini keys, in rotation order. The shared
+ * `synthesizeVoiceWithFallback` tries each in turn and stops at the
+ * first success — a 429/quota failure on one key falls through to
+ * the next, exactly like chat generation. Never returns fake audio:
+ * every failure is a `{ ok: false, code, message }` the caller
+ * handles (text fallback, or no send in voice_only mode).
+ */
+async function synthesizeAiVoiceReply(args: {
+  db: ReturnType<typeof supabaseAdmin>
+  accountId: string
+  config: AiConfig
+  poolKeys: PoolKey[]
+  settings: VoiceSettingsRow | null
+  voiceName: string
+  text: string
+}): Promise<TtsSynthesisResult> {
+  const { db, accountId, config, poolKeys, settings, voiceName, text } = args
+  const isGemini =
+    config.provider === 'openai_compatible' &&
+    (config.baseUrl ?? '').includes('generativelanguage.googleapis.com')
+  const candidates: { apiKey: string; baseUrl: string | null }[] = [
+    ...(isGemini
+      ? [{ apiKey: config.apiKey, baseUrl: config.baseUrl }]
+      : []),
+    ...geminiPoolKeys(poolKeys).map((key) => ({
+      apiKey: key.apiKey,
+      baseUrl: key.baseUrl,
+    })),
+  ]
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      code: TTS_AI_UNAVAILABLE_CODE,
+      message: TTS_AI_UNAVAILABLE_MESSAGE,
+    }
+  }
+  const storage: TtsStorage = {
+    async uploadOgg(path, ogg) {
+      const { error } = await db.storage
+        .from('chat-media')
+        .upload(path, ogg, { contentType: 'audio/ogg', upsert: false })
+      return { error: error ? new Error(error.message) : null }
+    },
+    publicUrl(path) {
+      return db.storage.from('chat-media').getPublicUrl(path).data.publicUrl
+    },
+  }
+  return synthesizeVoiceWithFallback({
+    settings,
+    text,
+    candidates,
+    storage,
+    accountId,
+    voiceOverride: voiceName,
+  })
 }

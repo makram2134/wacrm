@@ -14,6 +14,10 @@ import { useTranslations } from "next-intl";
 import { cn } from "@/lib/utils";
 import type { Message } from "@/types";
 import { downloadMediaMessage } from "@/lib/media/download";
+import {
+  blurOutcomeToast,
+  downloadBlurredPaymentScreenshot,
+} from "@/lib/media/blur-image";
 import { shouldDownloadDocumentClick } from "@/lib/media/document-click";
 import { useMediaBlobUrl } from "@/hooks/use-media-blob-url";
 import { VoiceMessagePlayer } from "./voice-message-player";
@@ -55,20 +59,38 @@ export function MediaUnavailable({
  * each bubble owns its own in-flight state — a slow 16 MB video shouldn't
  * put a spinner on every other attachment in the thread.
  */
-function useMediaDownload(message: Message, t: Translator) {
+function useMediaDownload(
+  message: Message,
+  t: Translator,
+  blurred = false,
+) {
   const [downloading, setDownloading] = useState(false);
 
   const download = useCallback(async () => {
     if (downloading) return;
     setDownloading(true);
     try {
+      if (blurred) {
+        // Payment-proof download (Feature 1): the number is located,
+        // blurred, and the result re-read before anything is saved.
+        // On any failure nothing is downloaded — the toast says why
+        // and points at manual selection in the image viewer.
+        const outcome = await downloadBlurredPaymentScreenshot(message);
+        const toastInfo = blurOutcomeToast(outcome);
+        if (outcome.status === 'failed' && outcome.error) {
+          toast.error(outcome.error);
+        } else {
+          toast[toastInfo.kind](t(toastInfo.key));
+        }
+        return;
+      }
       await downloadMediaMessage(message);
     } catch {
       toast.error(t("downloadFailed"));
     } finally {
       setDownloading(false);
     }
-  }, [downloading, message, t]);
+  }, [downloading, message, t, blurred]);
 
   return { downloading, download };
 }
@@ -117,16 +139,26 @@ export function MediaImageBubble({
   message,
   onOpen,
   t,
+  blurDownload = false,
 }: {
   message: Message;
   /** Opens the thread's lightbox on this message. Omitted ⇒ not clickable. */
   onOpen?: () => void;
   t: Translator;
+  /**
+   * Payment-proof image (Feature 1): the download button saves the
+   * screenshot with the customer's number blurred, never the raw file.
+   */
+  blurDownload?: boolean;
 }) {
   const { src, status } = useMediaBlobUrl(message.media_url);
   // The fetch can succeed and the bytes still not be a decodable image.
   const [broken, setBroken] = useState(false);
-  const { downloading, download } = useMediaDownload(message, t);
+  const { downloading, download } = useMediaDownload(
+    message,
+    t,
+    blurDownload,
+  );
 
   if (status === "error" || broken) {
     return (

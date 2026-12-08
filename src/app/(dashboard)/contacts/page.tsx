@@ -44,6 +44,8 @@ import {
   Trash2,
   Loader2,
   Users,
+  Megaphone,
+  Tags,
   ChevronLeft,
   ChevronRight,
   SlidersHorizontal,
@@ -55,11 +57,18 @@ import {
 import { ContactForm } from '@/components/contacts/contact-form';
 import { ContactDetailView } from '@/components/contacts/contact-detail-view';
 import { ImportModal } from '@/components/contacts/import-modal';
+import { BulkMessageBuilder } from '@/components/bulk-messaging/bulk-message-builder';
 import { CustomFieldsManager } from '@/components/contacts/custom-fields-manager';
 import { useCan } from '@/hooks/use-can';
 import { GatedButton } from '@/components/ui/gated-button';
 import { useLocale, useTranslations } from 'next-intl';
 import { isVipContact } from '@/lib/experience/badges';
+import {
+  LABEL_BY_KEY,
+  SERVICE_LABEL_KEYS,
+  labelDisplayName,
+  type LabelKey,
+} from '@/lib/labels';
 import {
   contactSearchFilter,
   contactSearchPattern,
@@ -92,6 +101,13 @@ export default function ContactsPage() {
   const [totalCount, setTotalCount] = useState(0);
   // Tag filter — contacts shown must have ANY of these tags (OR).
   const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+  // Feature 6 — label filter: one canonical label at a time
+  // (TikTok / YouTube / Instagram / Facebook / Multi-Service).
+  // A label is a tag whose name is the label key; the filter
+  // replaces the generic tag selection while it is active.
+  const [labelFilter, setLabelFilter] = useState<LabelKey | null>(null);
+  // Feature 6 — auto-label run in flight for the bulk selection.
+  const [labeling, setLabeling] = useState(false);
 
   // Modals
   const [formOpen, setFormOpen] = useState(false);
@@ -108,6 +124,8 @@ export default function ContactsPage() {
   // Bulk selection (page-scoped — only the loaded rows are selectable)
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+  // Feature 7 — bulk message campaign builder for the selection.
+  const [bulkMessageOpen, setBulkMessageOpen] = useState(false);
 
   // Phase 4 — duplicate merge dialog (survivor = mergeTarget).
   const [mergeTarget, setMergeTarget] = useState<Contact | null>(null);
@@ -162,13 +180,28 @@ export default function ContactsPage() {
     let count: number;
     let countIsExact = true;
 
-    if (selectedTagIds.length > 0) {
+    // Feature 6 — label filter: a canonical label (e.g. TikTok
+    // Customer) is a tag whose name is the label key. While one is
+    // active it replaces the generic tag selection; when its tag row
+    // does not exist yet, no contact can carry the label.
+    const labelTagId = labelFilter
+      ? Object.values(tagsMap).find((tag) => tag.name === labelFilter)?.id ?? null
+      : null;
+    if (labelFilter && !labelTagId) {
+      setContacts([]);
+      setTotalCount(0);
+      setLoading(false);
+      return;
+    }
+    const effectiveTagIds = labelFilter && labelTagId ? [labelTagId] : selectedTagIds;
+
+    if (effectiveTagIds.length > 0) {
       // Tag filter active — resolve it server-side (join + distinct +
       // windowed total count + pagination) so a tag covering many
       // contacts can't silently truncate the result or overflow an IN
       // clause. See migration 025_filter_contacts_by_tags.
       const { data, error } = await supabase.rpc('filter_contacts_by_tags', {
-        p_tag_ids: selectedTagIds,
+        p_tag_ids: effectiveTagIds,
         p_search: contactSearchPattern(term),
         p_limit: PAGE_SIZE,
         p_offset: from,
@@ -248,7 +281,7 @@ export default function ContactsPage() {
 
     setContacts(enriched);
     setLoading(false);
-  }, [supabase, page, search, selectedTagIds, tagsMap, t]);
+  }, [supabase, page, search, selectedTagIds, labelFilter, tagsMap, t]);
 
   // Load-once-on-mount-ish data fetches. Each setter inside runs
   // inside an async promise completion (Supabase await), not
@@ -353,6 +386,30 @@ export default function ContactsPage() {
 
     setDeleting(false);
     setBulkDeleteOpen(false);
+  }
+
+  // Feature 6 — auto-label the selected contacts (individually or
+  // via Select All, which fills `selected` with the page's rows).
+  async function handleAutoLabel() {
+    const ids = [...selected];
+    if (ids.length === 0) return;
+    setLabeling(true);
+    try {
+      const res = await fetch('/api/labels/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ contact_ids: ids }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(payload?.error || `HTTP ${res.status}`);
+      const done = (payload?.results ?? []).length;
+      toast.success(t('autoLabelDone', { count: done }));
+      fetchContacts();
+    } catch (err) {
+      toast.error(t('autoLabelFailed', { reason: err instanceof Error ? err.message : '' }));
+    } finally {
+      setLabeling(false);
+    }
   }
 
   // Phase 4 — VIP toggle (feature 12). The flag lives on
@@ -487,9 +544,11 @@ export default function ContactsPage() {
   const allTags = Object.values(tagsMap).sort((a, b) =>
     a.name.localeCompare(b.name)
   );
-  const hasActiveFilters = search.trim().length > 0 || selectedTagIds.length > 0;
+  const hasActiveFilters =
+    search.trim().length > 0 || selectedTagIds.length > 0 || labelFilter !== null;
 
   function toggleTagFilter(tagId: string) {
+    setLabelFilter(null);
     setSelectedTagIds((prev) =>
       prev.includes(tagId)
         ? prev.filter((id) => id !== tagId)
@@ -499,7 +558,16 @@ export default function ContactsPage() {
   }
 
   function clearTagFilters() {
+    setLabelFilter(null);
     setSelectedTagIds([]);
+    setPage(0);
+  }
+
+  // Feature 6 — one label filter at a time; it replaces the generic
+  // tag selection (a contact list filtered by both would be confusing).
+  function toggleLabelFilter(key: LabelKey) {
+    setSelectedTagIds([]);
+    setLabelFilter((prev) => (prev === key ? null : key));
     setPage(0);
   }
 
@@ -616,7 +684,7 @@ export default function ContactsPage() {
                         style={{ backgroundColor: tag.color }}
                       />
                       <span className="text-sm text-popover-foreground truncate">
-                        {tag.name}
+                        {labelDisplayName(tag.name)}
                       </span>
                     </label>
                   ))}
@@ -641,7 +709,7 @@ export default function ContactsPage() {
                     color: tag.color,
                   }}
                 >
-                  {tag.name}
+                  {labelDisplayName(tag.name)}
                   <button
                     onClick={() => toggleTagFilter(id)}
                     aria-label={t('removeTagFilter', { name: tag.name })}
@@ -662,6 +730,58 @@ export default function ContactsPage() {
         )}
       </div>
 
+      {/* Feature 6 — label filter buttons per service category.
+          TikTok shows only TikTok customers, and so on, including
+          Multi-Service. "All" clears the label filter. */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setSelectedTagIds([]);
+            setLabelFilter(null);
+            setPage(0);
+          }}
+          className={
+            labelFilter === null
+              ? 'border-primary bg-primary/10 text-foreground'
+              : 'border-border text-muted-foreground hover:bg-muted'
+          }
+          aria-pressed={labelFilter === null}
+        >
+          {t('labelFilterAll')}
+        </Button>
+        {SERVICE_LABEL_KEYS.map((key) => {
+          const def = LABEL_BY_KEY[key];
+          const active = labelFilter === key;
+          return (
+            <Button
+              key={key}
+              variant="outline"
+              size="sm"
+              onClick={() => toggleLabelFilter(key)}
+              className={
+                active
+                  ? 'border-border text-foreground'
+                  : 'border-border text-muted-foreground hover:bg-muted'
+              }
+              style={
+                active
+                  ? { backgroundColor: def.color + '20', borderColor: def.color, color: def.color }
+                  : undefined
+              }
+              aria-pressed={active}
+            >
+              <span
+                className="size-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: def.color }}
+              />
+              {def.name}
+            </Button>
+          );
+        })}
+      </div>
+
       {/* Bulk action bar */}
       {selected.size > 0 && (
         <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/40 px-4 py-2">
@@ -677,6 +797,27 @@ export default function ContactsPage() {
             >
               {t('clearSelection')}
             </Button>
+            <GatedButton
+              variant="outline"
+              size="sm"
+              canAct={canEdit}
+              gateReason={tGate('reasons.sendMessages')}
+              onClick={() => void handleAutoLabel()}
+              disabled={labeling}
+            >
+              <Tags className="size-4" />
+              {labeling ? t('autoLabeling') : t('autoLabel')}
+            </GatedButton>
+            <GatedButton
+              variant="default"
+              size="sm"
+              canAct={canEdit}
+              gateReason={tGate('reasons.sendMessages')}
+              onClick={() => setBulkMessageOpen(true)}
+            >
+              <Megaphone className="size-4" />
+              {t('sendBulkMessage')}
+            </GatedButton>
             <GatedButton
               variant="destructive"
               size="sm"
@@ -799,7 +940,7 @@ export default function ContactsPage() {
                               color: tag.color,
                             }}
                           >
-                            {tag.name}
+                            {labelDisplayName(tag.name)}
                           </span>
                         ))
                       ) : (
@@ -1005,6 +1146,14 @@ export default function ContactsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Bulk Message Campaign (Feature 7) */}
+      <BulkMessageBuilder
+        open={bulkMessageOpen}
+        onOpenChange={setBulkMessageOpen}
+        contactIds={[...selected]}
+        onSent={() => setSelected(new Set())}
+      />
 
       {/* Bulk Delete Confirmation */}
       <Dialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>

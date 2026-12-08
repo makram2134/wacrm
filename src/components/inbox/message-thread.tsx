@@ -68,8 +68,10 @@ import {
   type NoteMember,
 } from "./internal-notes";
 import { PaymentProofBanner } from "@/components/orders/payment-proof-banner";
+import { DealDescriptionPanel } from "@/components/inbox/deal-description-panel";
 import type { Order } from "@/lib/orders/types";
 import { AiToggleSwitch, type AiTogglePatch } from "./ai-toggle-switch";
+import { VoiceModeSelect } from "./voice-mode-select";
 import { SUPPORT_TAG_NAME } from "@/lib/ai/support";
 import { buildReplyPreview } from "./reply-quote";
 import {
@@ -1439,8 +1441,16 @@ export function MessageThread({
   }, [messages]);
 
   // Images + videos in the thread, in order — the set the media viewer
-  // pages through with ← / →.
-  const mediaGallery = useMemo(() => collectMediaGallery(messages), [messages]);
+  // pages through with ← / →. Payment-proof images are flagged so the
+  // viewer offers manual blur-region selection on them.
+  const mediaGallery = useMemo(
+    () =>
+      collectMediaGallery(
+        messages,
+        new Set(proofOrderByMessageId.keys()),
+      ),
+    [messages, proofOrderByMessageId],
+  );
 
   // Media tab (feature 11): every media message in the thread — image,
   // video, document and audio with a media_url. Derived from the same
@@ -1855,6 +1865,11 @@ export function MessageThread({
             onChange={handleAiPatch}
           />
 
+          {/* Per-chat AI voice reply mode (Feature 3, batch 8):
+              Automatic (follow the customer's message type), Male /
+              Female / Random / Voice Only / Text Only. */}
+          <VoiceModeSelect conversationId={conversation.id} />
+
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
               smaller laptops; this lets agents reclaim it when they just
@@ -2119,6 +2134,7 @@ export function MessageThread({
                           message={msg}
                           avatarUrl={contact?.avatar_url}
                           avatarLabel={displayName}
+                          isPaymentProof={proofOrderByMessageId.has(msg.id)}
                           template={
                             msg.content_type === "template"
                               ? matchMessageTemplate(msg, sentTemplates)
@@ -2177,6 +2193,17 @@ export function MessageThread({
                               prev.filter((o) => o.id !== proofOrder.id),
                             )
                           }
+                        />
+                      )}
+                      {/* Deal description + privacy blur (AI automation
+                          batch, Feature 1): same anchor as the banner —
+                          this message is the payment-proof image for an
+                          open order. The panel generates the copy-ready
+                          group post and offers the blurred download. */}
+                      {proofOrder && msg.content_type === "image" && (
+                        <DealDescriptionPanel
+                          conversationId={conversation.id}
+                          message={msg}
                         />
                       )}
                       </Fragment>

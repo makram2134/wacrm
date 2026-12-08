@@ -35,6 +35,8 @@ function fakeDb(over: Partial<FollowUpsDb> = {}): FollowUpsDb {
   return {
     listRecentConversations: vi.fn().mockResolvedValue([]),
     getLatestCustomerMessage: vi.fn().mockResolvedValue(null),
+    getLatestMessage: vi.fn().mockResolvedValue(null),
+    listRecentMessages: vi.fn().mockResolvedValue([]),
     getLatestInboundAt: vi.fn().mockResolvedValue(null),
     getContact: vi.fn().mockResolvedValue({ is_blocked: false }),
     getAiConfig: vi.fn().mockResolvedValue({ is_active: true, auto_reply_enabled: true }),

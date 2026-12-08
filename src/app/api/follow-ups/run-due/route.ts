@@ -23,6 +23,10 @@ import { getStorePrices } from '@/lib/store-prices'
  * hello_world template is approved and it is useless as a reminder,
  * so `queued` is the expected common outcome until the owner
  * approves a follow-up template. Budgeted (50 per phase per tick).
+ * Smart sequences (Feature 5) run first inside runFollowUps:
+ * details-sent silence → 10m/5m/30m cadence, busy/pay-later
+ * promise → 6h/24h cadence, one sequence per conversation per 7
+ * days, and a customer reply cancels the pending step.
  * Sales follow-ups (abandoned orders + post-delivery upsells,
  * src/lib/sales/recovery.ts) are scheduled after (a)+(b) and sent
  * by a later tick's (b) — same sender, same window rules.

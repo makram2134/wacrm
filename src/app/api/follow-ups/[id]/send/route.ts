@@ -47,7 +47,9 @@ export async function POST(_request: Request, { params }: Params) {
       userId: ownerUserId,
       conversationId: row.conversation_id,
       contactId: row.contact_id,
-      text: buildReminderText(row.service_name),
+      // Sales / smart-sequence rows carry their prepared text; plain
+      // price-question rows fall back to the standard reminder.
+      text: row.message_text ?? buildReminderText(row.service_name),
     })
     await db.updateFollowUp(row.id, { status: 'sent', sent_at: new Date().toISOString() })
     return NextResponse.json({ ok: true, id: row.id, status: 'sent' })

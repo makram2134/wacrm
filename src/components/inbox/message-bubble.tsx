@@ -58,6 +58,12 @@ interface MessageBubbleProps {
    * stays inline and non-clickable.
    */
   onOpenMedia?: (messageId: string) => void;
+  /**
+   * True when this image is the payment-proof image of an open order
+   * (AI automation batch, Feature 1) — its download then blurs the
+   * customer's number first.
+   */
+  isPaymentProof?: boolean;
 }
 
 /**
@@ -175,6 +181,7 @@ function MessageContent({
   onOpenMedia,
   avatarUrl,
   avatarLabel,
+  isPaymentProof,
 }: {
   message: Message;
   template: MessageTemplate | null;
@@ -184,6 +191,8 @@ function MessageContent({
   onOpenMedia?: (messageId: string) => void;
   avatarUrl?: string | null;
   avatarLabel?: string;
+  /** Payment-proof image — its download blurs the number first. */
+  isPaymentProof?: boolean;
 }) {
   // Passed to the media bubbles as a no-arg callback; `undefined` when the
   // parent wired up no viewer, which is what makes them non-clickable.
@@ -201,7 +210,12 @@ function MessageContent({
       return (
         <div>
           {message.media_url ? (
-            <MediaImageBubble message={message} onOpen={openMedia} t={t} />
+            <MediaImageBubble
+              message={message}
+              onOpen={openMedia}
+              t={t}
+              blurDownload={isPaymentProof}
+            />
           ) : (
             <MediaUnavailable label={t("photo")} t={t} />
           )}
@@ -396,6 +410,7 @@ export function MessageBubble({
   reactions,
   onToggleReaction,
   onOpenMedia,
+  isPaymentProof = false,
 }: MessageBubbleProps) {
   const t = useTranslations("Inbox.bubble");
 
@@ -433,6 +448,7 @@ export function MessageBubble({
           onOpenMedia={onOpenMedia}
           avatarUrl={avatarUrl}
           avatarLabel={avatarLabel}
+          isPaymentProof={isPaymentProof}
         />
         <div
           className={cn(

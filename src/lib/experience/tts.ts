@@ -37,6 +37,16 @@ export const DEFAULT_TTS_VOICE = 'Fenrir'
 /** Known deep male Gemini prebuilt voices (for settings UI). */
 export const GEMINI_MALE_VOICES: readonly string[] = ['Fenrir', 'Charon']
 
+/**
+ * Female Gemini prebuilt voice for the AI voice-reply system
+ * (Feature 3, batch 8 — per-chat Female / Random modes). Aoede is
+ * the female counterpart to Fenrir.
+ */
+export const GEMINI_FEMALE_VOICE = 'Aoede'
+
+/** Known female Gemini prebuilt voices (for settings UI). */
+export const GEMINI_FEMALE_VOICES: readonly string[] = ['Aoede', 'Kore', 'Sulafat']
+
 /** The agent's reply text is capped so a TTS request stays a
  *  short voice note, not a monologue. */
 export const TTS_MAX_CHARS = 1000
@@ -111,12 +121,28 @@ export interface TtsSynthesisDeps {
   storage: TtsStorage | null
   accountId: string
   fetchImpl?: typeof fetch
+  /**
+   * Per-reply voice override (Feature 3, batch 8 — the per-chat
+   * voice mode picks the voice for this one reply). A valid Gemini
+   * voice name wins over the saved `voice_settings.voice`; an
+   * invalid/empty value falls back to the saved voice, then Fenrir.
+   */
+  voiceOverride?: string | null
 }
 
-/** Resolve the voice to synthesise with: saved value, else Fenrir. */
-export function resolveTtsVoice(settings: VoiceSettingsRow | null): string {
-  const saved = typeof settings?.voice === 'string' ? settings.voice.trim() : ''
+/**
+ * Resolve the voice to synthesise with: per-reply override first,
+ * then the saved value, else Fenrir.
+ */
+export function resolveTtsVoice(
+  settings: VoiceSettingsRow | null,
+  voiceOverride?: string | null,
+): string {
+  const override =
+    typeof voiceOverride === 'string' ? voiceOverride.trim() : ''
   // Gemini prebuilt voice names are short ASCII identifiers.
+  if (/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(override)) return override
+  const saved = typeof settings?.voice === 'string' ? settings.voice.trim() : ''
   if (/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(saved)) return saved
   return DEFAULT_TTS_VOICE
 }
@@ -213,7 +239,7 @@ export async function resolveTtsSynthesis(
       message: 'Voice-note storage is unavailable, so the audio cannot be sent.',
     }
   }
-  const voice = resolveTtsVoice(settings)
+  const voice = resolveTtsVoice(settings, deps.voiceOverride)
   const endpoint = `${nativeGeminiBase(aiConfig.baseUrl)}models/${GEMINI_TTS_MODEL}:generateContent`
   let res: Response
   try {
@@ -281,4 +307,66 @@ export async function resolveTtsSynthesis(
     }
   }
   return { ok: true, audioUrl: storage.publicUrl(storagePath), storagePath }
+}
+
+// ============================================================
+// Key-pool fallback for TTS (Feature 2, batch 8)
+// ============================================================
+
+export interface TtsPoolCandidate extends TtsAiConfig {
+  /** Pool key id, or null for the account's primary key. */
+  poolKeyId?: string | null
+}
+
+/**
+ * Synthesise with the first candidate key that works.
+ *
+ * Tries each candidate (primary first, then the account's Gemini
+ * pool keys, in the order the caller built) with
+ * `resolveTtsSynthesis` and stops at the first success. Only a
+ * provider-side failure (`tts_provider_error` — 429/quota/auth/5xx
+ * from Gemini) tries the next key; a settings problem, an empty
+ * response, an encode failure, or an upload failure is the same on
+ * every key, so it returns immediately instead of burning quota on
+ * the whole pool. Bounded: at most `candidates.length` attempts.
+ *
+ * Never returns fake audio: every failure is a `{ ok: false, code,
+ * message }` — the caller (auto-reply / TTS route) falls back to
+ * text only when the chat's voice mode allows it, and otherwise
+ * leaves the reply unsent for a human.
+ */
+export async function synthesizeVoiceWithFallback(deps: {
+  settings: VoiceSettingsRow | null
+  text: string
+  candidates: TtsPoolCandidate[]
+  storage: TtsStorage | null
+  accountId: string
+  voiceOverride?: string | null
+  fetchImpl?: typeof fetch
+}): Promise<TtsSynthesisResult> {
+  let lastFailure: TtsSynthesisResult | null = null
+  for (const candidate of deps.candidates) {
+    const result = await resolveTtsSynthesis({
+      settings: deps.settings,
+      text: deps.text,
+      aiConfig: { apiKey: candidate.apiKey, baseUrl: candidate.baseUrl },
+      storage: deps.storage,
+      accountId: deps.accountId,
+      voiceOverride: deps.voiceOverride,
+      fetchImpl: deps.fetchImpl,
+    })
+    if (result.ok) return result
+    lastFailure = result
+    // Only a provider-side failure can differ per key. Everything
+    // else (not configured, empty audio, encode/upload failure) is
+    // key-independent — retrying would just repeat it.
+    if (result.code !== TTS_PROVIDER_ERROR_CODE) return result
+  }
+  return (
+    lastFailure ?? {
+      ok: false,
+      code: TTS_AI_UNAVAILABLE_CODE,
+      message: TTS_AI_UNAVAILABLE_MESSAGE,
+    }
+  )
 }

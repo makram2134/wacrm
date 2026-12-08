@@ -23,6 +23,12 @@ export interface MediaGalleryItem {
   createdAt: string;
   /** Drives the "You" vs contact-name label in the viewer header. */
   fromCustomer: boolean;
+  /**
+   * True when this image is the payment-proof image of an open order
+   * (AI automation batch, Feature 1) — the viewer then offers manual
+   * blur-region selection, and the bubble downloads it blurred.
+   */
+  isPaymentProof?: boolean;
   /** The row itself, so a download can derive its filename. */
   message: Message;
 }
@@ -36,8 +42,12 @@ function galleryKind(message: Message): MediaGalleryKind | null {
 /**
  * Viewable media in thread order. Order matters — it's what ← / → walk,
  * and the thread hands messages over already sorted by `created_at`.
+ * `proofMessageIds` flags the payment-proof images (Feature 1).
  */
-export function collectMediaGallery(messages: Message[]): MediaGalleryItem[] {
+export function collectMediaGallery(
+  messages: Message[],
+  proofMessageIds: ReadonlySet<string> = new Set(),
+): MediaGalleryItem[] {
   const items: MediaGalleryItem[] = [];
   for (const message of messages) {
     const kind = galleryKind(message);
@@ -49,6 +59,7 @@ export function collectMediaGallery(messages: Message[]): MediaGalleryItem[] {
       caption: message.content_text || undefined,
       createdAt: message.created_at,
       fromCustomer: message.sender_type === "customer",
+      isPaymentProof: proofMessageIds.has(message.id),
       message,
     });
   }

@@ -3,7 +3,7 @@ import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { checkRateLimit, rateLimitResponse, RATE_LIMITS } from '@/lib/rate-limit'
 import { loadAiConfig } from '@/lib/ai/config'
 import { buildConversationContext } from '@/lib/ai/context'
-import { generateReply } from '@/lib/ai/generate'
+import { generateReplyWithPool } from '@/lib/ai/key-pool'
 import { buildSmartReplyPrompt, parseSmartReplies } from '@/lib/ai/smart-replies'
 import { latestUserMessage } from '@/lib/ai/query'
 import { logAiUsage } from '@/lib/ai/usage'
@@ -109,12 +109,15 @@ export async function POST(request: Request) {
 
     // The suggestions are a draft-style generation, not an auto-reply:
     // no system prompt, no handoff sentinel — the model answers the
-    // prompt directly with one suggestion per line.
-    const { text, usage } = await generateReply({
+    // prompt directly with one suggestion per line. Key-pool fallback
+    // (Feature 2, batch 8): a 429/quota failure retries with the next key.
+    const { text, usage } = await generateReplyWithPool({
       config,
       systemPrompt:
         'You are a helpful assistant that writes short WhatsApp reply suggestions for a customer-service agent.',
       messages: [{ role: 'user', content: prompt }],
+      db: supabase,
+      accountId,
     })
 
     try {

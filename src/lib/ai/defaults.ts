@@ -60,6 +60,12 @@ export function buildSystemPrompt(args: {
    * The customer's latest message was a voice note (spoken, not typed).
    * The reply is always in English, even if they spoke another language —
    * this overrides the "same language" guideline below.
+   *
+   * SUPERSEDED for auto-reply by Feature 3 (batch 8, 2026-12-08): the
+   * dispatcher no longer sets this — a voice-note reply now follows
+   * the customer's own language via `replyLanguage`, exactly like a
+   * text reply. The flag is kept for other callers that still need
+   * the old behaviour.
    */
   replyInEnglish?: boolean
   /**
@@ -79,9 +85,10 @@ export function buildSystemPrompt(args: {
    */
   salesSection?: string
   /**
-   * Language the customer wrote in (text messages only). Adds a
-   * "reply in the same language" instruction. Ignored when
-   * `replyInEnglish` is set — voice notes are always English.
+   * Language the customer wrote in. Adds a "reply in the same
+   * language" instruction. Ignored when `replyInEnglish` is set.
+   * Voice notes now pass this too (Feature 3, batch 8) — the
+   * transcript's language drives the reply.
    */
   replyLanguage?: CustomerLanguage
 }): string {
@@ -107,9 +114,10 @@ export function buildSystemPrompt(args: {
       'The customer\'s latest message was a voice note (spoken, not typed). Reply in English, even if they spoke another language — do not reply in Hindi, Urdu, or Hinglish.',
     )
   } else if (replyLanguage) {
-    // Text message: match the customer's language (Feature 6). English
-    // needs no extra line — the scaffold already says to reply in the
-    // customer's language — so `languageInstruction` returns null there.
+    // Match the customer's language (Feature 6; voice notes too
+    // since Feature 3, batch 8). English needs no extra line — the
+    // scaffold already says to reply in the customer's language — so
+    // `languageInstruction` returns null there.
     const instruction = languageInstruction(replyLanguage)
     if (instruction) parts.push(instruction)
   }

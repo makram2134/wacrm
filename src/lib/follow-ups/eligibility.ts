@@ -101,6 +101,10 @@ export type SkipReason =
   | 'window_expired'
   /** Sales scheduler: no related service to suggest for an upsell. */
   | 'no_upsell_suggestion'
+  /** Smart sequences: the customer replied after the step was scheduled — the sequence stops. */
+  | 'customer_replied'
+  /** Smart sequences: the trigger is too old for step 1 to still make sense (cron was down). */
+  | 'stale_trigger'
 
 export interface EligibilityInput {
   /** contacts.is_blocked */

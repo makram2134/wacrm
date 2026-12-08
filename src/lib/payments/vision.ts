@@ -129,35 +129,31 @@ export function parseVisionJson(text: string): PaymentVisionResult {
   };
 }
 
+export interface AnalyzePaymentScreenshotBytesArgs {
+  apiKey: string;
+  model: string;
+  /** The account's OpenAI-compatible base URL. The native Gemini base is derived from it. */
+  baseUrl?: string | null;
+  /** Raw image bytes (already downloaded / produced in-process). */
+  bytes: Buffer;
+  mimeType?: string | null;
+}
+
 /**
- * Analyse an inbound payment screenshot with Gemini vision.
- * Downloads the image (capped at 20 MB), sends it inline to the
- * native `generateContent` endpoint, and returns the extracted
- * fields. Throws `AiError` on any failure; the caller treats that
- * as "vision failed" and records the proof without vision data.
+ * Analyse payment-screenshot bytes with Gemini vision. Same
+ * `generateContent` call as `analyzePaymentScreenshot`, but the
+ * caller supplies the bytes — used by the blur-verify route, which
+ * re-reads a blurred image produced in the browser and must not
+ * round-trip it through a URL first.
  */
-export async function analyzePaymentScreenshot(
-  args: AnalyzePaymentScreenshotArgs
+export async function analyzePaymentScreenshotFromBytes(
+  args: AnalyzePaymentScreenshotBytesArgs,
 ): Promise<PaymentVisionResult> {
-  const { apiKey, model, baseUrl, imageUrl } = args;
+  const { apiKey, model, baseUrl } = args;
   const mimeType = args.mimeType || 'image/jpeg';
   const timeoutMs = aiRequestTimeoutMs();
+  const bytes = args.bytes;
 
-  let imageRes: Response;
-  try {
-    imageRes = await fetch(imageUrl, {
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err) {
-    throw toNetworkError(err);
-  }
-  if (!imageRes.ok) {
-    throw new AiError(
-      `Could not download the payment screenshot (HTTP ${imageRes.status}).`,
-      { code: 'image_download_failed', status: 502 }
-    );
-  }
-  const bytes = Buffer.from(await imageRes.arrayBuffer());
   if (bytes.length === 0) {
     throw new AiError('The payment screenshot was empty.', {
       code: 'image_empty',
@@ -211,4 +207,42 @@ export async function analyzePaymentScreenshot(
     });
   }
   return parseVisionJson(text);
+}
+
+/**
+ * Analyse an inbound payment screenshot with Gemini vision.
+ * Downloads the image (capped at 20 MB), sends it inline to the
+ * native `generateContent` endpoint, and returns the extracted
+ * fields. Throws `AiError` on any failure; the caller treats that
+ * as "vision failed" and records the proof without vision data.
+ */
+export async function analyzePaymentScreenshot(
+  args: AnalyzePaymentScreenshotArgs
+): Promise<PaymentVisionResult> {
+  const { apiKey, model, baseUrl, imageUrl } = args;
+  const mimeType = args.mimeType || 'image/jpeg';
+  const timeoutMs = aiRequestTimeoutMs();
+
+  let imageRes: Response;
+  try {
+    imageRes = await fetch(imageUrl, {
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  } catch (err) {
+    throw toNetworkError(err);
+  }
+  if (!imageRes.ok) {
+    throw new AiError(
+      `Could not download the payment screenshot (HTTP ${imageRes.status}).`,
+      { code: 'image_download_failed', status: 502 }
+    );
+  }
+  const bytes = Buffer.from(await imageRes.arrayBuffer());
+  return analyzePaymentScreenshotFromBytes({
+    apiKey,
+    model,
+    baseUrl,
+    bytes,
+    mimeType,
+  });
 }
