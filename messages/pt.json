@@ -434,6 +434,7 @@
       "recordingTooLong": "A gravação é muito longa (mais de 16 MB).",
       "recordingUnsupported": "A gravação de voz não é suportada neste navegador.",
       "microphoneDenied": "Acesso ao microfone negado ou indisponível.",
+      "microphoneDeniedApp": "Microphone access denied. Allow Microphone for the WA CRM Inbox app in your phone's Settings → Apps → WA CRM Inbox → Permissions, then try again.",
       "draftWithAI": "Redigir uma resposta com IA",
       "addCaption": "Adicionar uma legenda…",
       "removeAttachment": "Remover anexo",

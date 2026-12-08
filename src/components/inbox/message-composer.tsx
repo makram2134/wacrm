@@ -47,6 +47,7 @@ import {
   deleteAccountMedia,
   MEDIA_MAX_BYTES_BY_KIND,
 } from "@/lib/storage/upload-media";
+import { isAppBridgeAvailable } from "@/lib/notifications/browser-notify";
 import { ReplyQuote } from "./reply-quote";
 import { useTranslations } from "next-intl";
 import {
@@ -208,6 +209,15 @@ export function MessageComposer({
   const cancelledRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
+  // Hold-to-record (WhatsApp-style): long-press the mic to record, release
+  // to stop and send. A short tap starts a normal recording instead (the
+  // recording bar appears; stop/cancel from there).
+  const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const holdActiveRef = useRef(false);
+  // When true, finalizeRecording sends the voice note straight away instead
+  // of staging it as a draft (set on hold-release, read in finalize).
+  const autoSendRef = useRef(false);
+
   // Viewers (read-only role) can browse the inbox but never send.
   // For solo users this is always true — single-owner accounts pass
   // every capability — so the disabled branch is a no-op there.
@@ -233,6 +243,15 @@ export function MessageComposer({
       // stop() releases the mic stream + audio context inside opus-recorder.
       void recorderRef.current?.stop().catch(() => {});
       removeStaged(draftRef.current?.path);
+      // Hold-to-record cleanup: a mid-hold navigation must not leave the
+      // timer behind. (The window pointerup listener self-removes on the
+      // next pointerup; holdActive is false by then, so it no-ops.)
+      if (holdTimerRef.current) {
+        clearTimeout(holdTimerRef.current);
+        holdTimerRef.current = null;
+      }
+      holdActiveRef.current = false;
+      autoSendRef.current = false;
     };
   }, [clearTimer, removeStaged]);
 
@@ -491,6 +510,8 @@ export function MessageComposer({
 
   // The encoded Ogg/Opus file from opus-recorder → upload as an audio
   // draft. WhatsApp renders Ogg/Opus as a playable voice note.
+  // Hold-to-record sets autoSendRef: then the note is sent straight away
+  // instead of staging as a draft (WhatsApp release-to-send).
   const finalizeRecording = useCallback(
     async (bytes: Uint8Array) => {
       // Uint8Array is a valid BlobPart at runtime; the cast sidesteps the
@@ -507,14 +528,35 @@ export function MessageComposer({
       try {
         const { publicUrl, path } = await uploadAccountMedia(CHAT_MEDIA_BUCKET, file);
         removeStaged(draftRef.current?.path);
-        setDraft({ kind: "audio", mediaUrl: publicUrl, path, filename: file.name, caption: "" });
+        const audioDraft: MediaDraft = {
+          kind: "audio",
+          mediaUrl: publicUrl,
+          path,
+          filename: file.name,
+          caption: "",
+        };
+        if (autoSendRef.current) {
+          autoSendRef.current = false;
+          onSendMedia({
+            kind: audioDraft.kind,
+            mediaUrl: audioDraft.mediaUrl,
+            path: audioDraft.path,
+            // Audio takes no caption (Meta rejects it).
+            caption: undefined,
+            filename: undefined,
+            replyToId: replyTo?.id,
+          });
+          onClearReply?.();
+          return;
+        }
+        setDraft(audioDraft);
       } catch (err) {
         toast.error(err instanceof Error ? err.message : t("uploadFailed"));
       } finally {
         setBusy(false);
       }
     },
-    [removeStaged, t],
+    [removeStaged, t, onSendMedia, onClearReply, replyTo?.id],
   );
 
   const startRecording = useCallback(async () => {
@@ -547,7 +589,12 @@ export function MessageComposer({
     } catch {
       void recorderRef.current?.stop().catch(() => {});
       recorderRef.current = null;
-      toast.error(t("microphoneDenied"));
+      // In the app the usual cause is the Android Microphone permission
+      // (denied at install / in the phone's Settings) — point at that
+      // instead of the generic browser wording.
+      toast.error(
+        isAppBridgeAvailable() ? t("microphoneDeniedApp") : t("microphoneDenied"),
+      );
     }
   }, [inputsDisabled, busy, recording, finalizeRecording, t]);
 
@@ -563,6 +610,64 @@ export function MessageComposer({
     setRecording(false);
     void recorderRef.current?.stop().catch(() => {});
   }, [clearTimer]);
+
+  // ---- Hold-to-record (WhatsApp-style mic button) -------------------
+
+  /** Hold this long before a press counts as a hold (vs a tap). */
+  const HOLD_MS = 500;
+
+  const clearHoldTimer = useCallback(() => {
+    if (holdTimerRef.current) {
+      clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  }, []);
+
+  // Release after a hold: stop the recording and send the voice note
+  // straight away. Attached to the window (not the mic button) so it
+  // still fires when the recording bar has replaced the mic button.
+  const handleHoldRelease = useCallback(() => {
+    window.removeEventListener("pointerup", handleHoldRelease);
+    window.removeEventListener("pointercancel", handleHoldRelease);
+    if (!holdActiveRef.current) return;
+    holdActiveRef.current = false;
+    autoSendRef.current = true;
+    stopRecording();
+  }, [stopRecording]);
+
+  const handleMicPointerDown = useCallback(
+    (e: React.PointerEvent) => {
+      if (inputsDisabled || busy || recording) return;
+      // Don't let the press focus/scroll the composer or start a text
+      // selection while the user holds the mic.
+      e.preventDefault();
+      holdTimerRef.current = setTimeout(() => {
+        holdTimerRef.current = null;
+        holdActiveRef.current = true;
+        window.addEventListener("pointerup", handleHoldRelease);
+        window.addEventListener("pointercancel", handleHoldRelease);
+        void startRecording();
+      }, HOLD_MS);
+    },
+    [inputsDisabled, busy, recording, handleHoldRelease, startRecording],
+  );
+
+  // Released before the hold threshold: a tap — start a normal recording
+  // (the recording bar appears; stop/cancel from there).
+  const handleMicPointerUp = useCallback(() => {
+    if (holdActiveRef.current) return; // hold release is handled on window
+    clearHoldTimer();
+    void startRecording();
+  }, [clearHoldTimer, startRecording]);
+
+  const handleMicPointerLeave = useCallback(() => {
+    if (holdActiveRef.current) {
+      handleHoldRelease();
+      return;
+    }
+    // Pointer slipped off before the hold threshold: not a tap, not a hold.
+    clearHoldTimer();
+  }, [clearHoldTimer, handleHoldRelease]);
 
   // Auto-stop at the cap so a forgotten recording can't blow the
   // upload size limit.
@@ -887,16 +992,37 @@ export function MessageComposer({
             )}
           />
 
-          <GatedButton
-            size="sm"
-            canAct={!readOnly}
-            gateReason={tGate("reasons.sendMessages")}
-            disabled={!text.trim() || sessionExpired || sending}
-            onClick={handleSend}
-            className="order-1 h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
-          >
-            <Send className="h-4 w-4" />
-          </GatedButton>
+          {/* Right-side slot, WhatsApp-style: the mic when the input is
+              empty, the send button once the user types. Tap the mic to
+              record (the recording bar appears); hold it to record and
+              send on release. */}
+          {!text.trim() ? (
+            <button
+              type="button"
+              disabled={inputsDisabled || busy}
+              onPointerDown={handleMicPointerDown}
+              onPointerUp={handleMicPointerUp}
+              onPointerLeave={handleMicPointerLeave}
+              onPointerCancel={handleMicPointerLeave}
+              onContextMenu={(e) => e.preventDefault()}
+              title={readOnly ? t("readOnlyTitle") : t("voiceNote")}
+              aria-label={t("voiceNote")}
+              className="order-1 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary p-0 text-primary-foreground hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-40 sm:order-3"
+            >
+              <Mic className="h-4 w-4" />
+            </button>
+          ) : (
+            <GatedButton
+              size="sm"
+              canAct={!readOnly}
+              gateReason={tGate("reasons.sendMessages")}
+              disabled={sessionExpired || sending}
+              onClick={handleSend}
+              className="order-1 h-9 w-9 shrink-0 bg-primary p-0 hover:bg-primary/90 disabled:opacity-40 sm:order-3"
+            >
+              <Send className="h-4 w-4" />
+            </GatedButton>
+          )}
         </div>
       )}
 
