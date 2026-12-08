@@ -5,6 +5,7 @@ export const INBOX_FILTERS = [
   "unread",
   "waiting",
   "unassigned",
+  "mine",
   "expiring",
   "open",
   "pending",
@@ -42,6 +43,12 @@ export function applyInboxFilter(
   conversations: Conversation[],
   filter: InboxFilter,
   now: number,
+  /**
+   * Signed-in user id. Only the "mine" filter needs it; without one
+   * "mine" matches nothing rather than guessing (an agent with no
+   * resolved identity owns no chats).
+   */
+  currentUserId?: string | null,
 ): Conversation[] {
   switch (filter) {
     case "all":
@@ -54,6 +61,14 @@ export function applyInboxFilter(
       return conversations.filter((c) => isWindowClosing(c, now)).sort(byOldestInbound);
     case "unassigned":
       return conversations.filter((c) => c.status === "open" && !c.assigned_agent_id);
+    case "mine":
+      // Every status, not just open: "mine" is "my conversations",
+      // and the status filters already exist for narrowing it down.
+      // (Contrast "unassigned", which is open-only because a closed
+      // chat with no owner is nobody's problem.)
+      return currentUserId
+        ? conversations.filter((c) => c.assigned_agent_id === currentUserId)
+        : [];
     default:
       return conversations.filter((c) => c.status === (filter as ConversationStatus));
   }

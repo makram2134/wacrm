@@ -360,6 +360,7 @@
       "filterUnread": "읽지 않음",
       "filterWaiting": "답장 대기",
       "filterUnassigned": "미배정",
+      "filterMine": "내 담당",
       "filterExpiring": "응답 창 종료 임박",
       "filterOpen": "열림",
       "filterPending": "대기 중",
@@ -370,6 +371,7 @@
       "clearAll": "모두 지우기",
       "noConversations": "대화를 찾을 수 없습니다",
       "noMessagesYet": "아직 메시지가 없습니다",
+      "assignedTo": "{name} 담당",
       "aiOn": "AI",
       "aiOnTitle": "AI is handling this chat",
       "aiHandover": "Handover",
@@ -1811,6 +1813,10 @@
       "optional": "(선택)",
       "labelPlaceholder": "예: Sara — 지원팀",
       "labelHint": "아래 대기 목록에서 링크를 누구에게 보냈는지 기억하는 데 도움이 됩니다.",
+      "emailLabel": "이메일",
+      "emailPlaceholder": "예: sara@example.com",
+      "emailHint": "이 초대의 대상 — 대기 목록에 표시됩니다. 이메일은 발송되지 않습니다. 링크를 직접 공유해 주세요.",
+      "emailInvalid": "유효한 이메일 주소를 입력하세요",
       "cancel": "취소",
       "creating": "만드는 중...",
       "generateLink": "링크 생성",
@@ -2992,6 +2998,7 @@
         "loadFailed": "초대 목록을 불러오지 못했습니다",
         "roleInvalid": "역할은 admin, agent, viewer 중 하나여야 합니다",
         "labelTooLong": "라벨은 {max}자 이하여야 합니다",
+        "emailInvalid": "유효한 이메일 주소를 입력하세요",
         "createFailed": "초대를 생성하지 못했습니다"
       },
       "members": {
@@ -3174,6 +3181,13 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id가 필요합니다",
       "dbDeleteFailed": "대화를 삭제하지 못했습니다"
+    },
+    "assignConversation": {
+      "assigneeRequired": "'assigned_agent_id'는 구성원 ID 또는 null이어야 합니다",
+      "conversationNotFound": "대화를 찾을 수 없습니다",
+      "notAllowed": "자신에게만 채팅을 배정할 수 있습니다",
+      "assigneeNotMember": "해당 사용자는 이 계정의 구성원이 아닙니다",
+      "updateFailed": "배정을 업데이트하지 못했습니다"
     },
     "starMessage": {
       "messageNotFound": "메시지를 찾을 수 없습니다",

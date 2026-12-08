@@ -75,7 +75,7 @@ export function ConversationList({
   // they merge cleanly; the keys land in messages/*.json via the
   // coordinator — until then next-intl falls back to the key itself.
   const st = useTranslations("Inbox.snooze");
-  const { accountId } = useAuth();
+  const { accountId, user } = useAuth();
 
   // Account-level AI picture, fetched once (30s module cache, shared
   // with the thread-header switch) — the per-row indicator needs it to
@@ -100,6 +100,7 @@ export function ConversationList({
     { label: t("filterUnread"), value: "unread" },
     { label: t("filterWaiting"), value: "waiting" },
     { label: t("filterUnassigned"), value: "unassigned" },
+    { label: t("filterMine"), value: "mine" },
     { label: t("filterExpiring"), value: "expiring" },
     { label: t("filterOpen"), value: "open" },
     { label: t("filterPending"), value: "pending" },
@@ -221,6 +222,40 @@ export function ConversationList({
     };
   }, []);
 
+  // Team roster for the assignee chip on each row — one fetch,
+  // shared by every row. GET /api/account/members returns names for
+  // every member (emails are admin+-only, which the chip never
+  // needs). Refetched on resyncToken so a teammate who joins (or
+  // renames themselves) mid-session shows up without a reload. A
+  // failed fetch just means rows render without the chip.
+  const [memberNameById, setMemberNameById] = useState<Map<string, string>>(
+    new Map(),
+  );
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/account/members", { cache: "no-store" });
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          members?: { user_id: string; full_name: string }[];
+        };
+        if (!cancelled && data.members) {
+          setMemberNameById(
+            new Map(
+              data.members.map((m) => [m.user_id, m.full_name || ""]),
+            ),
+          );
+        }
+      } catch {
+        // Roster unavailable — rows render without the assignee chip.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [resyncToken]);
+
   // Company options are derived from the loaded conversations — there's no
   // separate companies table, and only companies with a live conversation
   // are worth offering as an inbox filter.
@@ -240,7 +275,7 @@ export function ConversationList({
   }, [tags]);
 
   const filtered = useMemo(() => {
-    let result = applyInboxFilter(conversations, filter, now);
+    let result = applyInboxFilter(conversations, filter, now, user?.id);
 
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
@@ -263,7 +298,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany]);
+  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, user?.id]);
 
   // Snooze split — applied AFTER the existing filter/search, so those
   // keep behaving exactly as before. A snoozed chat is one whose
@@ -511,6 +546,7 @@ export function ConversationList({
                   onConversationChanged={onConversationChanged}
                   now={now}
                   aiAccountStatus={aiAccountStatus}
+                  memberNameById={memberNameById}
                   t={t}
                   st={st}
                 />
@@ -548,6 +584,7 @@ export function ConversationList({
                       onConversationChanged={onConversationChanged}
                       now={now}
                       aiAccountStatus={aiAccountStatus}
+                      memberNameById={memberNameById}
                       t={t}
                       st={st}
                     />
@@ -578,6 +615,8 @@ interface ConversationItemProps {
     autoReplyOn: boolean;
     hasActiveMessageAutomations: boolean;
   } | null;
+  /** Team roster (user id → full name) for the assignee chip. */
+  memberNameById: Map<string, string>;
   t: ReturnType<typeof useTranslations>;
   /** Snooze strings (Inbox.snooze namespace), passed from the parent. */
   st: ReturnType<typeof useTranslations>;
@@ -590,6 +629,7 @@ function ConversationItem({
   onConversationChanged,
   now,
   aiAccountStatus,
+  memberNameById,
   t,
   st,
 }: ConversationItemProps) {
@@ -700,6 +740,15 @@ function ConversationItem({
     supportMode: isSupportContact(conversation.contact?.tags),
   });
 
+  // Team inbox: who owns this chat. The roster lookup is best-effort
+  // — an assignee the roster hasn't resolved yet (joined after the
+  // fetch) simply renders no chip until the next refetch, rather
+  // than a wrong initial.
+  const assigneeName = conversation.assigned_agent_id
+    ? (memberNameById.get(conversation.assigned_agent_id) ?? "")
+    : "";
+  const assigneeInitial = assigneeName.charAt(0).toUpperCase();
+
   return (
     // A div (not a <button>) so the row menu can nest a real button
     // inside it — a button-in-button is invalid HTML and breaks the
@@ -789,6 +838,14 @@ function ConversationItem({
             {conversation.last_message_text || t("noMessagesYet")}
           </p>
           <div className="flex shrink-0 items-center gap-1.5">
+            {assigneeInitial && (
+              <span
+                className="flex h-4 w-4 items-center justify-center rounded-full bg-primary/15 text-[9px] font-bold text-primary"
+                title={t("assignedTo", { name: assigneeName })}
+              >
+                {assigneeInitial}
+              </span>
+            )}
             {conversation.unread_count > 0 && (
               <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground">
                 {conversation.unread_count}

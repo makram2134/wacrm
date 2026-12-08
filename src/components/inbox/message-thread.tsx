@@ -421,7 +421,7 @@ export function MessageThread({
   const tTimer = useTranslations("Inbox.sessionTimer");
   const tQuote = useTranslations("Inbox.replyQuote");
 
-  const { user } = useAuth();
+  const { user, canManageMembers, isViewer } = useAuth();
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -1298,19 +1298,33 @@ export function MessageThread({
     async (agentId: string | null) => {
       if (!conversation) return;
 
-      const supabase = createClient();
-      const { data, error } = await supabase
-        .from("conversations")
-        .update({ assigned_agent_id: agentId })
-        .eq("id", conversation.id)
-        .select("assigned_agent_id")
-        .single();
-
-      if (error) {
-        console.error("Failed to update assignment:", error);
+      // Server-side assignment (POST /api/conversations/[id]/assign).
+      // The route enforces who may assign whom — a direct Supabase
+      // write from the browser cannot, so the old write let any agent
+      // hand a chat to anyone. Only `assigned_agent_id` is written,
+      // so the AI toggle / auto-reply / assign_conversation
+      // automation keep working exactly as before.
+      let res: Response;
+      try {
+        res = await fetch(`/api/conversations/${conversation.id}/assign`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ assigned_agent_id: agentId }),
+        });
+      } catch (err) {
+        console.error("Failed to update assignment:", err);
         toast.error(t("assignmentUpdateFailed"));
         return;
       }
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        toast.error(payload?.error || t("assignmentUpdateFailed"));
+        return;
+      }
+      const data = (await res.json().catch(() => ({}))) as {
+        assigned_agent_id?: string | null;
+        rejected?: boolean;
+      };
 
       const { assignedAgentId, rejected } = resolveAssignmentResult(
         agentId,
@@ -1384,6 +1398,17 @@ export function MessageThread({
   );
   const assignedAgentId = conversation.assigned_agent_id ?? null;
   const currentAssignee = profiles.find((p) => p.user_id === assignedAgentId);
+  // Team inbox: who the dropdown offers. Admin+ sees every teammate
+  // (reassigning others is admin-only); an agent sees only
+  // themselves — claim / release own. A viewer gets no dropdown at
+  // all. The API route enforces the same policy server-side; this
+  // only keeps the UI from offering what the server would refuse.
+  const assignableProfiles = canManageMembers
+    ? profiles
+    : profiles.filter((p) => p.user_id === user?.id);
+  const canUnassignHere =
+    assignedAgentId !== null &&
+    (canManageMembers || assignedAgentId === user?.id);
   const assignLabel = assignedAgentId
     ? (currentAssignee?.full_name ?? t("assigned"))
     : t("assign");
@@ -1538,7 +1563,9 @@ export function MessageThread({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Assign dropdown */}
+          {/* Assign dropdown — hidden for viewers (read-only).
+              Admin+ picks any teammate; an agent only themselves. */}
+          {!isViewer && (
           <DropdownMenu>
             <DropdownMenuTrigger
               className={cn(
@@ -1554,12 +1581,12 @@ export function MessageThread({
               align="end"
               className="border-border bg-popover"
             >
-              {profiles.length === 0 ? (
+              {assignableProfiles.length === 0 ? (
                 <DropdownMenuItem disabled className="text-sm text-muted-foreground">
                   {t("noTeammates")}
                 </DropdownMenuItem>
               ) : (
-                profiles.map((p) => {
+                assignableProfiles.map((p) => {
                   const isSelected = p.user_id === assignedAgentId;
                   const presence = getPresence(p.user_id);
                   return (
@@ -1589,7 +1616,7 @@ export function MessageThread({
                   );
                 })
               )}
-              {assignedAgentId && (
+              {canUnassignHere && (
                 <>
                   <DropdownMenuSeparator className="bg-border" />
                   <DropdownMenuItem
@@ -1602,6 +1629,7 @@ export function MessageThread({
               )}
             </DropdownMenuContent>
           </DropdownMenu>
+          )}
         </div>
       </div>
 

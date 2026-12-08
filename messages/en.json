@@ -360,6 +360,7 @@
       "filterUnread": "Unread",
       "filterWaiting": "Waiting for reply",
       "filterUnassigned": "Unassigned",
+      "filterMine": "Mine",
       "filterExpiring": "Reply window closing",
       "filterOpen": "Open",
       "filterPending": "Pending",
@@ -370,6 +371,7 @@
       "clearAll": "Clear all",
       "noConversations": "No conversations found",
       "noMessagesYet": "No messages yet",
+      "assignedTo": "Assigned to {name}",
       "aiOn": "AI",
       "aiOnTitle": "AI is handling this chat",
       "aiHandover": "Handover",
@@ -1811,6 +1813,10 @@
       "optional": "(optional)",
       "labelPlaceholder": "e.g. Sara — support team",
       "labelHint": "Helps you remember who you sent the link to in the pending list below.",
+      "emailLabel": "Email",
+      "emailPlaceholder": "e.g. sara@example.com",
+      "emailHint": "Who this invite is for — shown in the pending list. No email is sent; share the link with them yourself.",
+      "emailInvalid": "Enter a valid email address",
       "cancel": "Cancel",
       "creating": "Creating...",
       "generateLink": "Generate link",
@@ -2992,6 +2998,7 @@
         "loadFailed": "Failed to load invitations",
         "roleInvalid": "'role' must be one of admin, agent, viewer",
         "labelTooLong": "Label must be {max} characters or fewer",
+        "emailInvalid": "Enter a valid email address",
         "createFailed": "Failed to create invitation"
       },
       "members": {
@@ -3174,6 +3181,13 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id is required",
       "dbDeleteFailed": "Failed to delete conversation"
+    },
+    "assignConversation": {
+      "assigneeRequired": "'assigned_agent_id' must be a member id or null",
+      "conversationNotFound": "Conversation not found",
+      "notAllowed": "You can only assign chats to yourself",
+      "assigneeNotMember": "That user is not a member of this account",
+      "updateFailed": "Failed to update assignment"
     },
     "starMessage": {
       "messageNotFound": "Message not found",

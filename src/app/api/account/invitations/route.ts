@@ -25,6 +25,8 @@ import {
   generateInviteToken,
   inviteExpiresAt,
   inviteUrl,
+  isValidInviteEmail,
+  MAX_INVITE_EMAIL_LEN,
 } from "@/lib/auth/invitations";
 import { isAccountRole } from "@/lib/auth/roles";
 import {
@@ -35,6 +37,24 @@ import {
 import { getT } from "@/lib/i18n/translate";
 
 const t = getT("Api");
+
+/** Postgres "undefined column" — the `invited_email` column (migration 073) is not applied yet. */
+function isMissingColumn(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "42703"
+  );
+}
+
+// Columns the list endpoint returns. `invited_email` lands with
+// migration 073; the pre-migration list is the same minus that one
+// column, so GET degrades to it on 42703 instead of failing the
+// whole Members tab when code ships before the migration.
+const INVITATION_COLUMNS =
+  "id, role, label, invited_email, created_by_user_id, created_at, expires_at, accepted_at, accepted_by_user_id";
+const INVITATION_COLUMNS_PRE_073 =
+  "id, role, label, created_by_user_id, created_at, expires_at, accepted_at, accepted_by_user_id";
 
 // Resolve the base URL we publish invite links under.
 //
@@ -143,15 +163,28 @@ export async function GET() {
   try {
     const ctx = await requireRole("admin");
 
-    const { data, error } = await ctx.supabase
-      .from("account_invitations")
-      .select(
-        "id, role, label, created_by_user_id, created_at, expires_at, accepted_at, accepted_by_user_id",
-      )
+    // The two selects return different row shapes (with / without
+    // `invited_email`), so the pair is typed wide and the JSON
+    // response carries whichever landed.
+    let { data, error }: { data: unknown[] | null; error: unknown } =
+      await ctx.supabase
+        .from("account_invitations")
+        .select(INVITATION_COLUMNS)
       .eq("account_id", ctx.accountId)
       .is("accepted_at", null)
       .gt("expires_at", new Date().toISOString())
       .order("created_at", { ascending: false });
+
+    if (error && isMissingColumn(error)) {
+      // Migration 073 not applied yet — same list without the email.
+      ({ data, error } = await ctx.supabase
+        .from("account_invitations")
+        .select(INVITATION_COLUMNS_PRE_073)
+        .eq("account_id", ctx.accountId)
+        .is("accepted_at", null)
+        .gt("expires_at", new Date().toISOString())
+        .order("created_at", { ascending: false }));
+    }
 
     if (error) {
       console.error("[GET /api/account/invitations] fetch error:", error);
@@ -182,7 +215,7 @@ export async function POST(request: Request) {
     if (!limit.success) return rateLimitResponse(limit);
 
     const body = (await request.json().catch(() => null)) as
-      | { role?: unknown; expiresInDays?: unknown; label?: unknown }
+      | { role?: unknown; expiresInDays?: unknown; label?: unknown; email?: unknown }
       | null;
 
     const role = body?.role;
@@ -217,20 +250,53 @@ export async function POST(request: Request) {
       label = trimmed === "" ? null : trimmed;
     }
 
+    // Optional addressee email (feature 13, team inbox). Recorded on
+    // the row so the pending list shows who the invite was issued to.
+    // It is NOT a delivery address — wacrm has no email-sending
+    // setup, so the admin still shares the link (copy / WhatsApp) and
+    // the address is never mailed to and never checked at redeem time.
+    let invitedEmail: string | null = null;
+    if (typeof body?.email === "string") {
+      const trimmed = body.email.trim().toLowerCase();
+      if (trimmed !== "") {
+        if (trimmed.length > MAX_INVITE_EMAIL_LEN || !isValidInviteEmail(trimmed)) {
+          return NextResponse.json(
+            { error: t('account.invitations.emailInvalid') },
+            { status: 400 },
+          );
+        }
+        invitedEmail = trimmed;
+      }
+    }
+
     const { token, hash } = generateInviteToken();
 
-    const { data, error } = await ctx.supabase
+    const insertRow: Record<string, unknown> = {
+      account_id: ctx.accountId,
+      token_hash: hash,
+      role,
+      created_by_user_id: ctx.userId,
+      label,
+      invited_email: invitedEmail,
+      expires_at: expiresAt.toISOString(),
+    };
+
+    let { data, error } = await ctx.supabase
       .from("account_invitations")
-      .insert({
-        account_id: ctx.accountId,
-        token_hash: hash,
-        role,
-        created_by_user_id: ctx.userId,
-        label,
-        expires_at: expiresAt.toISOString(),
-      })
-      .select("id, role, label, expires_at, created_at")
+      .insert(insertRow)
+      .select("id, role, label, invited_email, expires_at, created_at")
       .single();
+
+    if (error && isMissingColumn(error) && invitedEmail !== null) {
+      // Migration 073 not applied yet — the invite itself is still
+      // valid; only the addressee record is dropped.
+      delete insertRow.invited_email;
+      ({ data, error } = await ctx.supabase
+        .from("account_invitations")
+        .insert(insertRow)
+        .select("id, role, label, expires_at, created_at")
+        .single());
+    }
 
     if (error || !data) {
       console.error("[POST /api/account/invitations] insert error:", error);

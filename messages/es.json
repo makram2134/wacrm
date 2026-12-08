@@ -360,6 +360,7 @@
       "filterUnread": "Sin leer",
       "filterWaiting": "Esperan respuesta",
       "filterUnassigned": "Sin asignar",
+      "filterMine": "Mías",
       "filterExpiring": "Ventana a punto de cerrar",
       "filterOpen": "Abiertas",
       "filterPending": "Pendientes",
@@ -370,6 +371,7 @@
       "clearAll": "Limpiar todo",
       "noConversations": "No se encontraron conversaciones",
       "noMessagesYet": "Aún no hay mensajes",
+      "assignedTo": "Asignado a {name}",
       "aiOn": "AI",
       "aiOnTitle": "AI is handling this chat",
       "aiHandover": "Handover",
@@ -1811,6 +1813,10 @@
       "optional": "(opcional)",
       "labelPlaceholder": "p. ej. Sara — equipo de soporte",
       "labelHint": "Te ayuda a recordar a quién enviaste el enlace en la lista de pendientes de abajo.",
+      "emailLabel": "Correo electrónico",
+      "emailPlaceholder": "p. ej., sara@example.com",
+      "emailHint": "Para quién es esta invitación — se muestra en la lista de pendientes. No se envía ningún correo; comparte el enlace tú mismo.",
+      "emailInvalid": "Introduce una dirección de correo válida",
       "cancel": "Cancelar",
       "creating": "Creando...",
       "generateLink": "Generar enlace",
@@ -2992,6 +2998,7 @@
         "loadFailed": "Error al cargar las invitaciones",
         "roleInvalid": "El rol debe ser admin, agent o viewer",
         "labelTooLong": "La etiqueta debe tener {max} caracteres o menos",
+        "emailInvalid": "Introduce una dirección de correo válida",
         "createFailed": "Error al crear la invitación"
       },
       "members": {
@@ -3174,6 +3181,13 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id es obligatorio",
       "dbDeleteFailed": "No se pudo eliminar la conversación"
+    },
+    "assignConversation": {
+      "assigneeRequired": "'assigned_agent_id' debe ser un id de miembro o null",
+      "conversationNotFound": "Conversación no encontrada",
+      "notAllowed": "Solo puedes asignarte chats a ti mismo",
+      "assigneeNotMember": "Ese usuario no es miembro de esta cuenta",
+      "updateFailed": "No se pudo actualizar la asignación"
     },
     "starMessage": {
       "messageNotFound": "Mensaje no encontrado",

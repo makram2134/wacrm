@@ -360,6 +360,7 @@
       "filterUnread": "Não lidas",
       "filterWaiting": "Aguardando resposta",
       "filterUnassigned": "Sem responsável",
+      "filterMine": "Minhas",
       "filterExpiring": "Janela fechando",
       "filterOpen": "Abertas",
       "filterPending": "Pendentes",
@@ -370,6 +371,7 @@
       "clearAll": "Limpar tudo",
       "noConversations": "Nenhuma conversa encontrada",
       "noMessagesYet": "Nenhuma mensagem ainda",
+      "assignedTo": "Atribuída a {name}",
       "aiOn": "AI",
       "aiOnTitle": "AI is handling this chat",
       "aiHandover": "Handover",
@@ -1811,6 +1813,10 @@
       "optional": "(opcional)",
       "labelPlaceholder": "ex.: Sara — equipe de suporte",
       "labelHint": "Ajuda você a lembrar para quem enviou o link na lista de pendentes abaixo.",
+      "emailLabel": "E-mail",
+      "emailPlaceholder": "ex.: sara@example.com",
+      "emailHint": "Para quem é este convite — exibido na lista de pendentes. Nenhum e-mail é enviado; compartilhe o link você mesmo.",
+      "emailInvalid": "Digite um endereço de e-mail válido",
       "cancel": "Cancelar",
       "creating": "Criando...",
       "generateLink": "Gerar link",
@@ -2992,6 +2998,7 @@
         "loadFailed": "Falha ao carregar os convites",
         "roleInvalid": "A função deve ser admin, agent ou viewer",
         "labelTooLong": "O rótulo deve ter no máximo {max} caracteres",
+        "emailInvalid": "Digite um endereço de e-mail válido",
         "createFailed": "Falha ao criar o convite"
       },
       "members": {
@@ -3174,6 +3181,13 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id é obrigatório",
       "dbDeleteFailed": "Não foi possível excluir a conversa"
+    },
+    "assignConversation": {
+      "assigneeRequired": "'assigned_agent_id' deve ser um id de membro ou null",
+      "conversationNotFound": "Conversa não encontrada",
+      "notAllowed": "Você só pode atribuir conversas a si mesmo",
+      "assigneeNotMember": "Esse usuário não é membro desta conta",
+      "updateFailed": "Falha ao atualizar a atribuição"
     },
     "starMessage": {
       "messageNotFound": "Mensagem não encontrada",

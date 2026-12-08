@@ -99,3 +99,21 @@ export function clampExpiryDays(expiresInDays: number | undefined): number {
   }
   return Math.min(Math.floor(expiresInDays), MAX_INVITE_EXPIRY_DAYS);
 }
+
+/** Hard ceiling on an invitee email address (RFC 5321 path limit). */
+export const MAX_INVITE_EMAIL_LEN = 254;
+
+/**
+ * Whether `email` looks like a deliverable addressee for an invite.
+ * Deliberately permissive — one `@`, a non-empty local part, a domain
+ * with a dot, no whitespace — because the invite is delivered as a
+ * shareable link, not by an email service (wacrm has none; see the
+ * `invited_email` column comment in migration 073). The address is
+ * addressee metadata shown in the pending list, never a delivery
+ * target, so rejecting exotic-but-valid addresses would only lose
+ * invites; accepting a malformed one only mislabels a row.
+ */
+export function isValidInviteEmail(email: string): boolean {
+  if (email.length === 0 || email.length > MAX_INVITE_EMAIL_LEN) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
