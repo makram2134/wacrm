@@ -333,6 +333,21 @@
         "days": "{value} d {remainder} h",
         "daysOnly": "{value} d"
       }
+    },
+    "dailyReport": {
+      "description": "Leads, orders and unreplied chats for {date}.",
+      "loadFailed": "Couldn't load yesterday's report.",
+      "newLeads": "New leads",
+      "newLeadsHint": "Conversations started yesterday.",
+      "orders": "Orders placed",
+      "ordersHint": "Orders created yesterday, excluding cancelled ones.",
+      "ordersTotal": "Total {total}",
+      "retry": "Try again",
+      "title": "Yesterday's report",
+      "unreplied": "Unreplied chats",
+      "unrepliedHint": "Latest message is from the customer, with no agent or bot reply since.",
+      "viewInbox": "View inbox →",
+      "viewOrders": "View orders →"
     }
   },
   "Inbox": {
@@ -421,7 +436,11 @@
       "aiToggleUpdateError": "Couldn’t update the AI setting.",
       "deleteMessageConfirm": "Delete this message? It will only be removed from wacrm — WhatsApp does not let a business delete a message from the customer's phone.",
       "deleteMessageDone": "Message deleted",
-      "deleteMessageFailed": "Could not delete message: {reason}"
+      "deleteMessageFailed": "Could not delete message: {reason}",
+      "mediaEmpty": "No media in this conversation yet",
+      "mediaTab": "Media",
+      "messagesTab": "Messages",
+      "starFailed": "Couldn't update the star: {reason}"
     },
     "sessionTimer": {
       "expired": "Expired",
@@ -524,7 +543,9 @@
       "reactWith": "React with {emoji}",
       "nothingToCopy": "Nothing to copy",
       "copied": "Copied",
-      "copyFailed": "Copy failed"
+      "copyFailed": "Copy failed",
+      "star": "Star",
+      "unstar": "Unstar"
     },
     "replyQuote": {
       "photo": "[Photo]",
@@ -598,6 +619,22 @@
       "resumed": "AI resumed.",
       "updateError": "Couldn’t update the AI assistant.",
       "networkError": "Couldn’t reach the server."
+    },
+    "snooze": {
+      "allSnoozed": "All chats are snoozed",
+      "hideSnoozed": "Hide snoozed",
+      "showSnoozed": "Show snoozed ({count})",
+      "snooze1h": "Snooze 1 hour",
+      "snooze3h": "Snooze 3 hours",
+      "snoozeCleared": "Snooze cleared",
+      "snoozeFailed": "Could not change snooze: {reason}",
+      "snoozeSet": "Chat snoozed",
+      "snoozeTomorrow": "Snooze until tomorrow 09:00",
+      "snoozed": "Snoozed",
+      "snoozedUntilDate": "Snoozed until {date} {time}",
+      "snoozedUntilToday": "Snoozed until {time} today",
+      "snoozedUntilTomorrow": "Snoozed until tomorrow {time}",
+      "unsnooze": "Unsnooze"
     }
   },
   "Contacts": {
@@ -3137,6 +3174,11 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id is required",
       "dbDeleteFailed": "Failed to delete conversation"
+    },
+    "starMessage": {
+      "messageNotFound": "Message not found",
+      "starredRequired": "starred must be a boolean",
+      "updateFailed": "Failed to update the star"
     }
   },
   "Spam": {

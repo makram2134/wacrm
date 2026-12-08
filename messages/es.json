@@ -333,6 +333,21 @@
         "days": "{value} d {remainder} h",
         "daysOnly": "{value} d"
       }
+    },
+    "dailyReport": {
+      "description": "Leads, pedidos y chats sin respuesta del {date}.",
+      "loadFailed": "No se pudo cargar el informe de ayer.",
+      "newLeads": "Leads nuevos",
+      "newLeadsHint": "Conversaciones iniciadas ayer.",
+      "orders": "Pedidos realizados",
+      "ordersHint": "Pedidos creados ayer, sin contar los cancelados.",
+      "ordersTotal": "Total {total}",
+      "retry": "Reintentar",
+      "title": "Informe de ayer",
+      "unreplied": "Chats sin respuesta",
+      "unrepliedHint": "El último mensaje es del cliente, sin respuesta de un agente o del bot desde entonces.",
+      "viewInbox": "Ver bandeja de entrada →",
+      "viewOrders": "Ver pedidos →"
     }
   },
   "Inbox": {
@@ -421,7 +436,11 @@
       "aiToggleUpdateError": "No se pudo actualizar el ajuste de IA.",
       "deleteMessageConfirm": "¿Eliminar este mensaje? Solo se eliminará de wacrm — WhatsApp no permite que una empresa elimine un mensaje del teléfono del cliente.",
       "deleteMessageDone": "Mensaje eliminado",
-      "deleteMessageFailed": "No se pudo eliminar el mensaje: {reason}"
+      "deleteMessageFailed": "No se pudo eliminar el mensaje: {reason}",
+      "mediaEmpty": "Aún no hay archivos multimedia en esta conversación",
+      "mediaTab": "Multimedia",
+      "messagesTab": "Mensajes",
+      "starFailed": "No se pudo actualizar la marca: {reason}"
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -524,7 +543,9 @@
       "reactWith": "Reaccionar con {emoji}",
       "nothingToCopy": "Nada que copiar",
       "copied": "Copiado",
-      "copyFailed": "Error al copiar"
+      "copyFailed": "Error al copiar",
+      "star": "Destacar",
+      "unstar": "Quitar destacado"
     },
     "replyQuote": {
       "photo": "[Foto]",
@@ -598,6 +619,22 @@
       "resumed": "IA reanudada.",
       "updateError": "No se pudo actualizar el asistente de IA.",
       "networkError": "No se pudo conectar con el servidor."
+    },
+    "snooze": {
+      "allSnoozed": "Todos los chats están silenciados",
+      "hideSnoozed": "Ocultar silenciados",
+      "showSnoozed": "Mostrar silenciados ({count})",
+      "snooze1h": "Silenciar 1 hora",
+      "snooze3h": "Silenciar 3 horas",
+      "snoozeCleared": "Silencio eliminado",
+      "snoozeFailed": "No se pudo cambiar el silencio: {reason}",
+      "snoozeSet": "Chat silenciado",
+      "snoozeTomorrow": "Silenciar hasta mañana 09:00",
+      "snoozed": "Silenciado",
+      "snoozedUntilDate": "Silenciado hasta el {date} {time}",
+      "snoozedUntilToday": "Silenciado hasta las {time} de hoy",
+      "snoozedUntilTomorrow": "Silenciado hasta mañana {time}",
+      "unsnooze": "Quitar silencio"
     }
   },
   "Contacts": {
@@ -3137,6 +3174,11 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id es obligatorio",
       "dbDeleteFailed": "No se pudo eliminar la conversación"
+    },
+    "starMessage": {
+      "messageNotFound": "Mensaje no encontrado",
+      "starredRequired": "starred debe ser un booleano",
+      "updateFailed": "No se pudo actualizar la marca"
     }
   },
   "Spam": {

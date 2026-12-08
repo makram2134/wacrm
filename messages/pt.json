@@ -333,6 +333,21 @@
         "days": "{value} d {remainder} h",
         "daysOnly": "{value} d"
       }
+    },
+    "dailyReport": {
+      "description": "Leads, pedidos e chats sem resposta de {date}.",
+      "loadFailed": "Não foi possível carregar o relatório de ontem.",
+      "newLeads": "Novos leads",
+      "newLeadsHint": "Conversas iniciadas ontem.",
+      "orders": "Pedidos feitos",
+      "ordersHint": "Pedidos criados ontem, sem contar os cancelados.",
+      "ordersTotal": "Total {total}",
+      "retry": "Tentar novamente",
+      "title": "Relatório de ontem",
+      "unreplied": "Chats sem resposta",
+      "unrepliedHint": "A última mensagem é do cliente, sem resposta de um agente ou do bot desde então.",
+      "viewInbox": "Ver caixa de entrada →",
+      "viewOrders": "Ver pedidos →"
     }
   },
   "Inbox": {
@@ -421,7 +436,11 @@
       "aiToggleUpdateError": "Não foi possível atualizar a configuração de IA.",
       "deleteMessageConfirm": "Excluir esta mensagem? Ela só será removida do wacrm — o WhatsApp não permite que uma empresa exclua uma mensagem do telefone do cliente.",
       "deleteMessageDone": "Mensagem excluída",
-      "deleteMessageFailed": "Não foi possível excluir a mensagem: {reason}"
+      "deleteMessageFailed": "Não foi possível excluir a mensagem: {reason}",
+      "mediaEmpty": "Ainda não há mídia nesta conversa",
+      "mediaTab": "Mídia",
+      "messagesTab": "Mensagens",
+      "starFailed": "Não foi possível atualizar o favorito: {reason}"
     },
     "sessionTimer": {
       "expired": "Expirada",
@@ -524,7 +543,9 @@
       "reactWith": "Reagir com {emoji}",
       "nothingToCopy": "Nada para copiar",
       "copied": "Copiado",
-      "copyFailed": "Falha ao copiar"
+      "copyFailed": "Falha ao copiar",
+      "star": "Favoritar",
+      "unstar": "Remover favorito"
     },
     "replyQuote": {
       "photo": "[Foto]",
@@ -598,6 +619,22 @@
       "resumed": "IA retomada.",
       "updateError": "Não foi possível atualizar o assistente de IA.",
       "networkError": "Não foi possível conectar ao servidor."
+    },
+    "snooze": {
+      "allSnoozed": "Todas as conversas estão silenciadas",
+      "hideSnoozed": "Ocultar silenciados",
+      "showSnoozed": "Mostrar silenciados ({count})",
+      "snooze1h": "Silenciar por 1 hora",
+      "snooze3h": "Silenciar por 3 horas",
+      "snoozeCleared": "Silêncio removido",
+      "snoozeFailed": "Não foi possível alterar o silêncio: {reason}",
+      "snoozeSet": "Conversa silenciada",
+      "snoozeTomorrow": "Silenciar até amanhã às 09:00",
+      "snoozed": "Silenciado",
+      "snoozedUntilDate": "Silenciado até {date} às {time}",
+      "snoozedUntilToday": "Silenciado até hoje às {time}",
+      "snoozedUntilTomorrow": "Silenciado até amanhã às {time}",
+      "unsnooze": "Remover silêncio"
     }
   },
   "Contacts": {
@@ -3137,6 +3174,11 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id é obrigatório",
       "dbDeleteFailed": "Não foi possível excluir a conversa"
+    },
+    "starMessage": {
+      "messageNotFound": "Mensagem não encontrada",
+      "starredRequired": "starred deve ser um booleano",
+      "updateFailed": "Não foi possível atualizar o favorito"
     }
   },
   "Spam": {

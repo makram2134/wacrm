@@ -333,6 +333,21 @@
         "days": "{value}일 {remainder}시간",
         "daysOnly": "{value}일"
       }
+    },
+    "dailyReport": {
+      "description": "{date}의 리드, 주문 및 미답변 채팅.",
+      "loadFailed": "어제 리포트를 불러오지 못했습니다.",
+      "newLeads": "신규 리드",
+      "newLeadsHint": "어제 시작된 대화.",
+      "orders": "주문 건수",
+      "ordersHint": "어제 생성된 주문(취소된 주문 제외).",
+      "ordersTotal": "합계 {total}",
+      "retry": "다시 시도",
+      "title": "어제 리포트",
+      "unreplied": "미답변 채팅",
+      "unrepliedHint": "마지막 메시지가 고객의 메시지이며, 그 이후 상담원이나 봇의 답변이 없습니다.",
+      "viewInbox": "받은 편지함 보기 →",
+      "viewOrders": "주문 보기 →"
     }
   },
   "Inbox": {
@@ -421,7 +436,11 @@
       "aiToggleUpdateError": "AI 설정을 업데이트할 수 없습니다.",
       "deleteMessageConfirm": "이 메시지를 삭제할까요? wacrm에서만 삭제됩니다 — WhatsApp는 기업이 고객 휴대폰에서 메시지를 삭제하는 것을 허용하지 않습니다.",
       "deleteMessageDone": "메시지가 삭제되었습니다",
-      "deleteMessageFailed": "메시지를 삭제할 수 없습니다: {reason}"
+      "deleteMessageFailed": "메시지를 삭제할 수 없습니다: {reason}",
+      "mediaEmpty": "이 대화에 미디어가 아직 없습니다",
+      "mediaTab": "미디어",
+      "messagesTab": "메시지",
+      "starFailed": "별표를 업데이트하지 못했습니다: {reason}"
     },
     "sessionTimer": {
       "expired": "만료됨",
@@ -524,7 +543,9 @@
       "reactWith": "{emoji}(으)로 반응하기",
       "nothingToCopy": "복사할 내용이 없습니다",
       "copied": "복사됨",
-      "copyFailed": "복사 실패"
+      "copyFailed": "복사 실패",
+      "star": "별표",
+      "unstar": "별표 해제"
     },
     "replyQuote": {
       "photo": "[사진]",
@@ -598,6 +619,22 @@
       "resumed": "AI가 재개되었습니다.",
       "updateError": "AI 어시스턴트를 업데이트하지 못했습니다.",
       "networkError": "서버에 연결할 수 없습니다."
+    },
+    "snooze": {
+      "allSnoozed": "모든 채팅이 숨김 상태입니다",
+      "hideSnoozed": "숨긴 채팅 숨기기",
+      "showSnoozed": "숨긴 채팅 표시 ({count})",
+      "snooze1h": "1시간 동안 숨기기",
+      "snooze3h": "3시간 동안 숨기기",
+      "snoozeCleared": "숨기기를 해제했습니다",
+      "snoozeFailed": "숨기기를 변경할 수 없습니다: {reason}",
+      "snoozeSet": "채팅을 숨겼습니다",
+      "snoozeTomorrow": "내일 09:00까지 숨기기",
+      "snoozed": "숨김",
+      "snoozedUntilDate": "{date} {time}까지 숨김",
+      "snoozedUntilToday": "오늘 {time}까지 숨김",
+      "snoozedUntilTomorrow": "내일 {time}까지 숨김",
+      "unsnooze": "숨기기 취소"
     }
   },
   "Contacts": {
@@ -3137,6 +3174,11 @@
     "deleteConversation": {
       "conversationIdRequired": "conversation_id가 필요합니다",
       "dbDeleteFailed": "대화를 삭제하지 못했습니다"
+    },
+    "starMessage": {
+      "messageNotFound": "메시지를 찾을 수 없습니다",
+      "starredRequired": "starred는 불리언이어야 합니다",
+      "updateFailed": "별표를 업데이트하지 못했습니다"
     }
   },
   "Spam": {
