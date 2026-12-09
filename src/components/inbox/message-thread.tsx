@@ -1405,6 +1405,18 @@ export function MessageThread({
       onNewMessage(optimisticMsg);
       setReplyTo(null);
 
+      // Combined send (owner-composer Send-as-voice): the TTS route
+      // already delivered this media and returned its message id —
+      // confirm the optimistic bubble straight away. Posting to
+      // /api/whatsapp/send again would send the voice note TWICE.
+      if (payload.alreadySent?.messageId) {
+        onUpdateMessage(
+          tempId,
+          confirmedSendUpdate({ message_id: payload.alreadySent.messageId }),
+        );
+        return;
+      }
+
       try {
         const res = await fetch("/api/whatsapp/send", {
           method: "POST",

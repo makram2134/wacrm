@@ -84,6 +84,16 @@ export interface SendMediaPayload {
   /** Original file name — surfaced to the recipient for documents. */
   filename?: string;
   replyToId?: string;
+  /**
+   * Set when the server already delivered this media (owner-composer
+   * Send-as-voice combined send): the thread confirms the optimistic
+   * bubble with these ids instead of posting to /api/whatsapp/send
+   * again — a second POST would send the voice note TWICE.
+   */
+  alreadySent?: {
+    messageId: string;
+    whatsappMessageId?: string;
+  };
 }
 
 interface ReplyDraft {
@@ -318,10 +328,20 @@ export function MessageComposer({
 
     setTtsSending(true);
     try {
+      // Combined send (2026-12-09): the TTS route synthesises AND
+      // sends the voice note in this one request, so the owner waits
+      // for one round trip instead of two (no second auth, no second
+      // conversation/guard load). The reply-to rides along so the
+      // voice note quotes the same message a text send would.
       const res = await fetch("/api/experience/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: trimmed, conversation_id: conversationId }),
+        body: JSON.stringify({
+          text: trimmed,
+          conversation_id: conversationId,
+          send: true,
+          reply_to_message_id: replyTo?.id,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -347,6 +367,17 @@ export function MessageComposer({
         toast.error(t("ttsFailed"));
         return;
       }
+      // The server already delivered the voice note when it returns
+      // message_id — the thread confirms the optimistic bubble with
+      // it instead of posting to /api/whatsapp/send again (a second
+      // POST would send the note twice). Without message_id (older
+      // deployment) fall back to the two-hop send below.
+      const messageId =
+        typeof data.message_id === "string" ? data.message_id : "";
+      const whatsappMessageId =
+        typeof data.whatsapp_message_id === "string"
+          ? data.whatsapp_message_id
+          : undefined;
       // Sent through the existing voice:true media send, so the
       // recipient gets a real voice note (waveform + play button).
       onSendMedia({
@@ -356,6 +387,9 @@ export function MessageComposer({
         caption: undefined,
         filename: undefined,
         replyToId: replyTo?.id,
+        alreadySent: messageId
+          ? { messageId, whatsappMessageId }
+          : undefined,
       });
       setText("");
       if (textareaRef.current) {
