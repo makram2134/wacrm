@@ -129,11 +129,29 @@ function fakeDb(opts: {
 }
 
 describe('default instruction sets', () => {
-  it('head instructions say routing-only, never the small jobs', () => {
-    expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/routing/i)
-    expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/never.*small job/i)
-    expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/never skip the manager layer/i)
-    expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/Handoff/i)
+  // The defaults are professional ultra master prompts in JSON: each
+  // instruction string IS the JSON prompt (role, one job, steps, hard
+  // boundaries, handoff rules) so the model reads it at a glance.
+  const parse = (s: string) => JSON.parse(s) as Record<string, unknown>
+  const textOf = (p: Record<string, unknown>) =>
+    [
+      p.job,
+      ...((p.instructions as string[] | undefined) ?? []),
+      ...((p.never_do as string[] | undefined) ?? []),
+    ]
+      .filter((x): x is string => typeof x === 'string')
+      .join(' ')
+
+  it('head instructions are a JSON master prompt: routing-only, never the small jobs', () => {
+    const head = parse(DEFAULT_HEAD_INSTRUCTIONS)
+    expect(head.agent).toBe('Head')
+    expect(String(head.role)).toMatch(/routing/i)
+    expect(String(head.job)).toMatch(/never.*small jobs/i)
+    expect(textOf(head)).toMatch(/never skip the manager layer/i)
+    expect(textOf(head)).toMatch(/Handoff/i)
+    expect(
+      Object.keys(head.managers as Record<string, unknown>).sort(),
+    ).toEqual(['deals', 'follow_ups', 'orders', 'sales', 'support'])
   })
 
   it('covers exactly the five domains, one manager each', () => {
@@ -146,19 +164,21 @@ describe('default instruction sets', () => {
     ])
   })
 
-  it('gives every agent exactly one job with no overlap in wording', () => {
-    const jobs = DEFAULT_MANAGERS.flatMap((m) =>
-      m.agents.map((a) => a.instruction),
-    )
-    // Six chain agents, each with a distinct ONE-job instruction.
-    expect(jobs).toHaveLength(6)
-    for (const job of jobs) {
-      expect(job).toMatch(/ONE job/i)
-      expect(job).toMatch(/NEVER/i)
-      expect(job).toMatch(/hand .* back to your manager/i)
+  it('gives every agent exactly one JSON job with no overlap', () => {
+    const agents = DEFAULT_MANAGERS.flatMap((m) => m.agents)
+    // Six chain agents, each with a distinct JSON master prompt.
+    expect(agents).toHaveLength(6)
+    for (const agent of agents) {
+      const p = parse(agent.instruction)
+      expect(typeof p.job).toBe('string')
+      expect((p.job as string).length).toBeGreaterThan(0)
+      expect(Array.isArray(p.instructions)).toBe(true)
+      expect((p.instructions as unknown[]).length).toBeGreaterThan(0)
+      expect(Array.isArray(p.never_do)).toBe(true)
+      expect((p.never_do as unknown[]).length).toBeGreaterThanOrEqual(3)
     }
     // No two agents share the same instruction.
-    expect(new Set(jobs).size).toBe(jobs.length)
+    expect(new Set(agents.map((a) => a.instruction)).size).toBe(agents.length)
   })
 
   it('is the Part 4 chain roster, one job per agent', () => {
@@ -186,37 +206,59 @@ describe('default instruction sets', () => {
     expect(byDomain.get('deals')).toEqual(['Deals Maker agent'])
   })
 
+  it('manager instructions are JSON master prompts naming their agents', () => {
+    for (const m of DEFAULT_MANAGERS) {
+      const p = parse(m.instructions)
+      expect(p.manager).toBe(m.name)
+      expect(p.domain).toBe(m.domain)
+      expect(Array.isArray(p.instructions)).toBe(true)
+      expect((p.instructions as unknown[]).length).toBeGreaterThan(0)
+      expect((p.agents as string[]).sort()).toEqual(
+        m.agents.map((a) => a.name.replace(' agent', '')).sort(),
+      )
+    }
+  })
+
   it('Chatter chats, quotes verified prices, and sends proof honestly', () => {
     const sales = DEFAULT_MANAGERS.find((m) => m.domain === 'sales')!
     const [chatter] = sales.agents
-    expect(chatter.instruction).toMatch(/verified store price list/i)
-    expect(chatter.instruction).toMatch(/proof/i)
-    expect(chatter.instruction).toMatch(/never invent a price/i)
-    expect(chatter.instruction).toMatch(/never create or change an order/i)
-    expect(chatter.instruction).toMatch(/if no proof exists/i)
+    const p = parse(chatter.instruction)
+    expect(p.agent).toBe('Chatter')
+    const all = textOf(p)
+    expect(all).toMatch(/verified store price list/i)
+    expect(all).toMatch(/proof/i)
+    expect(all).toMatch(/never invent a price/i)
+    expect(all).toMatch(/never create an order/i)
+    expect(all).toMatch(/if no proof exists/i)
   })
 
   it('Handoff routes onward and never solves the job itself', () => {
     const support = DEFAULT_MANAGERS.find((m) => m.domain === 'support')!
     const [handoff] = support.agents
-    expect(handoff.instruction).toMatch(/next AI/i)
-    expect(handoff.instruction).toMatch(/NEVER solve/i)
-    expect(handoff.instruction).toMatch(/NEVER quote a price/i)
+    const p = parse(handoff.instruction)
+    const all = textOf(p)
+    expect(all).toMatch(/next AI/i)
+    expect(all).toMatch(/never solve the job yourself/i)
+    expect(all).toMatch(/never invent a price/i)
   })
 
   it('Order Runner owns payment-confirm creation and never confirms payment', () => {
     const orders = DEFAULT_MANAGERS.find((m) => m.domain === 'orders')!
     const [runner] = orders.agents
-    expect(runner.instruction).toMatch(/payment is confirmed/i)
-    expect(runner.instruction).toMatch(/NEVER confirm a payment yourself/i)
-    expect(runner.instruction).toMatch(/never create a second open order/i)
+    const p = parse(runner.instruction)
+    const all = textOf(p)
+    expect(all).toMatch(/order_placed/i)
+    expect(all).toMatch(/never confirm a payment as verified/i)
+    expect(all).toMatch(/instead of creating a duplicate/i)
   })
 
   it('Completion Notifier reports only the real status', () => {
     const orders = DEFAULT_MANAGERS.find((m) => m.domain === 'orders')!
     const [, notifier] = orders.agents
-    expect(notifier.instruction).toMatch(/real order status/i)
-    expect(notifier.instruction).toMatch(/NEVER invent completion/i)
+    const p = parse(notifier.instruction)
+    const all = textOf(p)
+    expect(all).toMatch(/SMM panel API/i)
+    expect(all).toMatch(/never invent completion/i)
   })
 
   it('Monitor only watches and flags, never messages the customer', () => {
@@ -224,9 +266,11 @@ describe('default instruction sets', () => {
       (m) => m.domain === 'follow_ups',
     )!
     const [monitor] = followUps.agents
-    expect(monitor.instruction).toMatch(/stalled chats/i)
-    expect(monitor.instruction).toMatch(/NEVER message the customer/i)
-    expect(monitor.instruction).toMatch(/NEVER invent an order status/i)
+    const p = parse(monitor.instruction)
+    const all = textOf(p)
+    expect(all).toMatch(/stalled chats/i)
+    expect(all).toMatch(/never message the customer/i)
+    expect(all).toMatch(/never invent a status/i)
   })
 })
 
