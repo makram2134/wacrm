@@ -28,6 +28,8 @@ import {
   type ElevenLabsVoiceRow,
 } from '@/lib/elevenlabs/voices'
 import {
+  GEMINI_TTS_MODEL,
+  GEMINI_TTS_MODEL_FAST,
   resolveElevenLabsEngine,
   resolveTtsProvider,
   resolveTtsVoice,
@@ -1367,12 +1369,41 @@ async function synthesizeAiVoiceReply(args: {
       message: TTS_AI_UNAVAILABLE_MESSAGE,
     }
   }
-  return synthesizeVoiceWithFallback({
+  // Fast Gemini TTS model first (measured 2026-12-09, same text /
+  // voice: ~4–5 s vs ~18–23 s for the 2.5 model, which timed out
+  // at 30 s in 3 of 7 calls). The auto-reply path kept the slow
+  // model while only the owner-composer route was switched — so
+  // every long / explicitly-requested voice reply decided "voice",
+  // waited out the 30 s abort, and silently fell back to text
+  // (2026-12-09 17:48 incident: lock stored as Fenrir 11 s into
+  // the dispatch, reply sent as text 33 s later). One-time
+  // fallback to the 2.5 model if the fast one ever 404s (retired /
+  // not enabled for the key), mirroring the composer route — a
+  // timeout is NOT retried on the slower model, it would only burn
+  // another 30 s.
+  const fast = await synthesizeVoiceWithFallback({
     settings,
     text,
     candidates,
     storage,
     accountId,
     voiceOverride: voiceName,
+    model: GEMINI_TTS_MODEL_FAST,
   })
+  if (fast.ok) return fast
+  if (
+    fast.code === TTS_PROVIDER_ERROR_CODE &&
+    fast.message.includes('HTTP 404')
+  ) {
+    return synthesizeVoiceWithFallback({
+      settings,
+      text,
+      candidates,
+      storage,
+      accountId,
+      voiceOverride: voiceName,
+      model: GEMINI_TTS_MODEL,
+    })
+  }
+  return fast
 }

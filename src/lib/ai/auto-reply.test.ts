@@ -157,6 +157,8 @@ vi.mock('@/lib/elevenlabs/tts', () => ({
   convertElevenLabsMp3ToVoiceNote: h.convertElevenLabsMp3ToVoiceNote,
 }))
 vi.mock('@/lib/experience/tts', () => ({
+  GEMINI_TTS_MODEL: 'gemini-2.5-flash-preview-tts',
+  GEMINI_TTS_MODEL_FAST: 'gemini-3.1-flash-tts-preview',
   // Mirror of the real `resolveTtsVoice`: a plausible override wins,
   // then the saved voice, then the default ('Fenrir').
   resolveTtsVoice: (
@@ -173,6 +175,7 @@ vi.mock('@/lib/experience/tts', () => ({
   synthesizeVoiceWithFallback: h.synthesizeVoiceWithFallback,
   TTS_AI_UNAVAILABLE_CODE: 'tts_ai_unavailable',
   TTS_AI_UNAVAILABLE_MESSAGE: 'The AI key is not available.',
+  TTS_PROVIDER_ERROR_CODE: 'tts_provider_error',
   // Mirror of the real `resolveTtsProvider`: ElevenLabs only when
   // the toggle is on AND a key is configured AND a registry voice
   // exists for the gender.
@@ -1489,6 +1492,102 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
       expect.stringContaining('voice synthesis threw'),
       expect.any(Error),
     )
+    err.mockRestore()
+  })
+
+  it('automatic + explanatory reply → synthesis uses the FAST Gemini model (2026-12-09 17:48 incident)', async () => {
+    // The incident: the decision was voice (lock stored as Fenrir
+    // 11 s into the dispatch) but the reply still went out as text
+    // — the auto-reply path synthesised with the slow 2.5 model
+    // (~20 s, 3/7 timeouts at 30 s) while only the composer route
+    // used the fast model (~4–5 s). The dispatcher must pass the
+    // fast model to the synthesis helper.
+    workingTts()
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
+    )
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'audio', caption: LONG_EXPLANATION }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('explicit "Voice karo" (the customer\'s exact words) → voice note via the fast model', async () => {
+    workingTts()
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'Voice karo' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ explicitPreference: 'voice' }),
+      { lockedVoice: null },
+    )
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
+    )
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'audio' }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('fast model 404 → one retry with the 2.5 model, voice note still sent', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    h.synthesizeVoiceWithFallback
+      .mockResolvedValueOnce({
+        ok: false,
+        code: 'tts_provider_error',
+        message: 'Gemini TTS failed (HTTP 404): model not found.',
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        audioUrl: 'https://example.supabase.co/chat-media/tts-voice.ogg',
+        storagePath: 'acct/tts-voice.ogg',
+      })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledTimes(2)
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
+    )
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ model: 'gemini-2.5-flash-preview-tts' }),
+    )
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'audio', caption: LONG_EXPLANATION }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('fast model timeout → text fallback, NO retry on the slower 2.5 model', async () => {
+    // A timeout means the model was slow, not missing — retrying
+    // on the slower model would only burn another 30 s.
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: false,
+      code: 'tts_provider_timeout',
+      message: 'Gemini TTS timed out while generating the voice note — try again.',
+    })
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledTimes(1)
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
+      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
+    )
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: LONG_EXPLANATION }),
+    )
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
     err.mockRestore()
   })
 })
