@@ -10,6 +10,15 @@
  * The audio is NEVER sent as an MP3: a voice note must be
  * Ogg/Opus (`voice: true`), and an MP3 would land as an audio file.
  *
+ * Voice quality (2026-12-09 fix): a stored engine of `el` is
+ * upgraded to `elpro` when the account's `/v1/me` reports `elpro`
+ * unlocked, and the `advanced` block (stability 0.5, similarity
+ * 0.75, style 0.5 — starting defaults from general practice, not
+ * spec-recommended values) is sent ONLY on engines the provider
+ * spec lists for it (`elpro` / `hailuo` / `cartesia`), never on
+ * `el`. See `resolveEffectiveElevenLabsEngine` and
+ * `advancedOptionsForEngine`.
+ *
  * Nothing here fabricates audio: every failure returns
  * `{ ok: false, code, message }` — never a silent file, placeholder
  * clip, or fake voice note.
@@ -29,8 +38,11 @@ import { buildMediaPath } from '@/lib/storage/upload-media';
 import {
   ElevenLabsError,
   createElevenLabsClient,
+  isEngineUnlocked,
+  type ElevenLabsAdvancedOptions,
   type ElevenLabsClient,
   type ElevenLabsConfig,
+  type ElevenLabsMe,
 } from './client';
 import { decodeMp3ToPcm16, type DecodedMp3 } from './mp3-decode';
 
@@ -50,6 +62,87 @@ export const ELEVENLABS_FALLBACK_CHAR_LIMIT = 1000;
 
 /** Timeout for fetching the MP3 at `direct_url`. */
 export const ELEVENLABS_AUDIO_FETCH_TIMEOUT_MS = 30_000;
+
+/**
+ * Engines the pinned provider spec lists for the `advanced`
+ * tuning block ("1 to pass stability / similarity / style / model
+ * (Eleven Pro, Hailuo, Cartesia)"). Engine `el` is NOT in that
+ * list, so `advanced` is NEVER sent on `el` — the provider offers
+ * no expressiveness controls there. The gate lives here, in the
+ * service layer, so no caller can accidentally send `advanced`
+ * on `el` (see `advancedOptionsForEngine`).
+ */
+export const ELEVENLABS_ADVANCED_ENGINES: readonly string[] = [
+  'elpro',
+  'hailuo',
+  'cartesia',
+];
+
+/**
+ * Starting `advanced` values sent on engines that support them
+ * (see `ELEVENLABS_ADVANCED_ENGINES`). Balanced starting defaults
+ * from general ElevenLabs practice — NOT values recommended by
+ * the pinned provider spec, which documents no recommended values
+ * for stability / similarity / style. `model` is left unset (the
+ * spec says only "Eleven Pro only", with no value list).
+ * Tuning guidance (voice-quality diagnosis 2026-12-09): if
+ * delivery is still flat, raise `style` toward 0.7 and lower
+ * `stability` toward 0.35; if it becomes unstable or slurred,
+ * raise `stability` toward 0.65 and lower `style` toward 0.3 —
+ * one parameter at a time, re-listening after each change.
+ */
+export const ELEVENLABS_DEFAULT_ADVANCED: {
+  stability: number;
+  similarity: number;
+  style: number;
+} = { stability: 0.5, similarity: 0.75, style: 0.5 };
+
+/**
+ * Effective engine for a synthesis: a stored `el` is upgraded to
+ * `elpro` when the account's `/v1/me` reports `elpro` unlocked
+ * (the Pro tier is what unlocks the `advanced` block, and the
+ * registry rows for Anika/Viraj were saved as `el`). Any other
+ * stored engine is used as-is, and when `/v1/me` is unreachable
+ * (`me` null) or `elpro` is not unlocked, the stored engine is
+ * used unchanged — the upgrade never invents an engine the
+ * account cannot use. Pure — no DB, no network; the caller
+ * supplies the already-fetched (60 s-cached) `/v1/me` result.
+ */
+export function resolveEffectiveElevenLabsEngine(
+  storedEngine: string,
+  me: ElevenLabsMe | null
+): string {
+  if (
+    storedEngine.trim().toLowerCase() === 'el' &&
+    me &&
+    isEngineUnlocked(me.engines, 'elpro')
+  ) {
+    return 'elpro';
+  }
+  return storedEngine;
+}
+
+/**
+ * The `advanced` block to send for an effective engine, or
+ * `undefined` when the engine does not support it. An explicit
+ * caller override merges over the starting defaults (so a caller
+ * may tune one value, e.g. `style`, without restating the rest);
+ * on `el` the override is dropped entirely — the spec gate wins
+ * over any caller-supplied values.
+ */
+export function advancedOptionsForEngine(
+  effectiveEngine: string,
+  override?: ElevenLabsAdvancedOptions
+): ElevenLabsAdvancedOptions | undefined {
+  if (
+    !ELEVENLABS_ADVANCED_ENGINES.includes(
+      effectiveEngine.trim().toLowerCase()
+    )
+  ) {
+    return undefined;
+  }
+  return { ...ELEVENLABS_DEFAULT_ADVANCED, ...(override ?? {}) };
+}
 
 /**
  * Non-Latin scripts (Arabic, Cyrillic, CJK, Devanagari, …). Cartesia
@@ -72,6 +165,14 @@ export interface ElevenLabsTtsDeps {
   accountId: string;
   fetchImpl?: typeof fetch;
   speed?: number;
+  /**
+   * Optional `advanced` override, merged over
+   * `ELEVENLABS_DEFAULT_ADVANCED` (see
+   * `advancedOptionsForEngine`). Only sent when the EFFECTIVE
+   * engine supports it (`elpro` / `hailuo` / `cartesia`) — on
+   * `el` it is dropped, never sent.
+   */
+  advanced?: ElevenLabsAdvancedOptions;
   /** Injectable MP3 decoder (tests pass a stub; default is real). */
   decodeMp3?: (mp3: Buffer) => Promise<DecodedMp3>;
   /** Injectable client (tests / Worker C reuse; default is built). */
@@ -86,6 +187,8 @@ export interface ElevenLabsTtsAsyncDeps {
   accountId: string;
   fetchImpl?: typeof fetch;
   speed?: number;
+  /** Same `advanced` override as `ElevenLabsTtsDeps` (gated the same way). */
+  advanced?: ElevenLabsAdvancedOptions;
   client?: ElevenLabsClient;
 }
 
@@ -176,7 +279,21 @@ async function validateTtsInput(deps: {
   fetchImpl?: typeof fetch;
   client?: ElevenLabsClient;
 }): Promise<
-  | { ok: true; text: string; client: ElevenLabsClient }
+  | {
+      ok: true;
+      text: string;
+      client: ElevenLabsClient;
+      /**
+       * Engine actually used for this synthesis: the stored
+       * engine, except a stored `el` becomes `elpro` when the
+       * account's `/v1/me` reports `elpro` unlocked (see
+       * `resolveEffectiveElevenLabsEngine`). Callers must use
+       * this value — never `deps.engine` — for the synthesis
+       * call and the dedup key, so the `advanced` gate in
+       * `advancedOptionsForEngine` follows the effective engine.
+       */
+      effectiveEngine: string;
+    }
   | { ok: false; code: string; message: string }
 > {
   if (!deps.config?.apiKey || !deps.config.apiKey.trim()) {
@@ -209,8 +326,13 @@ async function validateTtsInput(deps: {
     createElevenLabsClient(deps.config, { fetchImpl: deps.fetchImpl });
   let limit = ELEVENLABS_FALLBACK_CHAR_LIMIT;
   let limitKnown = false;
+  // The SAME /v1/me call serves the char limit AND the engine
+  // upgrade: when it reports `elpro` unlocked, a stored `el`
+  // synthesises as `elpro`. When it is unreachable (`me` stays
+  // null) the stored engine is used unchanged.
+  let me: ElevenLabsMe | null = null;
   try {
-    const me = await client.getMe();
+    me = await client.getMe();
     if (
       typeof me.charsPerGeneration === 'number' &&
       me.charsPerGeneration > 0
@@ -230,14 +352,20 @@ async function validateTtsInput(deps: {
       })`
     );
   }
-  return { ok: true, text, client };
+  return {
+    ok: true,
+    text,
+    client,
+    effectiveEngine: resolveEffectiveElevenLabsEngine(deps.engine, me),
+  };
 }
 
 /**
  * In-flight dedup: identical submissions (same account + text +
- * voice + engine + speed) share one upstream call. Same key
- * returns the SAME promise — never a second POST, never a second
- * charge. Entries are removed as soon as they settle.
+ * voice + EFFECTIVE engine + speed + advanced values) share one
+ * upstream call. Same key returns the SAME promise — never a
+ * second POST, never a second charge. Entries are removed as soon
+ * as they settle.
  */
 const inFlightSync = new Map<string, Promise<TtsSynthesisResult>>();
 const inFlightAsync = new Map<string, Promise<ElevenLabsAsyncResult>>();
@@ -368,15 +496,18 @@ export async function convertElevenLabsMp3ToVoiceNote(
 async function runSyncSynthesis(
   deps: ElevenLabsTtsDeps,
   text: string,
-  client: ElevenLabsClient
+  client: ElevenLabsClient,
+  effectiveEngine: string,
+  advanced: ElevenLabsAdvancedOptions | undefined
 ): Promise<TtsSynthesisResult> {
   let directUrl: string | undefined;
   try {
     const result = await client.synthesize({
       input: text,
       voiceId: deps.voiceId,
-      engine: deps.engine,
+      engine: effectiveEngine,
       speed: deps.speed,
+      advanced,
     });
     directUrl = result.directUrl;
   } catch (err) {
@@ -414,16 +545,27 @@ export async function synthesizeElevenLabsVoice(
   }
   const validated = await validateTtsInput(deps);
   if (!validated.ok) return validated;
+  const advanced = advancedOptionsForEngine(
+    validated.effectiveEngine,
+    deps.advanced
+  );
   const key = dedupKey([
     deps.accountId,
     validated.text,
     deps.voiceId,
-    deps.engine,
+    validated.effectiveEngine,
     deps.speed ?? 1,
+    advanced ? JSON.stringify(advanced) : '',
   ]);
   const existing = inFlightSync.get(key);
   if (existing) return existing;
-  const promise = runSyncSynthesis(deps, validated.text, validated.client);
+  const promise = runSyncSynthesis(
+    deps,
+    validated.text,
+    validated.client,
+    validated.effectiveEngine,
+    advanced
+  );
   inFlightSync.set(key, promise);
   promise.finally(() => {
     if (inFlightSync.get(key) === promise) inFlightSync.delete(key);
@@ -434,15 +576,18 @@ export async function synthesizeElevenLabsVoice(
 async function runAsyncSynthesis(
   deps: ElevenLabsTtsAsyncDeps,
   text: string,
-  client: ElevenLabsClient
+  client: ElevenLabsClient,
+  effectiveEngine: string,
+  advanced: ElevenLabsAdvancedOptions | undefined
 ): Promise<ElevenLabsAsyncResult> {
   try {
     const result = await client.synthesize({
       input: text,
       voiceId: deps.voiceId,
-      engine: deps.engine,
+      engine: effectiveEngine,
       speed: deps.speed,
       async: true,
+      advanced,
     });
     if (!result.taskId) {
       return failure(
@@ -466,17 +611,28 @@ export async function synthesizeElevenLabsVoiceAsync(
 ): Promise<ElevenLabsAsyncResult> {
   const validated = await validateTtsInput(deps);
   if (!validated.ok) return validated;
+  const advanced = advancedOptionsForEngine(
+    validated.effectiveEngine,
+    deps.advanced
+  );
   const key = dedupKey([
     deps.accountId,
     validated.text,
     deps.voiceId,
-    deps.engine,
+    validated.effectiveEngine,
     deps.speed ?? 1,
+    advanced ? JSON.stringify(advanced) : '',
     'async',
   ]);
   const existing = inFlightAsync.get(key);
   if (existing) return existing;
-  const promise = runAsyncSynthesis(deps, validated.text, validated.client);
+  const promise = runAsyncSynthesis(
+    deps,
+    validated.text,
+    validated.client,
+    validated.effectiveEngine,
+    advanced
+  );
   inFlightAsync.set(key, promise);
   promise.finally(() => {
     if (inFlightAsync.get(key) === promise) inFlightAsync.delete(key);
