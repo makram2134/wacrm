@@ -22,6 +22,7 @@ const h = vi.hoisted(() => ({
   getStorePrices: vi.fn(),
   loadChatVoiceSettings: vi.fn(),
   resolveVoiceForReply: vi.fn(),
+  saveLockedVoice: vi.fn(),
   synthesizeVoiceWithFallback: vi.fn(),
   loadElevenLabsConfig: vi.fn(),
   listElevenLabsVoices: vi.fn(),
@@ -58,6 +59,13 @@ const h = vi.hoisted(() => ({
     // Locked resolved voice for the conversation under test
     // (default null = no lock yet).
     lockedVoice: null as string | null,
+    // Writes the forced-greeting path made to the voice lock
+    // (`conversation_voice_settings.resolved_voice`), in order.
+    lockWrites: [] as {
+      accountId: string
+      conversationId: string
+      voice: string | null
+    }[],
     // voice_settings row for the account under test (default null =
     // no row, i.e. TTS not configured). ElevenLabs tests set an
     // enabled row.
@@ -103,6 +111,7 @@ vi.mock('@/lib/flows/meta-send', () => ({
 vi.mock('./voice-mode', () => ({
   loadChatVoiceSettings: h.loadChatVoiceSettings,
   resolveVoiceForReply: h.resolveVoiceForReply,
+  saveLockedVoice: h.saveLockedVoice,
   // Mirror of the real `resolveElevenLabsGenderForMode` (see
   // `./voice-mode`): a known Gemini voice name decides, then an
   // explicit mode, then the default voice, then male.
@@ -148,7 +157,19 @@ vi.mock('@/lib/elevenlabs/tts', () => ({
   convertElevenLabsMp3ToVoiceNote: h.convertElevenLabsMp3ToVoiceNote,
 }))
 vi.mock('@/lib/experience/tts', () => ({
-  resolveTtsVoice: () => 'Fenrir',
+  // Mirror of the real `resolveTtsVoice`: a plausible override wins,
+  // then the saved voice, then the default ('Fenrir').
+  resolveTtsVoice: (
+    settings: { voice?: string | null } | null,
+    voiceOverride?: string | null,
+  ) => {
+    const override =
+      typeof voiceOverride === 'string' ? voiceOverride.trim() : ''
+    if (/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(override)) return override
+    const saved = typeof settings?.voice === 'string' ? settings.voice.trim() : ''
+    if (/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(saved)) return saved
+    return 'Fenrir'
+  },
   synthesizeVoiceWithFallback: h.synthesizeVoiceWithFallback,
   TTS_AI_UNAVAILABLE_CODE: 'tts_ai_unavailable',
   TTS_AI_UNAVAILABLE_MESSAGE: 'The AI key is not available.',
@@ -346,6 +367,7 @@ beforeEach(() => {
   h.state.savedMemory = null
   h.state.voiceMode = 'automatic'
   h.state.lockedVoice = null
+  h.state.lockWrites = []
   h.state.voiceSettings = null
   h.state.registryVoices = []
   h.loadElevenLabsConfig.mockResolvedValue(null)
@@ -371,6 +393,22 @@ beforeEach(() => {
     mode: h.state.voiceMode,
     lockedVoice: h.state.lockedVoice,
   }))
+  // The forced-greeting path writes the voice lock directly (it
+  // bypasses `resolveVoiceForReply`, which is what normally writes
+  // it). Records the write and applies it to the mocked lock, so a
+  // later read sees the forced voice.
+  h.saveLockedVoice.mockImplementation(
+    async (
+      _db: unknown,
+      accountId: string,
+      conversationId: string,
+      voice: string | null,
+    ) => {
+      h.state.lockWrites.push({ accountId, conversationId, voice })
+      h.state.lockedVoice = voice
+      return true
+    },
+  )
   // Mirrors the real `decideVoiceReply` matrix (see `./voice-mode`),
   // including the short-vs-explanatory rule (2026-12-09): in
   // `automatic` mode an explicit request wins, else the reply text
@@ -1727,5 +1765,217 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     // fallback) inside the route budget.
     expect(opts.deadlineMs).toBeGreaterThanOrEqual(10_000)
     expect(opts.deadlineMs).toBeLessThanOrEqual(40_000)
+  })
+})
+
+describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (2026-12-09)', () => {
+  // The webhook dispatches the tap here with a forced greeting (see
+  // `forcedVoiceGreeting`): no model call, no voice-mode decision —
+  // one voice note in the gender-matched voice, with the greeting
+  // text itself as the text fallback when synthesis fails.
+  const MALE_GREETING =
+    'Assalam-o-Alaikum, kya haal hai? Haan sir, kis cheez ke baare mein help chahiye?'
+  const FEMALE_GREETING =
+    'Assalam-o-Alaikum, kya haal hai? Haan ji, kis cheez ke baare mein help chahiye?'
+
+  function workingTts() {
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: true,
+      audioUrl: 'https://example.supabase.co/chat-media/tts-voice.ogg',
+      storagePath: 'acct/tts-voice.ogg',
+    })
+  }
+
+  function forcedMaleArgs() {
+    return {
+      ...ARGS,
+      forcedVoiceGreeting: { text: MALE_GREETING, voiceName: 'Fenrir' },
+    }
+  }
+
+  it('sends the male greeting as a Fenrir voice note and never calls the model', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.retrieveKnowledge).not.toHaveBeenCalled()
+    expect(h.getStorePrices).not.toHaveBeenCalled()
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voiceOverride: 'Fenrir',
+        text: MALE_GREETING,
+      }),
+    )
+    expect(h.engineSendMedia).toHaveBeenCalledTimes(1)
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        kind: 'audio',
+        caption: MALE_GREETING,
+      }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.lockWrites).toEqual([
+      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Fenrir' },
+    ])
+  })
+
+  it('sends the female greeting as an Aoede voice note, never "sir"', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply({
+      ...ARGS,
+      forcedVoiceGreeting: { text: FEMALE_GREETING, voiceName: 'Aoede' },
+    })
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        kind: 'audio',
+        caption: FEMALE_GREETING,
+      }),
+    )
+    const sent = h.engineSendMedia.mock.calls[0][0] as { caption: string }
+    expect(sent.caption).not.toContain('sir')
+    expect(h.state.lockWrites).toEqual([
+      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Aoede' },
+    ])
+  })
+
+  it('unknown gender (no voiceName) uses the account default voice and the neutral "ji" greeting', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply({
+      ...ARGS,
+      forcedVoiceGreeting: { text: FEMALE_GREETING },
+    })
+    // The mocked `resolveTtsVoice` returns the account default
+    // ('Fenrir') — the real one reads `voice_settings.voice` first,
+    // then the same default.
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voiceOverride: 'Fenrir',
+        text: FEMALE_GREETING,
+      }),
+    )
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        kind: 'audio',
+        caption: FEMALE_GREETING,
+      }),
+    )
+    expect(h.state.lockWrites).toEqual([
+      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Fenrir' },
+    ])
+  })
+
+  it('a throwing TTS synthesis still sends the greeting as text', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockRejectedValue(
+      new Error('chat-media upload failed: fetch failed'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: MALE_GREETING,
+      }),
+    )
+    // The lock was still written at decision time — the next voice
+    // reply keeps the greeting's gender even though this one fell
+    // back to text.
+    expect(h.state.lockWrites).toEqual([
+      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Fenrir' },
+    ])
+    err.mockRestore()
+  })
+
+  it('an ok:false synthesis still sends the greeting as text', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: false,
+      code: 'tts_provider_error',
+      message: 'Gemini TTS failed (HTTP 429).',
+    })
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: MALE_GREETING,
+      }),
+    )
+  })
+
+  it('voice_only mode still falls back to text on the forced path (never silence)', async () => {
+    h.state.voiceMode = 'voice_only'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockRejectedValue(new Error('boom'))
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: MALE_GREETING,
+      }),
+    )
+    err.mockRestore()
+  })
+
+  it('does not touch the per-chat voice mode — only the lock', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    // Mode still reads back 'automatic' (the mock loader's state is
+    // untouched) and the mode decision was bypassed entirely.
+    expect(h.state.voiceMode).toBe('automatic')
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.state.lockWrites).toHaveLength(1)
+  })
+
+  it('still stands down when a human agent owns the thread (no pin)', async () => {
+    h.state.conv = {
+      assigned_agent_id: 'agent-1',
+      ai_autoreply_disabled: false,
+      ai_reply_count: 0,
+    }
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.lockWrites).toEqual([])
+  })
+
+  it('still stands down when an active message-level automation exists (no pin)', async () => {
+    h.state.autoResponders = [{ id: 'auto-1' }]
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.state.lockWrites).toEqual([])
+  })
+
+  it('replies in a pinned-on chat despite an assigned agent (the new-customer auto-pin case)', async () => {
+    h.state.conv = {
+      assigned_agent_id: 'agent-9',
+      ai_autoreply_disabled: false,
+      ai_reply_count: 0,
+      ai_autoreply_override: true,
+    }
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        kind: 'audio',
+        caption: MALE_GREETING,
+      }),
+    )
   })
 })

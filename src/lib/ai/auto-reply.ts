@@ -9,6 +9,7 @@ import {
   loadChatVoiceSettings,
   resolveElevenLabsGenderForMode,
   resolveVoiceForReply,
+  saveLockedVoice,
 } from './voice-mode'
 import { detectExplicitVoicePreference } from './reply-voice-decision'
 import {
@@ -170,6 +171,21 @@ interface DispatchArgs {
    *  a typing indicator (which also marks it read) is shown while the
    *  reply is generated. Optional so older callers keep working. */
   inboundMessageId?: string
+  /**
+   * Forced welcome "Baat Krein" voice greeting (2026-12-09): plain
+   * data, NOT a model instruction. When set, the dispatcher skips
+   * the model call entirely, sends `text` as the reply, and forces
+   * it out as a voice note in `voiceName` — bypassing the
+   * short→text `automatic` outcome. `voiceName` may be omitted
+   * (unknown gender): the account default voice applies. The
+   * per-chat voice mode is never changed; the forced voice is
+   * written to the conversation's voice lock instead, so future
+   * voice replies keep the greeting's gender. On synthesis failure
+   * the SAME text goes out as a text message (never silence).
+   * The forced path runs through every eligibility gate below —
+   * it bypasses only the model call and the voice decision.
+   */
+  forcedVoiceGreeting?: { text: string; voiceName?: string }
 }
 
 /**
@@ -179,6 +195,13 @@ interface DispatchArgs {
  * deterministic flow consumed the message (flows win). Mirrors the flow
  * runner's contract: it owns its try/catch and NEVER throws — a failing
  * or slow LLM call must not affect the webhook's 200 to Meta.
+ *
+ * One exception: the Welcome "Baat Krein" tap (see
+ * `forcedVoiceGreeting` on the args) — the flow DOES consume that tap
+ * and its `end` node sends nothing, so the webhook dispatches here
+ * with a forced greeting instead. The forced path still runs through
+ * every eligibility gate below; only the model call and the voice
+ * decision are bypassed.
  *
  * Eligibility gates (any → silent no-op):
  *   - AI off / auto-reply disabled for the account
@@ -232,6 +255,7 @@ export async function dispatchInboundToAiReply(
     contactId,
     configOwnerUserId,
     inboundMessageId,
+    forcedVoiceGreeting,
   } = args
 
   try {
@@ -495,9 +519,15 @@ export async function dispatchInboundToAiReply(
         config: null as ElevenLabsConfig | null,
         voices: [] as ElevenLabsVoiceRow[],
       }))
+    // Forced welcome greeting: no grounding, no prices, no sales
+    // knowledge, no open orders — the greeting text is supplied by
+    // the caller and the model is never consulted. Only the key pool
+    // still loads: the voice synthesis below shares it. (The
+    // voice-mode / voice-settings / ElevenLabs loads above still
+    // run — the voice block needs them.)
     const [knowledge, priceEntries, salesRaw, customerOrders, poolKeys] =
       await Promise.all([
-        voiceFallback
+        forcedVoiceGreeting || voiceFallback
           ? Promise.resolve([] as string[])
           : retrieveKnowledge(
               db,
@@ -505,15 +535,29 @@ export async function dispatchInboundToAiReply(
               config,
               latestUserTurn,
             ).catch(() => [] as string[]),
-        getStorePrices().catch(() => FALLBACK_PRICES),
-        loadSalesKnowledge(db, accountId).catch(() => ({
-          settings: null,
-          bundles: [],
-          objections: [],
-          faqs: [],
-          combos: [],
-        })),
-        loadCustomerOpenOrders(db, accountId, contactId).catch(() => []),
+        forcedVoiceGreeting
+          ? Promise.resolve(FALLBACK_PRICES)
+          : getStorePrices().catch(() => FALLBACK_PRICES),
+        forcedVoiceGreeting
+          ? Promise.resolve({
+              settings: null,
+              bundles: [],
+              objections: [],
+              faqs: [],
+              combos: [],
+            })
+          : loadSalesKnowledge(db, accountId).catch(() => ({
+              settings: null,
+              bundles: [],
+              objections: [],
+              faqs: [],
+              combos: [],
+            })),
+        forcedVoiceGreeting
+          ? Promise.resolve(
+              [] as Awaited<ReturnType<typeof loadCustomerOpenOrders>>,
+            )
+          : loadCustomerOpenOrders(db, accountId, contactId).catch(() => []),
         loadKeyPool(db, accountId).catch(() => []),
       ])
     const salesKnowledge = withCombosForMessage(
@@ -536,7 +580,11 @@ export async function dispatchInboundToAiReply(
     // instead.
     let proofService: ReturnType<typeof matchProofService> = null
     let proofToSend: ServiceProof | null = null
-    if (!voiceFallback && isProofRequest(latestUserMessage(messages))) {
+    if (
+      !voiceFallback &&
+      !forcedVoiceGreeting &&
+      isProofRequest(latestUserMessage(messages))
+    ) {
       proofService = matchProofService(
         latestUserMessage(messages),
         priceEntries,
@@ -546,7 +594,11 @@ export async function dispatchInboundToAiReply(
       }
     }
 
-    let systemPrompt = buildSystemPrompt({
+    // No system prompt on the forced path — there is no model call
+    // to feed it to. The greeting text is supplied by the caller.
+    let systemPrompt = ''
+    if (!forcedVoiceGreeting) {
+      systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
       knowledge,
@@ -581,6 +633,7 @@ export async function dispatchInboundToAiReply(
     // Website link, spoken AND texted (Part 6) — see
     // WEBSITE_LINK_INSTRUCTION above.
     systemPrompt += '\n\n' + WEBSITE_LINK_INSTRUCTION
+    }
 
     // (The key pool was loaded in the parallel batch above and is
     // shared by the head run below and the voice synthesis after it.)
@@ -591,6 +644,12 @@ export async function dispatchInboundToAiReply(
     let replyText: string
     if (voiceFallback) {
       replyText = VOICE_TRANSCRIPTION_FALLBACK
+    } else if (forcedVoiceGreeting) {
+      // Forced welcome "Baat Krein" greeting: the caller supplies the
+      // exact text — no model call, no handoff, no proof. The voice
+      // block below forces this out as a voice note in the
+      // caller-supplied voice.
+      replyText = forcedVoiceGreeting.text
     } else {
       // HEAD → MANAGER → AGENT (Feature 2, batch 8): the head routes
       // this reply to the owning domain manager's agent, which runs
@@ -789,28 +848,55 @@ export async function dispatchInboundToAiReply(
     const voiceMode = chatVoiceSettings.mode
     const voiceSettings = await voiceSettingsPromise
     const elevenLabs = await elevenLabsPromise
-    const decision = await resolveVoiceForReply(
-      db,
-      accountId,
-      conversationId,
-      {
-        mode: voiceMode,
-        inboundIsVoice: voiceNote,
-        defaultVoice: resolveTtsVoice(voiceSettings),
-        // The reply text + the latest turn's explicit format request
-        // drive the `automatic` decision (short → text, explanatory
-        // → voice). `latestUserTurn` is the turn being answered —
-        // a voice transcript included, with its "[Voice message]"
-        // marker stripped inside the detector.
-        replyText,
-        explicitPreference: detectExplicitVoicePreference(latestUserTurn),
-      },
-      // Lock already loaded with the mode above (one query) — the
-      // resolver uses it as-is instead of a second round trip to
-      // the same table. Null here means "no lock", exactly what a
-      // fresh `loadLockedVoice` would have returned.
-      { lockedVoice: chatVoiceSettings.lockedVoice },
-    )
+    // Forced welcome greeting: BYPASS the `automatic` short→text
+    // outcome (`decideVoiceReply` / `resolveVoiceForReply`) — this
+    // one reply is ALWAYS a voice note, in the caller-supplied
+    // gender-matched voice (or the account default voice when the
+    // caller passed none, e.g. unknown gender — `resolveTtsVoice`
+    // validates the name and falls back to the saved/default voice).
+    // The per-chat voice MODE is never changed here. The lock is
+    // written for the forced voice — the same `resolved_voice`
+    // column `resolveVoiceForReply` writes on a first voice reply —
+    // so future voice replies in this chat keep the greeting's
+    // gender. Best-effort: a failed lock write never costs the
+    // reply.
+    let decision: Awaited<ReturnType<typeof resolveVoiceForReply>>
+    if (forcedVoiceGreeting) {
+      const forcedVoiceName = resolveTtsVoice(
+        voiceSettings,
+        forcedVoiceGreeting.voiceName,
+      )
+      decision = { sendVoice: true, voiceName: forcedVoiceName }
+      await saveLockedVoice(
+        db,
+        accountId,
+        conversationId,
+        forcedVoiceName,
+      ).catch(() => false)
+    } else {
+      decision = await resolveVoiceForReply(
+        db,
+        accountId,
+        conversationId,
+        {
+          mode: voiceMode,
+          inboundIsVoice: voiceNote,
+          defaultVoice: resolveTtsVoice(voiceSettings),
+          // The reply text + the latest turn's explicit format request
+          // drive the `automatic` decision (short → text, explanatory
+          // → voice). `latestUserTurn` is the turn being answered —
+          // a voice transcript included, with its "[Voice message]"
+          // marker stripped inside the detector.
+          replyText,
+          explicitPreference: detectExplicitVoicePreference(latestUserTurn),
+        },
+        // Lock already loaded with the mode above (one query) — the
+        // resolver uses it as-is instead of a second round trip to
+        // the same table. Null here means "no lock", exactly what a
+        // fresh `loadLockedVoice` would have returned.
+        { lockedVoice: chatVoiceSettings.lockedVoice },
+      )
+    }
     let sentAsVoice = false
     if (decision.sendVoice && decision.voiceName && !voiceFallback) {
       // A THROWING synthesis falls back to text exactly like an
@@ -843,7 +929,10 @@ export async function dispatchInboundToAiReply(
           '[ai auto-reply] voice synthesis threw (falling back to text):',
           synthErr,
         )
-        if (voiceMode === 'voice_only') return
+        // EXCEPT on the forced welcome path: the tap gets no reply
+        // at all today, so the greeting TEXT is the fallback — a
+        // voice_only mode must not turn the greeting into silence.
+        if (voiceMode === 'voice_only' && !forcedVoiceGreeting) return
       }
       if (audio?.ok) {
         try {
@@ -869,7 +958,9 @@ export async function dispatchInboundToAiReply(
           audio.code,
           audio.message,
         )
-        if (voiceMode === 'voice_only') return
+        // Same forced-path exception as the throw above: the greeting
+        // text goes out instead of silence.
+        if (voiceMode === 'voice_only' && !forcedVoiceGreeting) return
       }
     }
     if (!sentAsVoice) {

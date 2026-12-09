@@ -45,6 +45,10 @@ import {
 } from '@/lib/marketing/inbound-menu'
 import { parseReferral } from '@/lib/marketing/attribution'
 import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-reply'
+import {
+  FEMALE_WELCOME_GREETING,
+  welcomeGreetingForDisplayName,
+} from '@/lib/ai/welcome-greeting'
 import { transcribeVoiceNote } from '@/lib/ai/transcribe'
 import {
   createSupabaseVoiceOrderingStore,
@@ -82,6 +86,23 @@ export const maxDuration = 60
 // proceeds. 8s is generous for FCM (normally <1s) and small
 // against the 60s route budget.
 export const INBOUND_PUSH_WAIT_MS = 8000
+
+// Welcome "Baat Krein" voice greeting (2026-12-09, goal_9db23a884ac1):
+// the AH Vision Welcome Flow's live id (verified 2026-12-09) and its
+// single button's reply_id. If the flow is ever recreated, the new
+// flow id must be copied here — a stale id fails safe (no greeting,
+// never a greeting for the wrong flow).
+export const WELCOME_FLOW_ID = '5102a084-9d53-4ab3-becb-ac9950778ebe'
+export const WELCOME_BAAT_KREIN_REPLY_ID = 'btn3'
+/**
+ * Gender-neutral greeting for an unknown/unresolvable display name.
+ * It IS the "ji" wording — the same two sentences as the female
+ * greeting — because "ji" is a respectful, gender-neutral address
+ * ("sir" is never used for an unknown customer). Sent in the
+ * account default voice: the dispatcher resolves it when the
+ * caller passes no voiceName.
+ */
+export const NEUTRAL_WELCOME_GREETING = FEMALE_WELCOME_GREETING
 
 // Lazy-initialized to avoid build-time crash when env vars are missing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1153,6 +1174,73 @@ async function processMessage(
     isFirstInboundMessage,
   })
   const flowConsumed = flowResult.consumed
+
+  // Welcome "Baat Krein" voice greeting (2026-12-09, goal_9db23a884ac1):
+  // when a customer taps "Baat Krein" on the Welcome Flow's menu, the
+  // AI answers with a ONE-TIME forced voice-note greeting in a
+  // gender-matched Gemini voice — the tap otherwise gets NO reply
+  // (the flow advances to its `end` node, which sends nothing, and
+  // the AI gate below skips interactive taps). The greeting runs
+  // through `dispatchInboundToAiReply` with a forced greeting, so
+  // every eligibility gate there still applies — this bypasses the
+  // flow-consumed / interactive-tap gates only, not the
+  // dispatcher's own gates.
+  //
+  // Trigger check — ALL of these must hold:
+  //   - the tap's reply_id is exactly "btn3" (the Welcome Flow's
+  //     "Baat Krein" button; "btn3" alone is generic — an inactive
+  //     legacy automation "Button: Order" also uses it — so the id
+  //     is never matched on its own),
+  //   - the flow runner consumed the tap AND completed the run
+  //     (`outcome: "completed"` — the tap advanced send_buttons →
+  //     end; an unmatched tap, a reprompt, or a handoff ends in a
+  //     different outcome and greets nothing), and
+  //   - the completed run belongs to the Welcome Flow
+  //     (`flow_runs.flow_id === WELCOME_FLOW_ID`, read back from the
+  //     run row — `dispatchInboundToFlows` returns the run id but
+  //     not the flow id).
+  // A second tap on the same (already completed) run never greets
+  // again: with no active run the runner returns `no_match`
+  // (consumed false); a Meta redelivery of the same tap is dropped
+  // earlier by the idempotent-insert replay guard, and a
+  // `duplicate_inbound_ignored` outcome is not "completed".
+  if (
+    !spamBlocked &&
+    interactiveReplyId === WELCOME_BAAT_KREIN_REPLY_ID &&
+    flowResult.consumed === true &&
+    flowResult.outcome === 'completed' &&
+    typeof flowResult.flow_run_id === 'string'
+  ) {
+    const { data: welcomeRun } = await supabaseAdmin()
+      .from('flow_runs')
+      .select('flow_id')
+      .eq('id', flowResult.flow_run_id)
+      .maybeSingle()
+    if (welcomeRun?.flow_id === WELCOME_FLOW_ID) {
+      // Gender from the contact's display name (`contacts.name`
+      // primary, WhatsApp username secondary); unknown → null, which
+      // takes the neutral "ji" greeting in the account default voice
+      // — a gender is NEVER guessed.
+      const greeting = welcomeGreetingForDisplayName(
+        contactRecord.name ?? contactRecord.wa_username,
+      )
+      await dispatchInboundToAiReply({
+        accountId,
+        conversationId: conversation.id,
+        contactId: contactRecord.id,
+        configOwnerUserId,
+        inboundMessageId: message.id,
+        // Only text + voice cross into the dispatcher — the
+        // inferred gender itself stays here (the dispatcher takes
+        // plain `{ text, voiceName }` data, never a gender label).
+        forcedVoiceGreeting: greeting
+          ? { text: greeting.text, voiceName: greeting.voiceName }
+          : {
+              text: NEUTRAL_WELCOME_GREETING,
+            },
+      })
+    }
+  }
 
   // Fire any automations that react to this webhook event. All dispatches
   // run here (not earlier) so the contact, conversation, and inbound

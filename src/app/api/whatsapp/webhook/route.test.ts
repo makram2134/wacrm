@@ -47,6 +47,8 @@ const h = vi.hoisted(() => ({
     broadcastRecipient: null as { id: string; status: string } | null,
     /** Patches applied to that broadcast_recipients row. */
     recipientUpdates: [] as Record<string, unknown>[],
+    /** Row the Welcome "Baat Krein" greeting's `flow_runs` lookup resolves. */
+    flowRunRow: null as { flow_id: string } | null,
   },
 }))
 
@@ -209,6 +211,18 @@ vi.mock('@supabase/supabase-js', () => ({
               }
             },
           }
+        case 'flow_runs':
+          // Welcome "Baat Krein" greeting: the webhook reads the
+          // completed run's flow back — select('flow_id')
+          // .eq('id', flow_run_id).maybeSingle().
+          return {
+            select: () => ({
+              eq: () => ({
+                maybeSingle: () =>
+                  Promise.resolve({ data: h.state.flowRunRow, error: null }),
+              }),
+            }),
+          }
         default:
           throw new Error(`unexpected table: ${table}`)
       }
@@ -291,7 +305,12 @@ vi.mock('@/lib/push/send-push', () => ({
   sendNewMessagePush: h.sendNewMessagePush,
 }))
 
-import { POST, INBOUND_PUSH_WAIT_MS } from './route'
+import {
+  POST,
+  INBOUND_PUSH_WAIT_MS,
+  WELCOME_FLOW_ID,
+  NEUTRAL_WELCOME_GREETING,
+} from './route'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { findExistingContact } from '@/lib/contacts/dedupe'
 import { handleTemplateWebhookChange } from '@/lib/whatsapp/template-webhook'
@@ -395,6 +414,7 @@ beforeEach(() => {
   h.state.whatsappConfigLookups = []
   h.state.broadcastRecipient = null
   h.state.recipientUpdates = []
+  h.state.flowRunRow = null
   mockFindExistingContact.mockResolvedValue({
     id: 'contact-1',
     name: 'Ada',
@@ -1478,5 +1498,158 @@ describe('inbound webhook: per-chat AI toggle (override)', () => {
     expect(triggersFired()).toEqual(
       expect.arrayContaining(['new_message_received', 'keyword_match']),
     )
+  })
+})
+
+describe('inbound webhook: welcome "Baat Krein" voice greeting (2026-12-09)', () => {
+  // The tap otherwise gets NO reply: the Welcome Flow advances it to
+  // its `end` node (which sends nothing) and the AI gate skips
+  // interactive taps. The webhook answers it with ONE forced voice
+  // greeting via `dispatchInboundToAiReply` — gender from the
+  // contact's display name, never guessed.
+  const MALE_GREETING =
+    'Assalam-o-Alaikum, kya haal hai? Haan sir, kis cheez ke baare mein help chahiye?'
+  const FEMALE_GREETING =
+    'Assalam-o-Alaikum, kya haal hai? Haan ji, kis cheez ke baare mein help chahiye?'
+
+  const BAAT_KREIN_TAP = {
+    id: 'wamid.TAP1',
+    from: '15551230000',
+    timestamp: '1700000000',
+    type: 'interactive',
+    interactive: {
+      type: 'button_reply',
+      button_reply: { id: 'btn3', title: 'Baat Krein ❤️' },
+    },
+  }
+
+  const WELCOME_FLOW_COMPLETED = {
+    consumed: true,
+    flow_run_id: 'run-1',
+    outcome: 'completed',
+  }
+
+  async function runBaatKreinTap(name: string, flowResult: unknown) {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name,
+      phone: '15551230000',
+    })
+    h.dispatchInboundToFlows.mockResolvedValue(flowResult)
+    h.state.flowRunRow = { flow_id: WELCOME_FLOW_ID }
+    await runWebhook(BAAT_KREIN_TAP, [
+      { wa_id: '15551230000', profile: { name } },
+    ])
+  }
+
+  it('male name → forced Fenrir voice greeting, exactly once', async () => {
+    await runBaatKreinTap('Muhammad Arslan Khan', WELCOME_FLOW_COMPLETED)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        accountId: 'acc-1',
+        conversationId: 'conv-1',
+        contactId: 'contact-1',
+        configOwnerUserId: 'user-1',
+        inboundMessageId: 'wamid.TAP1',
+        forcedVoiceGreeting: {
+          text: MALE_GREETING,
+          voiceName: 'Fenrir',
+        },
+      }),
+    )
+  })
+
+  it('female name → forced Aoede voice greeting, never "sir"', async () => {
+    await runBaatKreinTap('Fatima Zahra', WELCOME_FLOW_COMPLETED)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        forcedVoiceGreeting: {
+          text: FEMALE_GREETING,
+          voiceName: 'Aoede',
+        },
+      }),
+    )
+    const args = h.dispatchInboundToAiReply.mock.calls[0][0] as {
+      forcedVoiceGreeting: { text: string }
+    }
+    expect(args.forcedVoiceGreeting.text).not.toContain('sir')
+  })
+
+  it('unknown name → neutral "ji" greeting in the account default voice (no voiceName passed)', async () => {
+    await runBaatKreinTap('Ada', WELCOME_FLOW_COMPLETED)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({
+        forcedVoiceGreeting: { text: NEUTRAL_WELCOME_GREETING },
+      }),
+    )
+  })
+
+  it('a non-btn3 tap never greets', async () => {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name: 'Muhammad Arslan Khan',
+      phone: '15551230000',
+    })
+    h.dispatchInboundToFlows.mockResolvedValue(WELCOME_FLOW_COMPLETED)
+    h.state.flowRunRow = { flow_id: WELCOME_FLOW_ID }
+    await runWebhook(
+      {
+        id: 'wamid.TAP2',
+        from: '15551230000',
+        timestamp: '1700000000',
+        type: 'interactive',
+        interactive: {
+          type: 'button_reply',
+          button_reply: { id: 'svcmore', title: 'More services' },
+        },
+      },
+      [{ wa_id: '15551230000', profile: { name: 'Muhammad Arslan Khan' } }],
+    )
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('a btn3 tap the flow did not consume never greets', async () => {
+    await runBaatKreinTap('Muhammad Arslan Khan', {
+      consumed: false,
+      outcome: 'no_match',
+    })
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('a btn3 tap that completed a DIFFERENT flow never greets', async () => {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name: 'Muhammad Arslan Khan',
+      phone: '15551230000',
+    })
+    h.dispatchInboundToFlows.mockResolvedValue(WELCOME_FLOW_COMPLETED)
+    // The Order Confirm flow, not the Welcome Flow.
+    h.state.flowRunRow = { flow_id: '01221a7e-87a2-462c-835b-c8845f20afa4' }
+    await runWebhook(BAAT_KREIN_TAP, [
+      { wa_id: '15551230000', profile: { name: 'Muhammad Arslan Khan' } },
+    ])
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('a duplicate tap (duplicate_inbound_ignored) never greets again', async () => {
+    await runBaatKreinTap('Muhammad Arslan Khan', {
+      consumed: true,
+      flow_run_id: 'run-1',
+      outcome: 'duplicate_inbound_ignored',
+    })
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('a plain text message dispatches the AI reply WITHOUT a forced greeting', async () => {
+    await runWebhook()
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    const args = h.dispatchInboundToAiReply.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >
+    expect(args).not.toHaveProperty('forcedVoiceGreeting')
   })
 })
