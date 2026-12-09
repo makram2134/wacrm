@@ -53,6 +53,11 @@ import { VoiceMessagePlayer } from "./voice-message-player";
 import { MessageActions } from "./message-actions";
 import { MediaLightbox } from "./media-lightbox";
 import { collectMediaGallery } from "@/lib/media/gallery";
+import {
+  collectPaymentToolsMessageIds,
+  isPaymentProofBannerOrder,
+  isToolsLinkedOrder,
+} from "@/lib/payments/proof-tools";
 import { useMediaBlobUrl } from "@/hooks/use-media-blob-url";
 import {
   MessageComposer,
@@ -678,6 +683,48 @@ export function MessageThread({
     };
   }, [conversationId, resyncToken, messages.length]);
 
+  // --- Payment-screenshot tools (gate fix, 2026-12-09) — orders in
+  // ANY non-cancelled status linked to a payment-proof image. The
+  // banner above stays order_placed-only (proofOrders), but the
+  // Summarize panel + blurred download must also appear on a paid
+  // order's receipt: a payment_done order's screenshot is exactly
+  // the proof the owner wants to share in groups. Same fetch shape
+  // and fail-open behaviour as proofOrders (no status filter here;
+  // the non-cancelled filter is `isToolsLinkedOrder`, unit-tested
+  // in src/lib/payments/proof-tools.ts). This state feeds ONLY the
+  // tools gate below — never the banner or the label.
+  const [linkedProofOrders, setLinkedProofOrders] = useState<Order[]>([]);
+  const linkedProofOrderByMessageId = useMemo(() => {
+    const map = new Map<string, Order>();
+    for (const order of linkedProofOrders) {
+      if (order.payment_proof_message_id) {
+        map.set(order.payment_proof_message_id, order);
+      }
+    }
+    return map;
+  }, [linkedProofOrders]);
+  useEffect(() => {
+    if (!conversationId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/orders?conversation_id=${conversationId}`,
+        );
+        const json = await res.json().catch(() => ({}));
+        if (cancelled || !res.ok) return;
+        setLinkedProofOrders(
+          ((json.orders ?? []) as Order[]).filter(isToolsLinkedOrder),
+        );
+      } catch {
+        if (!cancelled) setLinkedProofOrders([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, resyncToken, messages.length]);
+
   // --- Payment Received (Part 3) — unclaimed payment screenshots.
   // Same shape as the proof-orders block above: payment images
   // Gemini vision already read as payments, with no order linked
@@ -718,6 +765,28 @@ export function MessageThread({
       cancelled = true;
     };
   }, [conversationId, resyncToken, messages.length]);
+
+  // Payment-screenshot tools (gate fix, 2026-12-09) — the message
+  // ids the Summarize panel + blurred download appear for: an
+  // order_placed proof order, an unclaimed proof, or ANY
+  // non-cancelled order linked to the image. One set feeds the
+  // panel gate, the bubble's `isPaymentProof`, and the viewer's
+  // gallery flag, so the thread and the lightbox can never
+  // disagree. The banner and the "Payment Received" label keep
+  // their own narrower gates at the render site below.
+  const paymentToolsMessageIds = useMemo(
+    () =>
+      collectPaymentToolsMessageIds(
+        proofOrderByMessageId.keys(),
+        unclaimedProofByMessageId.keys(),
+        linkedProofOrderByMessageId.keys(),
+      ),
+    [
+      proofOrderByMessageId,
+      unclaimedProofByMessageId,
+      linkedProofOrderByMessageId,
+    ],
+  );
 
   // Smart replies (Phase 1 — AI Sales Engine). When the latest
   // message is from the customer, fetch up to 3 suggested replies
@@ -1489,12 +1558,8 @@ export function MessageThread({
   // pages through with ← / →. Payment-proof images are flagged so the
   // viewer offers manual blur-region selection on them.
   const mediaGallery = useMemo(
-    () =>
-      collectMediaGallery(
-        messages,
-        new Set(proofOrderByMessageId.keys()),
-      ),
-    [messages, proofOrderByMessageId],
+    () => collectMediaGallery(messages, paymentToolsMessageIds),
+    [messages, paymentToolsMessageIds],
   );
 
   // Media tab (feature 11): every media message in the thread — image,
@@ -2168,6 +2233,12 @@ export function MessageThread({
                     const unclaimedProof = unclaimedProofByMessageId.get(
                       msg.id,
                     );
+                    // Gate fix: this message is a payment-proof image
+                    // linked to an order in any non-cancelled status
+                    // (payment_done, delivered, ...) — the tools gate,
+                    // not the banner gate.
+                    const linkedProofOrder =
+                      linkedProofOrderByMessageId.get(msg.id);
                     return (
                       <Fragment key={msg.id}>
                       <MessageActions
@@ -2185,7 +2256,7 @@ export function MessageThread({
                           message={msg}
                           avatarUrl={contact?.avatar_url}
                           avatarLabel={displayName}
-                          isPaymentProof={proofOrderByMessageId.has(msg.id)}
+                          isPaymentProof={paymentToolsMessageIds.has(msg.id)}
                           template={
                             msg.content_type === "template"
                               ? matchMessageTemplate(msg, sentTemplates)
@@ -2236,7 +2307,11 @@ export function MessageThread({
                             )}
                           </div>
                         )}
-                      {proofOrder && (
+                      {/* Banner scope (gate fix): order_placed ONLY.
+                          The predicate re-checks the status so a paid
+                          order's receipt can never show the banner,
+                          even though the tools gate below is wider. */}
+                      {proofOrder && isPaymentProofBannerOrder(proofOrder) && (
                         <PaymentProofBanner
                           order={proofOrder}
                           onResolved={() =>
@@ -2272,14 +2347,16 @@ export function MessageThread({
                       {/* Deal description + privacy blur (AI automation
                           batch, Feature 1): same anchor as the banner —
                           this message is a payment-proof image. It shows
-                          both for an open order (proofOrder) AND for a
-                          payment screenshot with no order yet
-                          (unclaimedProof) — the Summarize button must be
-                          reachable on the payment screenshot itself, not
-                          only after the order is confirmed. The panel
+                          for an open order (proofOrder), for a payment
+                          screenshot with no order yet (unclaimedProof),
+                          AND for a receipt linked to an order in any
+                          non-cancelled status (linkedProofOrder, gate
+                          fix) — the Summarize button must be reachable
+                          on the payment screenshot itself, not only
+                          while the order is still open. The panel
                           generates the copy-ready group post and offers
                           the blurred download. */}
-                      {(proofOrder || unclaimedProof) &&
+                      {(proofOrder || unclaimedProof || linkedProofOrder) &&
                         msg.content_type === "image" && (
                           <DealDescriptionPanel
                             conversationId={conversation.id}

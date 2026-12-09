@@ -24,8 +24,10 @@ export interface MediaGalleryItem {
   /** Drives the "You" vs contact-name label in the viewer header. */
   fromCustomer: boolean;
   /**
-   * True when this image is the payment-proof image of an open order
-   * (AI automation batch, Feature 1) — the viewer then offers manual
+   * True when this image is a payment-proof image the tools gate
+   * covers (AI automation batch, Feature 1; gate fix 2026-12-09:
+   * an open order, an unclaimed proof, or any non-cancelled order
+   * linked to the image) — the viewer then offers manual
    * blur-region selection, and the bubble downloads it blurred.
    */
   isPaymentProof?: boolean;
@@ -42,7 +44,9 @@ function galleryKind(message: Message): MediaGalleryKind | null {
 /**
  * Viewable media in thread order. Order matters — it's what ← / → walk,
  * and the thread hands messages over already sorted by `created_at`.
- * `proofMessageIds` flags the payment-proof images (Feature 1).
+ * `proofMessageIds` flags the payment-proof images (Feature 1) —
+ * the tools-gate ids from the thread (proof orders, unclaimed
+ * proofs, linked orders in any non-cancelled status).
  */
 export function collectMediaGallery(
   messages: Message[],
