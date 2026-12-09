@@ -1364,11 +1364,36 @@ async function processMessage(
   // them, opening the text conversation (the user ordered the bot to
   // answer the very first message). Without this the auto-pin would
   // only start working from the customer's second message.
+  //
+  // Second path — AI interactive taps (goal_79d2a946dcc9): a tap on a
+  // button the AI itself sent. AI-sent buttons carry ids prefixed
+  // `ai_` (src/lib/ai/interactive-reply.ts, e.g. `ai_service_tiktok`,
+  // `ai_order_confirm_yes`); the tap's button title was persisted as
+  // content_text by parseMessageContent, so `dispatchInboundToAiReply`
+  // — which answers the latest inbound message's content_text —
+  // answers it exactly as if the customer had typed the title.
+  // Flows and automations match taps on exact author-configured ids
+  // (matchReplyId in src/lib/flows/engine.ts, the `interactive_reply`
+  // trigger in src/lib/automations/engine.ts), and none author `ai_`
+  // ids, so an unconsumed `ai_` tap belongs to the AI. The tap is
+  // dispatched ONLY when nothing consumed it first (`!contentConsumed`,
+  // which already folds in the flow runner, a parked automation's
+  // resumeAwaitingReply, and the marketing menu via flowConsumed): a
+  // consumed tap never double-fires. The first-inbound auto-pin
+  // exception above does NOT extend to `ai_` taps — a flow-consumed
+  // tap stays consumed even in an auto-pinned chat. Every other
+  // interactive tap keeps today's behaviour: no AI dispatch via this
+  // gate (flows / automations handle it). The Welcome "Baat Krein"
+  // forced-greeting path above is untouched (`btn3` is not `ai_`).
+  const isAiInteractiveTap =
+    typeof interactiveReplyId === 'string' &&
+    interactiveReplyId.startsWith('ai_')
   if (
     !spamBlocked &&
-    (!contentConsumed || (isFirstInboundMessage && aiAutoPinned)) &&
-    !interactiveReplyId &&
-    (inboundText.trim() || contentType === 'audio')
+    ((!interactiveReplyId &&
+      (!contentConsumed || (isFirstInboundMessage && aiAutoPinned)) &&
+      (inboundText.trim() || contentType === 'audio')) ||
+      (isAiInteractiveTap && !contentConsumed))
   ) {
     await dispatchInboundToAiReply({
       accountId,

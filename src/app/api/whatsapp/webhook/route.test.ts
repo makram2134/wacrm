@@ -1653,3 +1653,140 @@ describe('inbound webhook: welcome "Baat Krein" voice greeting (2026-12-09)', ()
     expect(args).not.toHaveProperty('forcedVoiceGreeting')
   })
 })
+
+describe('inbound webhook: AI interactive-button taps route back to the AI (goal_79d2a946dcc9)', () => {
+  // Worker A sends AI buttons with `ai_`-prefixed ids
+  // (src/lib/ai/interactive-reply.ts). The return path lives here: the
+  // tap's button title was persisted as content_text, and
+  // dispatchInboundToAiReply answers the latest inbound message's
+  // content_text — so the AI answers the tap exactly as if the
+  // customer had typed the title. The mocked dispatcher takes no
+  // text argument, so these tests assert the dispatch call (with the
+  // tap's inboundMessageId) AND the persisted row the real
+  // dispatcher reads the title from.
+  function aiTap(replyId: string, title: string, messageId = 'wamid.AI1') {
+    return {
+      id: messageId,
+      from: '15551230000',
+      timestamp: '1700000000',
+      type: 'interactive',
+      interactive: {
+        type: 'button_reply',
+        button_reply: { id: replyId, title },
+      },
+    }
+  }
+
+  it('an ai_service_tiktok tap dispatches the AI reply with the button title as the inbound text', async () => {
+    await runWebhook(aiTap('ai_service_tiktok', 'TikTok'))
+
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      content_type: 'interactive',
+      content_text: 'TikTok',
+      interactive_reply_id: 'ai_service_tiktok',
+    })
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({ inboundMessageId: 'wamid.AI1' }),
+    )
+    const args = h.dispatchInboundToAiReply.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >
+    expect(args).not.toHaveProperty('forcedVoiceGreeting')
+  })
+
+  it('an ai_order_confirm_yes tap dispatches the AI reply', async () => {
+    await runWebhook(
+      aiTap('ai_order_confirm_yes', 'Yes, confirm my order', 'wamid.AI2'),
+    )
+
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      content_text: 'Yes, confirm my order',
+      interactive_reply_id: 'ai_order_confirm_yes',
+    })
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({ inboundMessageId: 'wamid.AI2' }),
+    )
+  })
+
+  it('a non-ai_ interactive tap keeps today\u2019s behaviour: no AI dispatch via this gate', async () => {
+    await runWebhook(aiTap('btn2', 'Prices', 'wamid.AI3'))
+
+    expect(h.state.upsertCalls[0].row).toMatchObject({
+      content_text: 'Prices',
+      interactive_reply_id: 'btn2',
+    })
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('a btn3 (Welcome Flow) tap dispatches ONLY the forced greeting — the gate adds no second dispatch', async () => {
+    mockFindExistingContact.mockResolvedValue({
+      id: 'contact-1',
+      name: 'Muhammad Arslan Khan',
+      phone: '15551230000',
+    })
+    h.dispatchInboundToFlows.mockResolvedValue({
+      consumed: true,
+      flow_run_id: 'run-1',
+      outcome: 'completed',
+    })
+    h.state.flowRunRow = { flow_id: WELCOME_FLOW_ID }
+    await runWebhook(aiTap('btn3', 'Baat Krein ❤️', 'wamid.TAP1'), [
+      { wa_id: '15551230000', profile: { name: 'Muhammad Arslan Khan' } },
+    ])
+
+    // Exactly one dispatch: the Welcome forced greeting above the
+    // gate. If the gate also fired for this tap there would be two.
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    const args = h.dispatchInboundToAiReply.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >
+    expect(args).toHaveProperty('forcedVoiceGreeting')
+  })
+
+  it('a plain text message is unchanged: AI dispatch, no forced greeting', async () => {
+    await runWebhook()
+
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    const args = h.dispatchInboundToAiReply.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >
+    expect(args).not.toHaveProperty('forcedVoiceGreeting')
+  })
+
+  it('an ai_ tap consumed by a flow does NOT double-fire to the AI', async () => {
+    h.dispatchInboundToFlows.mockResolvedValue({
+      consumed: true,
+      flow_run_id: 'run-9',
+      outcome: 'advanced',
+    })
+    await runWebhook(aiTap('ai_service_tiktok', 'TikTok'))
+
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('an ai_ tap resumed by a parked automation does NOT double-fire to the AI', async () => {
+    h.resumeAwaitingReply.mockResolvedValue(true)
+    await runWebhook(aiTap('ai_payment_done_yes', 'Yes, payment done'))
+
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('an ai_ tap consumed by a flow stays consumed even in an auto-pinned chat', async () => {
+    // The first-inbound auto-pin exception answers a flow-consumed
+    // TEXT message; it must not extend to ai_ taps.
+    h.dispatchInboundToFlows.mockResolvedValue({
+      consumed: true,
+      flow_run_id: 'run-9',
+      outcome: 'advanced',
+    })
+    h.maybeAutoPinAiForNewContact.mockResolvedValue(true)
+    await runWebhook(aiTap('ai_service_tiktok', 'TikTok'))
+
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+})

@@ -37,9 +37,9 @@ export type ExplicitVoicePreference = 'voice' | 'text'
  *     two short sentences, still one line of business.
  *   - The pinned-on handoff fallback (line ~82 of `auto-reply.ts`):
  *     'Ji, batayein aapko exactly kya chahiye? Apni requirement
- *     tafseel se batayein, ya hamari website par services dekh
- *     lein: <URL>' — 119 speakable chars once the URL (not spoken
- *     content) is stripped.
+ *     tafseel se batayein.' — 77 speakable chars. It carries no
+ *     website link (2026-12-09: the link goes out only when it is
+ *     relevant, never as a default sign-off).
  *   - The website pointer 'Ji, aap hamari website ko visit bhi kar
  *     sakte hain: <URL>' (51 speakable chars).
  *   EXPLANATORY (typically 180+ speakable chars):
@@ -48,9 +48,9 @@ export type ExplicitVoicePreference = 'voice' | 'text'
  *     phir payment karein, uske baad 24 ghante mein order complete
  *     ho jayega…") — ~200 chars, where reading a wall of text
  *     costs the customer more than listening.
- * 140 sits between the longest genuine short (119) and typical
+ * 140 sits between the longest genuine short (77) and typical
  * explanations (180+), with margin on both sides: a short reply
- * would need ~20% more words to cross it, an explanation would
+ * would need ~80% more words to cross it, an explanation would
  * need to lose a quarter of itself to fall under it. It is also
  * ~25 words / ~10 seconds spoken — below that, a voice note is
  * mostly tap-and-wait overhead and text scans faster.

@@ -14,6 +14,8 @@ const h = vi.hoisted(() => ({
   generateReply: vi.fn(),
   engineSendText: vi.fn(),
   engineSendMedia: vi.fn(),
+  engineSendInteractiveButtons: vi.fn(),
+  engineSendInteractiveList: vi.fn(),
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
   isSupportConversation: vi.fn(),
@@ -100,6 +102,8 @@ vi.mock('./generate', () => ({ generateReply: h.generateReply }))
 vi.mock('@/lib/flows/meta-send', () => ({
   engineSendText: h.engineSendText,
   engineSendMedia: h.engineSendMedia,
+  engineSendInteractiveButtons: h.engineSendInteractiveButtons,
+  engineSendInteractiveList: h.engineSendInteractiveList,
   loadAccountMetaCredentials: h.loadAccountMetaCredentials,
 }))
 // Voice-reply mode + TTS synthesis (2026-12-09 outage repro): the
@@ -466,6 +470,12 @@ beforeEach(() => {
     message: 'The AI key is not available.',
   })
   h.engineSendMedia.mockResolvedValue({ whatsapp_message_id: 'm-voice' })
+  h.engineSendInteractiveButtons.mockResolvedValue({
+    whatsapp_message_id: 'm-btn',
+  })
+  h.engineSendInteractiveList.mockResolvedValue({
+    whatsapp_message_id: 'm-list',
+  })
   h.loadAiConfig.mockResolvedValue(aiConfig())
   h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'hi' }])
   h.retrieveKnowledge.mockResolvedValue([])
@@ -1059,7 +1069,7 @@ describe('dispatchInboundToAiReply — pinned-on handoff (2026-12-07 bug)', () =
         text: PINNED_ON_HANDOFF_FALLBACK,
       }),
     )
-    expect(PINNED_ON_HANDOFF_FALLBACK).toContain(
+    expect(PINNED_ON_HANDOFF_FALLBACK).not.toContain(
       'https://ah-vision-store.vercel.app/',
     )
     expect(h.state.updates).toHaveLength(0)
@@ -1263,16 +1273,17 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
   // mode was switched to 'text_only' and text replies resumed at
   // once (13:19:56, 13:20:42). The failure therefore sat inside the
   // voice block — the one step text_only skips. The voice block's
-  // contract is "synthesis failure falls back to text, except in
+  // contract was "synthesis failure falls back to text, except in
   // voice_only mode", but it only held for `{ ok: false }` results:
-  // a THROWING synthesis (e.g. the chat-media storage upload's
-  // fetch throwing — `resolveTtsSynthesis` wraps its Gemini fetch
-  // but NOT `storage.uploadOgg`, and neither
-  // `synthesizeVoiceWithFallback` nor the dispatcher catches it)
-  // escaped to the outer catch and the reply vanished with only a
-  // generic 'dispatch failed' line. These tests pin the contract
-  // for the throwing case too.
-  it('female mode + throwing TTS synthesis still sends the text reply', async () => {
+  // a THROWING synthesis escaped to the outer catch and the reply
+  // vanished with only a generic 'dispatch failed' line.
+  //
+  // TEXT-ONLY policy (2026-12-09, user decision) supersedes the
+  // voice block entirely: the AI never synthesises, so there is no
+  // throw to catch and no voice_only silence — every reply is text.
+  // These tests pin that the synthesis helper is never reached,
+  // and that the text reply is never lost, in every mode.
+  it('female mode + throwing TTS synthesis → synthesis never reached, text reply sent', async () => {
     h.state.voiceMode = 'female'
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.synthesizeVoiceWithFallback.mockRejectedValue(
@@ -1280,12 +1291,14 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(ARGS)
-    // The reply goes out as text — the synthesis throw must never
-    // cost the customer their reply in a non-voice_only mode.
+    // TEXT-ONLY policy: the synthesis helper is never called, so a
+    // throwing TTS cannot cost the customer their reply — and no
+    // 'voice synthesis threw' line is logged either.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(err).toHaveBeenCalledWith(
+    expect(err).not.toHaveBeenCalledWith(
       expect.stringContaining('voice synthesis threw'),
       expect.any(Error),
     )
@@ -1301,12 +1314,15 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
       message: 'Gemini TTS failed (HTTP 429).',
     })
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: the synthesis helper is never called, so
+    // the ok:false result is never produced — the reply is text.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
   })
 
-  it('female mode + working TTS sends the voice note, not text', async () => {
+  it('female mode + working TTS → TEXT, not a voice note', async () => {
     h.state.voiceMode = 'female'
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.synthesizeVoiceWithFallback.mockResolvedValue({
@@ -1315,17 +1331,16 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
       storagePath: 'acct/tts-voice.ogg',
     })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        kind: 'audio',
-        caption: 'Hello!',
-      }),
+    // TEXT-ONLY policy: even a working TTS is never used for an AI
+    // reply — the reply goes out as text.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('voice_only mode + throwing TTS synthesis keeps the reply unsent', async () => {
+  it('voice_only mode + throwing TTS synthesis → TEXT, reply never kept unsent', async () => {
     h.state.voiceMode = 'voice_only'
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.synthesizeVoiceWithFallback.mockRejectedValue(
@@ -1333,8 +1348,13 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: voice_only no longer keeps an AI reply
+    // unsent — the reply goes out as text like every other mode.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendMedia).not.toHaveBeenCalled()
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
     err.mockRestore()
   })
 
@@ -1364,13 +1384,14 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
 })
 
 describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-09)', () => {
-  // User-settled rule: in `automatic` mode the REPLY decides, not
-  // the customer's message format — short → text, explanatory →
-  // voice; an explicit request in the latest turn outranks the
-  // length rule. The voice-mode module is mocked in this file, so
-  // the mirror in beforeEach carries the rule — these tests pin
-  // that the dispatcher actually PASSES replyText + the detected
-  // preference into `resolveVoiceForReply`.
+  // SUPERSEDED 2026-12-09 (user decision): the short→text /
+  // long→voice rule no longer applies to AI replies — they are
+  // TEXT ONLY, always. The tests below pin that the dispatcher
+  // never consults the voice resolver and never synthesises, no
+  // matter the reply length, the per-chat mode, or an explicit
+  // "Voice karo". The voice-mode module is mocked in this file, so
+  // the mirror in beforeEach carries the old rule — these tests pin
+  // that the dispatcher never reaches it.
   const LONG_EXPLANATION =
     'Ji bilkul, order karne ke liye pehle aap apna TikTok link bhej dein, phir payment JazzCash se kar dein, uske baad hum aapka order 24 ghante ke andar complete kar denge aur aapko screenshot bhi bhej denge.'
   const voiceRow = {
@@ -1380,23 +1401,12 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
     media_url: 'https://example.supabase.co/voice.ogg',
     media_type: 'audio/ogg; codecs=opus',
   }
-  function workingTts() {
-    h.synthesizeVoiceWithFallback.mockResolvedValue({
-      ok: true,
-      audioUrl: 'https://example.supabase.co/chat-media/tts-voice.ogg',
-      storagePath: 'acct/tts-voice.ogg',
-    })
-  }
 
   it('automatic + text inbound + short reply → text, synthesis never attempted', async () => {
     await dispatchInboundToAiReply(ARGS)
-    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ replyText: 'Hello!', explicitPreference: null }),
-      { lockedVoice: null },
-    )
+    // TEXT-ONLY policy (2026-12-09): the AI never consults the
+    // voice resolver — no voice decision is made for an AI reply.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
     expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendMedia).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
@@ -1418,64 +1428,51 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
     )
   })
 
-  it('automatic + text inbound + explanatory reply → voice note', async () => {
-    workingTts()
-    // Gemini config: without a Gemini-capable key the synthesis
-    // short-circuits to { ok: false } before the mocked helper runs
-    // (same setup as the outage tests below).
+  it('automatic + text inbound + explanatory reply → TEXT, synthesis never attempted', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        kind: 'audio',
-        caption: LONG_EXPLANATION,
-      }),
+    // TEXT-ONLY policy (2026-12-09): a long/explanatory reply goes
+    // out as text — the short→text / long→voice rule is superseded
+    // for AI replies. No TTS call is ever made.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: LONG_EXPLANATION }),
     )
-    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('explicit voice request in the latest turn → voice even for a short reply', async () => {
-    workingTts()
+  it('explicit voice request in the latest turn → TEXT, not voice', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.buildConversationContext.mockResolvedValue([
       { role: 'user', content: 'voice mein bolo, price kya hai' },
     ])
     await dispatchInboundToAiReply(ARGS)
-    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ explicitPreference: 'voice' }),
-      { lockedVoice: null },
+    // TEXT-ONLY policy (2026-12-09): even an explicit "voice mein
+    // bolo" gets a text reply — the AI never sends a voice note.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'audio', caption: 'Hello!' }),
-    )
-    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('explicit text request in the latest turn → text even for an explanatory reply', async () => {
+  it('explicit text request in the latest turn → text, resolver never consulted', async () => {
     h.buildConversationContext.mockResolvedValue([
       { role: 'user', content: 'likh ke bhejo, price kya hai' },
     ])
     h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ explicitPreference: 'text' }),
-      { lockedVoice: null },
-    )
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
     expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ text: LONG_EXPLANATION }),
     )
   })
 
-  it('automatic + explanatory reply + throwing TTS synthesis → text fallback, reply still sent', async () => {
+  it('automatic + explanatory reply + throwing TTS synthesis → synthesis never reached, text sent', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
     h.synthesizeVoiceWithFallback.mockRejectedValue(
@@ -1483,62 +1480,54 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(ARGS)
-    // The outage contract under the new rule: a long reply tries
-    // voice, the throw falls back to text, the reply is never lost.
+    // TEXT-ONLY policy (2026-12-09): the synthesis helper is never
+    // called, so a throwing TTS cannot cost the reply — and no
+    // 'voice synthesis threw' line is logged either.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ text: LONG_EXPLANATION }),
     )
-    expect(err).toHaveBeenCalledWith(
+    expect(err).not.toHaveBeenCalledWith(
       expect.stringContaining('voice synthesis threw'),
       expect.any(Error),
     )
     err.mockRestore()
   })
 
-  it('automatic + explanatory reply → synthesis uses the FAST Gemini model (2026-12-09 17:48 incident)', async () => {
-    // The incident: the decision was voice (lock stored as Fenrir
-    // 11 s into the dispatch) but the reply still went out as text
-    // — the auto-reply path synthesised with the slow 2.5 model
-    // (~20 s, 3/7 timeouts at 30 s) while only the composer route
-    // used the fast model (~4–5 s). The dispatcher must pass the
-    // fast model to the synthesis helper.
-    workingTts()
+  it('automatic + explanatory reply → NO synthesis at all (the fast model is composer-only now)', async () => {
+    // The 2026-12-09 17:48 incident (slow-model timeout → text
+    // fallback) is closed a different way now: the AI never
+    // synthesises, so there is no model to be slow. The fast model
+    // (gemini-3.1-flash-tts-preview) still serves the owner's manual
+    // composer sends — it is simply never reached from an AI reply.
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: LONG_EXPLANATION }),
     )
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'audio', caption: LONG_EXPLANATION }),
-    )
-    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('explicit "Voice karo" (the customer\'s exact words) → voice note via the fast model', async () => {
-    workingTts()
+  it('explicit "Voice karo" (the customer\'s exact words) → TEXT, synthesis never attempted', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.buildConversationContext.mockResolvedValue([
       { role: 'user', content: 'Voice karo' },
     ])
     await dispatchInboundToAiReply(ARGS)
-    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
-      expect.anything(),
-      expect.anything(),
-      expect.anything(),
-      expect.objectContaining({ explicitPreference: 'voice' }),
-      { lockedVoice: null },
+    // TEXT-ONLY policy (2026-12-09, user decision): even the exact
+    // words "Voice karo" get a text reply. The AI never sends a
+    // voice note — voice is owner-manual only.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
-    )
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'audio' }),
-    )
-    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('fast model 404 → one retry with the 2.5 model, voice note still sent', async () => {
+  it('a would-be 404 on the fast model is never reached — text, no retry', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
     h.synthesizeVoiceWithFallback
@@ -1553,24 +1542,16 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
         storagePath: 'acct/tts-voice.ogg',
       })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledTimes(2)
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
+    // TEXT-ONLY policy: no synthesis is attempted, so there is no
+    // 404 and no retry — the reply is text on the first pass.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: LONG_EXPLANATION }),
     )
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ model: 'gemini-2.5-flash-preview-tts' }),
-    )
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ kind: 'audio', caption: LONG_EXPLANATION }),
-    )
-    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('fast model timeout → text fallback, NO retry on the slower 2.5 model', async () => {
-    // A timeout means the model was slow, not missing — retrying
-    // on the slower model would only burn another 30 s.
+  it('a would-be fast-model timeout is never reached — text, no retry', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
     h.synthesizeVoiceWithFallback.mockResolvedValue({
@@ -1580,27 +1561,56 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
     })
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(ARGS)
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledTimes(1)
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
-      expect.objectContaining({ model: 'gemini-3.1-flash-tts-preview' }),
-    )
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ text: LONG_EXPLANATION }),
     )
     expect(h.engineSendMedia).not.toHaveBeenCalled()
     err.mockRestore()
   })
+
+  it('female mode + explanatory reply → TEXT (the per-chat mode no longer voices AI replies)', async () => {
+    h.state.voiceMode = 'female'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: the per-chat voice mode now drives only the
+    // owner's manual composer sends, never an AI reply.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: LONG_EXPLANATION }),
+    )
+  })
+
+  it('voice_only mode + explanatory reply → TEXT, never silence', async () => {
+    h.state.voiceMode = 'voice_only'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: voice_only no longer keeps an AI reply
+    // unsent — the reply goes out as text like every other mode.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: LONG_EXPLANATION }),
+    )
+  })
 })
 
 describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
-  // ElevenLabs is the PRIMARY voice provider when it is configured
-  // (key + registry voice for the gender). The branch lives inside
-  // `synthesizeAiVoiceReply`, so the dispatcher's outage contract
-  // (throw / { ok: false } → text fallback, except voice_only)
-  // must hold for ElevenLabs exactly as it does for Gemini — and
-  // the ASYNC path (Worker B speed audit) must hold it at every
-  // step: queue failure, job failure, poll-deadline expiry, and a
-  // throwing MP3→Ogg convert all fall back to text.
+  // TEXT-ONLY policy (2026-12-09, user decision) supersedes this
+  // block's original contract: the AI never synthesises, so the
+  // ElevenLabs async path is never queued, polled, or converted
+  // for an AI reply. ElevenLabs remains the voice provider for the
+  // OWNER's manual composer sends — these tests pin that the AI
+  // dispatcher never reaches it. (The original contract is kept
+  // below for context: ElevenLabs was the PRIMARY voice provider
+  // when configured, and its outage contract — throw / { ok: false }
+  // → text fallback, except voice_only — had to hold at every step
+  // of the async path: queue failure, job failure, poll-deadline
+  // expiry, and a throwing MP3→Ogg convert.)
   function enableElevenLabs() {
     h.state.voiceSettings = {
       tts_enabled: true,
@@ -1640,7 +1650,7 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
   }
 
-  it('female mode + ElevenLabs configured sends the voice note via ElevenLabs, not Gemini', async () => {
+  it('female mode + ElevenLabs configured → TEXT, ElevenLabs never queued', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
     h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
@@ -1648,38 +1658,23 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       taskId: 'task-1',
     })
     await dispatchInboundToAiReply(ARGS)
-    // Queued (not sync-synthesised) with the registry voice, then
-    // polled, then converted — the async path end to end.
-    expect(h.synthesizeElevenLabsVoiceAsync).toHaveBeenCalledWith(
-      expect.objectContaining({
-        voiceId: 'el-voice-f',
-        engine: 'el',
-        accountId: 'acct-1',
-      }),
-    )
-    expect(h.waitForElevenLabsTts).toHaveBeenCalledWith(
-      expect.anything(),
-      'task-1',
-      expect.objectContaining({ deadlineMs: expect.any(Number) }),
-    )
-    expect(h.convertElevenLabsMp3ToVoiceNote).toHaveBeenCalledWith(
-      expect.objectContaining({
-        mp3Url: 'https://elevenlabsofficial.com/audio.mp3',
-      }),
-    )
+    // TEXT-ONLY policy (2026-12-09): an AI reply never synthesises,
+    // so the ElevenLabs async path is never queued, polled, or
+    // converted — even when ElevenLabs is fully configured. The
+    // ElevenLabs integration still serves the owner's manual
+    // composer sends.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
+    expect(h.waitForElevenLabsTts).not.toHaveBeenCalled()
+    expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
     expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        kind: 'audio',
-        link: 'https://example.supabase.co/chat-media/el-voice.ogg',
-        caption: 'Hello!',
-      }),
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('female mode + throwing ElevenLabs queue still sends the text reply', async () => {
+  it('female mode + throwing ElevenLabs queue → never queued, text sent, no error logged', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
     h.synthesizeElevenLabsVoiceAsync.mockRejectedValue(
@@ -1687,10 +1682,11 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(ARGS)
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(err).toHaveBeenCalledWith(
+    expect(err).not.toHaveBeenCalledWith(
       expect.stringContaining('voice synthesis threw'),
       expect.any(Error),
     )
@@ -1706,6 +1702,9 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       message: 'Not enough ElevenLabs credits for this generation.',
     })
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: the async path is never entered, so the
+    // ok:false queue result is never produced — the reply is text.
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
     expect(h.waitForElevenLabsTts).not.toHaveBeenCalled()
     expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
@@ -1725,6 +1724,10 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       error: 'ElevenLabs generation failed.',
     })
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: the async path is never entered, so the
+    // failed job is never polled — the reply is text.
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
+    expect(h.waitForElevenLabsTts).not.toHaveBeenCalled()
     expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
@@ -1742,38 +1745,43 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     // outlive the webhook route, so it falls back to text.
     h.waitForElevenLabsTts.mockResolvedValue({ status: 'unknown' })
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: the async path is never entered, so there
+    // is no poll to expire — the reply is text.
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
+    expect(h.waitForElevenLabsTts).not.toHaveBeenCalled()
     expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
   })
 
-  it('female mode + throwing MP3→Ogg convert still sends the text reply', async () => {
+  it('female mode + throwing MP3→Ogg convert → convert never reached, text sent', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
     h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
       ok: true,
       taskId: 'task-1',
     })
-    // The 2026-12-09 outage shape: the chat-media upload throws
-    // inside the convert step. The dispatcher's catch must turn it
-    // into the text fallback, never a lost reply.
     h.convertElevenLabsMp3ToVoiceNote.mockRejectedValue(
       new Error('storage upload threw'),
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: the convert step is never reached, so a
+    // throwing convert cannot cost the reply.
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
+    expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(err).toHaveBeenCalledWith(
+    expect(err).not.toHaveBeenCalledWith(
       expect.stringContaining('voice synthesis threw'),
       expect.any(Error),
     )
     err.mockRestore()
   })
 
-  it('voice_only mode + throwing ElevenLabs queue keeps the reply unsent', async () => {
+  it('voice_only mode + throwing ElevenLabs queue → TEXT, reply never kept unsent', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'voice_only'
     h.synthesizeElevenLabsVoiceAsync.mockRejectedValue(
@@ -1781,12 +1789,17 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: voice_only no longer keeps an AI reply
+    // unsent — the reply goes out as text like every other mode.
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
     expect(h.engineSendMedia).not.toHaveBeenCalled()
-    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
     err.mockRestore()
   })
 
-  it('empty registry falls back to the Gemini path', async () => {
+  it('empty registry → TEXT, no synthesis on any path', async () => {
     enableElevenLabs()
     h.state.registryVoices = []
     h.state.voiceMode = 'female'
@@ -1796,14 +1809,18 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       storagePath: 'acct/tts-voice.ogg',
     })
     await dispatchInboundToAiReply(ARGS)
+    // TEXT-ONLY policy: with an empty registry there is no
+    // ElevenLabs voice to use — and the Gemini fallback path is
+    // never reached either, because AI replies are text only.
     expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalled()
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
   })
 
-  it('no ElevenLabs key falls back to the Gemini path', async () => {
+  it('no ElevenLabs key → TEXT, no synthesis on any path', async () => {
     h.state.voiceSettings = {
       tts_enabled: true,
       tts_provider: 'gemini',
@@ -1820,13 +1837,14 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     })
     await dispatchInboundToAiReply(ARGS)
     expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalled()
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
   })
 
-  it('passes the loaded voice lock through to the resolver (one query, no re-load)', async () => {
+  it('the voice resolver is never called — no lock passthrough for AI replies', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
     h.state.lockedVoice = 'Aoede'
@@ -1835,19 +1853,19 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       taskId: 'task-1',
     })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
-      expect.anything(),
-      'acct-1',
-      'conv-1',
-      expect.objectContaining({ mode: 'female' }),
-      { lockedVoice: 'Aoede' },
+    // TEXT-ONLY policy: the resolver is never consulted for an AI
+    // reply, so the loaded lock is never passed through — and no
+    // new lock is written either.
+    expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
-    )
+    expect(h.state.lockWrites).toEqual([])
   })
 
-  it('poll deadline is bounded by the webhook route budget', async () => {
+  it('no ElevenLabs poll happens at all — the async path is never entered', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
     h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
@@ -1855,23 +1873,26 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       taskId: 'task-1',
     })
     await dispatchInboundToAiReply(ARGS)
-    const opts = h.waitForElevenLabsTts.mock.calls[0][2] as {
-      deadlineMs: number
-    }
-    // Never the 60 s waitFor default (the route's maxDuration is
-    // 60 s total), never unbounded, never zero — a bounded wait
-    // that always leaves room for the convert + send (or the text
-    // fallback) inside the route budget.
-    expect(opts.deadlineMs).toBeGreaterThanOrEqual(10_000)
-    expect(opts.deadlineMs).toBeLessThanOrEqual(40_000)
+    // TEXT-ONLY policy: the async path is never entered, so there
+    // is no poll and no deadline to bound — the reply is text on
+    // the first pass, well inside the route budget.
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
+    expect(h.waitForElevenLabsTts).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
   })
 })
 
 describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (2026-12-09)', () => {
-  // The webhook dispatches the tap here with a forced greeting (see
-  // `forcedVoiceGreeting`): no model call, no voice-mode decision —
-  // one voice note in the gender-matched voice, with the greeting
-  // text itself as the text fallback when synthesis fails.
+  // TEXT-ONLY policy (2026-12-09, user decision) supersedes the
+  // voice greeting: the webhook still dispatches the tap here with
+  // a forced greeting (see `forcedVoiceGreeting`) — no model call,
+  // no voice-mode decision — but the greeting now goes out as TEXT,
+  // with no voice lock written. (Whether the "Baat Krein" tap
+  // should stay voice as an exception is an open question for the
+  // user — this is the one AI voice note the policy removes that
+  // he explicitly ordered as voice on 2026-12-09 17:09 PKT.)
   const MALE_GREETING =
     'Assalam-o-Alaikum, kya haal hai? Haan sir, kis cheez ke baare mein help chahiye?'
   const FEMALE_GREETING =
@@ -1892,90 +1913,18 @@ describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (202
     }
   }
 
-  it('sends the male greeting as a Fenrir voice note and never calls the model', async () => {
+  it('sends the male greeting as TEXT (never a voice note) and never calls the model', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     workingTts()
     await dispatchInboundToAiReply(forcedMaleArgs())
+    // TEXT-ONLY policy (2026-12-09): the forced welcome greeting
+    // goes out as TEXT too — the AI never sends a voice note, not
+    // even for the "Baat Krein" tap.
     expect(h.generateReply).not.toHaveBeenCalled()
     expect(h.retrieveKnowledge).not.toHaveBeenCalled()
     expect(h.getStorePrices).not.toHaveBeenCalled()
     expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
-      expect.objectContaining({
-        voiceOverride: 'Fenrir',
-        text: MALE_GREETING,
-      }),
-    )
-    expect(h.engineSendMedia).toHaveBeenCalledTimes(1)
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        kind: 'audio',
-        caption: MALE_GREETING,
-      }),
-    )
-    expect(h.engineSendText).not.toHaveBeenCalled()
-    expect(h.state.lockWrites).toEqual([
-      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Fenrir' },
-    ])
-  })
-
-  it('sends the female greeting as an Aoede voice note, never "sir"', async () => {
-    h.loadAiConfig.mockResolvedValue(geminiConfig())
-    workingTts()
-    await dispatchInboundToAiReply({
-      ...ARGS,
-      forcedVoiceGreeting: { text: FEMALE_GREETING, voiceName: 'Aoede' },
-    })
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        kind: 'audio',
-        caption: FEMALE_GREETING,
-      }),
-    )
-    const sent = h.engineSendMedia.mock.calls[0][0] as { caption: string }
-    expect(sent.caption).not.toContain('sir')
-    expect(h.state.lockWrites).toEqual([
-      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Aoede' },
-    ])
-  })
-
-  it('unknown gender (no voiceName) uses the account default voice and the neutral "ji" greeting', async () => {
-    h.loadAiConfig.mockResolvedValue(geminiConfig())
-    workingTts()
-    await dispatchInboundToAiReply({
-      ...ARGS,
-      forcedVoiceGreeting: { text: FEMALE_GREETING },
-    })
-    // The mocked `resolveTtsVoice` returns the account default
-    // ('Fenrir') — the real one reads `voice_settings.voice` first,
-    // then the same default.
-    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalledWith(
-      expect.objectContaining({
-        voiceOverride: 'Fenrir',
-        text: FEMALE_GREETING,
-      }),
-    )
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
-      expect.objectContaining({
-        conversationId: 'conv-1',
-        kind: 'audio',
-        caption: FEMALE_GREETING,
-      }),
-    )
-    expect(h.state.lockWrites).toEqual([
-      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Fenrir' },
-    ])
-  })
-
-  it('a throwing TTS synthesis still sends the greeting as text', async () => {
-    h.loadAiConfig.mockResolvedValue(geminiConfig())
-    h.synthesizeVoiceWithFallback.mockRejectedValue(
-      new Error('chat-media upload failed: fetch failed'),
-    )
-    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
-    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendMedia).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1983,12 +1932,69 @@ describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (202
         text: MALE_GREETING,
       }),
     )
-    // The lock was still written at decision time — the next voice
-    // reply keeps the greeting's gender even though this one fell
-    // back to text.
-    expect(h.state.lockWrites).toEqual([
-      { accountId: 'acct-1', conversationId: 'conv-1', voice: 'Fenrir' },
-    ])
+    // No voice lock is written — the greeting's gender is not
+    // carried into later replies (there are no voice replies).
+    expect(h.state.lockWrites).toEqual([])
+  })
+
+  it('sends the female greeting as TEXT, never "sir"', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply({
+      ...ARGS,
+      forcedVoiceGreeting: { text: FEMALE_GREETING, voiceName: 'Aoede' },
+    })
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: FEMALE_GREETING,
+      }),
+    )
+    const sent = h.engineSendText.mock.calls[0][0] as { text: string }
+    expect(sent.text).not.toContain('sir')
+    expect(h.state.lockWrites).toEqual([])
+  })
+
+  it('unknown gender (no voiceName) sends the neutral "ji" greeting as TEXT', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    workingTts()
+    await dispatchInboundToAiReply({
+      ...ARGS,
+      forcedVoiceGreeting: { text: FEMALE_GREETING },
+    })
+    // TEXT-ONLY policy: no voice is resolved at all — the greeting
+    // goes out as text, and no lock is written.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: FEMALE_GREETING,
+      }),
+    )
+    expect(h.state.lockWrites).toEqual([])
+  })
+
+  it('a throwing TTS synthesis is never reached — the greeting goes out as text', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockRejectedValue(
+      new Error('chat-media upload failed: fetch failed'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(forcedMaleArgs())
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: MALE_GREETING,
+      }),
+    )
+    // TEXT-ONLY policy: no voice lock is written — there is no
+    // voice reply to carry the greeting's gender into.
+    expect(h.state.lockWrites).toEqual([])
     err.mockRestore()
   })
 
@@ -2000,6 +2006,9 @@ describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (202
       message: 'Gemini TTS failed (HTTP 429).',
     })
     await dispatchInboundToAiReply(forcedMaleArgs())
+    // TEXT-ONLY policy: the synthesis helper is never called, so
+    // the ok:false result is never produced — the greeting is text.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendMedia).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -2015,6 +2024,9 @@ describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (202
     h.synthesizeVoiceWithFallback.mockRejectedValue(new Error('boom'))
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
     await dispatchInboundToAiReply(forcedMaleArgs())
+    // TEXT-ONLY policy: the synthesis helper is never called, so
+    // there is no throw to fall back from — the greeting is text.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({
         conversationId: 'conv-1',
@@ -2024,15 +2036,21 @@ describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (202
     err.mockRestore()
   })
 
-  it('does not touch the per-chat voice mode — only the lock', async () => {
+  it('does not touch the per-chat voice mode — and writes no lock', async () => {
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     workingTts()
     await dispatchInboundToAiReply(forcedMaleArgs())
     // Mode still reads back 'automatic' (the mock loader's state is
     // untouched) and the mode decision was bypassed entirely.
+    // TEXT-ONLY policy: no voice lock is written either — the
+    // greeting goes out as text.
     expect(h.state.voiceMode).toBe('automatic')
     expect(h.resolveVoiceForReply).not.toHaveBeenCalled()
-    expect(h.state.lockWrites).toHaveLength(1)
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: MALE_GREETING }),
+    )
+    expect(h.state.lockWrites).toEqual([])
   })
 
   it('still stands down when a human agent owns the thread (no pin)', async () => {
@@ -2069,11 +2087,14 @@ describe('dispatchInboundToAiReply — forced welcome "Baat Krein" greeting (202
     h.loadAiConfig.mockResolvedValue(geminiConfig())
     workingTts()
     await dispatchInboundToAiReply(forcedMaleArgs())
-    expect(h.engineSendMedia).toHaveBeenCalledWith(
+    // TEXT-ONLY policy: the pinned-on reply is text, not a voice
+    // note — the greeting still goes out, just as text.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({
         conversationId: 'conv-1',
-        kind: 'audio',
-        caption: MALE_GREETING,
+        text: MALE_GREETING,
       }),
     )
   })

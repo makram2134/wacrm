@@ -41,6 +41,12 @@ import {
  * branches on the TTS path the code actually took (sync vs async
  * mock calls), so the harness also stays green in a full-suite run
  * with no env var set, on either code version.
+ *
+ * TEXT-ONLY policy (2026-12-09, user decision) supersedes the voice
+ * path for AI replies: the warm/cold voice cases now pin that the
+ * reply goes out as TEXT with no TTS call at all. The harness's
+ * before/after story is historical — the timing numbers it records
+ * for those cases are now the text-path numbers.
  */
 
 const PHASE = process.env.WORKERB_PHASE === 'after' ? 'after' : 'before'
@@ -113,6 +119,8 @@ const h = vi.hoisted(() => ({
   isSupportConversation: vi.fn(),
   engineSendText: vi.fn(),
   engineSendMedia: vi.fn(),
+  engineSendInteractiveButtons: vi.fn(),
+  engineSendInteractiveList: vi.fn(),
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
   loadChatVoiceMode: vi.fn(),
@@ -205,6 +213,8 @@ vi.mock('@/lib/store-prices', () => ({
 vi.mock('@/lib/flows/meta-send', () => ({
   engineSendText: h.engineSendText,
   engineSendMedia: h.engineSendMedia,
+  engineSendInteractiveButtons: h.engineSendInteractiveButtons,
+  engineSendInteractiveList: h.engineSendInteractiveList,
   loadAccountMetaCredentials: h.loadAccountMetaCredentials,
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
@@ -672,47 +682,43 @@ describe('workerB timing — AI voice reply path (mocked stages)', () => {
     expect(h.timings.filter((t) => t.stage.startsWith('db:')).length).toBeGreaterThan(0)
   })
 
-  it('voice path, warm generation: voice note goes out', async () => {
+  it('voice path, warm generation: TEXT goes out (AI voice is text-only now)', async () => {
     h.state.voiceMode = 'female'
     h.state.replyText = EXPLANATORY_REPLY
     h.state.generation = 'warm'
     const start = performance.now()
     await dispatchInboundToAiReply(ARGS)
     const entry = recordCase('voice-warm-female', performance.now() - start)
-    expect(entry.sentVoiceMedia).toBe(1)
-    expect(entry.sentText).toBe(0)
+    // TEXT-ONLY policy (2026-12-09): the AI never takes the voice
+    // path, however warm the generation — the reply is text, and no
+    // TTS call (sync or async) is made.
+    expect(entry.codePath).toBe('none')
+    expect(entry.syncTtsCalls).toBe(0)
+    expect(entry.asyncTtsCalls).toBe(0)
+    expect(entry.waitCalls).toBe(0)
+    expect(entry.convertCalls).toBe(0)
+    expect(entry.sentVoiceMedia).toBe(0)
+    expect(entry.sentText).toBe(1)
   })
 
-  it('voice path, cold generation: sync times out to text, async saves the voice', async () => {
+  it('voice path, cold generation: TEXT goes out, no TTS attempted', async () => {
     h.state.voiceMode = 'female'
     h.state.replyText = EXPLANATORY_REPLY
     h.state.generation = 'cold'
     const start = performance.now()
     await dispatchInboundToAiReply(ARGS)
     const entry = recordCase('voice-cold-female', performance.now() - start)
-    // The expected outcome depends on which code is under test, not
-    // on the WORKERB_PHASE env var (a full-suite run sets no env
-    // var): branch on the TTS path the dispatcher actually took.
-    if (entry.syncTtsCalls === 1) {
-      // BEFORE code: the sync POST aborts at the 30 s timeout
-      // (3000 ms scaled) — the outage fallback still sends the
-      // reply, as TEXT, and the voice is lost.
-      expect(entry.sentVoiceMedia).toBe(0)
-      expect(entry.sentText).toBe(1)
-    } else {
-      // AFTER code: async queue + poll completes past the old
-      // timeout — the voice note goes out, no text fallback.
-      expect(entry.asyncTtsCalls).toBe(1)
-      expect(entry.waitCalls).toBe(1)
-      expect(entry.convertCalls).toBe(1)
-      expect(entry.sentVoiceMedia).toBe(1)
-      expect(entry.sentText).toBe(0)
-      // The poll budget is bounded by the 60 s webhook route
-      // budget (never the 60 s waitFor default, never unbounded).
-      expect(entry.waitDeadlineMs).not.toBeNull()
-      expect(entry.waitDeadlineMs as number).toBeLessThanOrEqual(40_000)
-      expect(entry.waitDeadlineMs as number).toBeGreaterThanOrEqual(10_000)
-    }
+    // TEXT-ONLY policy (2026-12-09): there is no sync timeout to
+    // survive and no async path to save the voice — the AI never
+    // synthesises, so the reply is text on the first pass, with no
+    // TTS call at all.
+    expect(entry.codePath).toBe('none')
+    expect(entry.syncTtsCalls).toBe(0)
+    expect(entry.asyncTtsCalls).toBe(0)
+    expect(entry.waitCalls).toBe(0)
+    expect(entry.convertCalls).toBe(0)
+    expect(entry.sentVoiceMedia).toBe(0)
+    expect(entry.sentText).toBe(1)
   })
 
   it('voice-decision step (140-char rule) adds no material latency', () => {

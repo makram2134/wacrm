@@ -8,10 +8,8 @@ import { loadKeyPool, geminiPoolKeys } from './key-pool'
 import {
   loadChatVoiceSettings,
   resolveElevenLabsGenderForMode,
-  resolveVoiceForReply,
-  saveLockedVoice,
+  type VoiceReplyDecision,
 } from './voice-mode'
-import { detectExplicitVoicePreference } from './reply-voice-decision'
 import {
   createElevenLabsClient,
   type ElevenLabsConfig,
@@ -32,7 +30,6 @@ import {
   GEMINI_TTS_MODEL_FAST,
   resolveElevenLabsEngine,
   resolveTtsProvider,
-  resolveTtsVoice,
   synthesizeVoiceWithFallback,
   TTS_AI_UNAVAILABLE_CODE,
   TTS_AI_UNAVAILABLE_MESSAGE,
@@ -66,6 +63,8 @@ import {
 } from '@/lib/store-prices'
 import { isSupportConversation } from './support'
 import {
+  engineSendInteractiveButtons,
+  engineSendInteractiveList,
   engineSendMedia,
   engineSendText,
   loadAccountMetaCredentials,
@@ -80,16 +79,24 @@ import {
 } from './proof-sending'
 import { sendTypingIndicator } from '@/lib/whatsapp/meta-api'
 import { checkRateLimit, RATE_LIMITS } from '@/lib/rate-limit'
+import {
+  AI_INTERACTIVE_INSTRUCTION,
+  canSendInteractive,
+  parseInteractiveReply,
+} from './interactive-reply'
 
 /**
  * Fallback reply for a pinned-on chat when the model answers with
  * only the [[HANDOFF]] marker (empty text after stripping). The user
  * ordered the bot to keep replying here, so instead of handing off
- * we ask what exactly they need and point at the website — never
- * inventing an answer (or a price).
+ * we ask what exactly they need — never inventing an answer (or a
+ * price). No website link here: this fallback is a "what do you
+ * need?" ask, not a services/price reply, so the link is not
+ * relevant — it goes out only when it is (see
+ * WEBSITE_LINK_INSTRUCTION below).
  */
 export const PINNED_ON_HANDOFF_FALLBACK =
-  'Ji, batayein aapko exactly kya chahiye? Apni requirement tafseel se batayein, ya hamari website par services dekh lein: https://ah-vision-store.vercel.app/'
+  'Ji, batayein aapko exactly kya chahiye? Apni requirement tafseel se batayein.'
 
 /**
  * Sent when a customer's voice note could not be transcribed (download
@@ -112,7 +119,17 @@ export const STORE_WEBSITE_URL = 'https://ah-vision-store.vercel.app/'
  * Website link, spoken AND texted (Part 6) — appended to the system
  * prompt for auto_reply mode, right after the proof instruction.
  *
- * When the AI mentions the website it must SAY it in the reply itself
+ * RELEVANCE GATE (2026-12-09, user order — the link was going out
+ * on every reply): share the website link ONLY when it is genuinely
+ * useful for this customer in this reply — when they asked for the
+ * website or the link, or when they want to browse the full
+ * services/prices list or place an order themselves on the site.
+ * NEVER add the link as a default sign-off, and never attach it to
+ * confirmations, payment details, short answers, order updates, or
+ * follow-ups. A reply about a service is not by itself a reason to
+ * include the link.
+ *
+ * When the link IS relevant, the AI must SAY it in the reply itself
  * ("aap hamari website ko visit bhi kar sakte hain") AND put the link
  * in the text below, with a line like "maine aapko neeche website ki
  * link bhi share kar di hai, aap isme detail bhi le sakte hain" —
@@ -124,7 +141,9 @@ export const STORE_WEBSITE_URL = 'https://ah-vision-store.vercel.app/'
  * of dispatch).
  */
 export const WEBSITE_LINK_INSTRUCTION =
-  'When you mention the website, say it in the reply itself — for example "aap hamari website ko visit bhi kar sakte hain" — ' +
+  'Share the website link ONLY when it is genuinely useful for this customer in this reply — when they asked for the website or the link, or when they want to browse the full services/prices list or place an order themselves on the site. ' +
+  'Never add the link as a default sign-off, and never attach it to confirmations, payment details, short answers, order updates, or follow-ups. ' +
+  'When the link IS relevant, say it in the reply itself — for example "aap hamari website ko visit bhi kar sakte hain" — ' +
   'and always include the website link as text below, with a line like "maine aapko neeche website ki link bhi share kar di hai, aap isme detail bhi le sakte hain", ' +
   `followed by the link: ${STORE_WEBSITE_URL} — never send a bare link on its own, and never follow a link with a bare "kya chahiye". ` +
   'The link must appear as text in the reply even when the reply goes out as a voice note.'
@@ -437,7 +456,6 @@ export async function dispatchInboundToAiReply(
     // type" reply instead of calling the model on nothing. A voice
     // note this account cannot transcribe at all (non-Gemini
     // provider) takes the same fallback path.
-    let voiceNote = false
     let voiceFallback = voiceNotTranscribable
     if (pendingVoice) {
       try {
@@ -449,7 +467,6 @@ export async function dispatchInboundToAiReply(
           mimeType: pendingVoice.mediaType || 'audio/ogg',
         })
         messages.push({ role: 'user', content: `[Voice message] ${transcript}` })
-        voiceNote = true
         // Fire-and-forget: the reply doesn't depend on it, and the
         // retrieval + model call below give it seconds to land. A
         // failed persist only loses the next turn's memory of this
@@ -635,6 +652,11 @@ export async function dispatchInboundToAiReply(
     // Website link, spoken AND texted (Part 6) — see
     // WEBSITE_LINK_INSTRUCTION above.
     systemPrompt += '\n\n' + WEBSITE_LINK_INSTRUCTION
+    // Interactive replies (buttons / list) — the model may append
+    // ONE ```interactive block when a tap would help close the deal
+    // fast. See `./interactive-reply`: allowlisted intents/ids only,
+    // validated on parse, plain-text fallback on anything invalid.
+    systemPrompt += '\n\n' + AI_INTERACTIVE_INSTRUCTION
     }
 
     // (The key pool was loaded in the parallel batch above and is
@@ -821,84 +843,33 @@ export async function dispatchInboundToAiReply(
       }
     }
 
-    // AI voice reply (Feature 3, batch 8; short-vs-explanatory rule,
-    // 2026-12-09): the per-chat mode decides whether this reply goes
-    // out as a voice note. The owner's explicit mode wins outright
-    // (text_only → always text, voice_only / male / female / random
-    // → always voice). In `automatic` mode the REPLY decides, not
-    // the customer's message format: an explicit request in the
-    // latest user turn ("voice mein bolo" / "likh ke bhejo") wins,
-    // else a short reply (greeting, confirmation, a single price)
-    // goes out as text and an explanatory reply (multi-sentence
-    // explanation, steps) as a voice note — see
-    // `decideVoiceReply` / `./reply-voice-decision`. The
-    // transcription-fallback reply stays text — there is nothing to
-    // voice back about a message we could not hear.
-    // A real voice note goes out through the existing voice:true
-    // media path — never fake audio. On synthesis failure the reply
-    // falls back to text, EXCEPT in voice_only mode, where a text
-    // fallback is not allowed: the reply stays unsent and the inbound
-    // waits in the inbox for a human.
-    // The voice-mode + voice-settings loads were started before the
-    // model call (see above) — awaiting them here costs only whatever
-    // they hadn't finished by now, usually nothing. The voice NAME
-    // comes from the per-conversation lock (`resolveVoiceForReply`,
-    // Part 4): once a voice is chosen for this conversation it stays
-    // for the whole conversation — `random` rolls once, `automatic`
-    // locks after its first voice reply.
+    // AI auto-replies are TEXT ONLY (user decision 2026-12-09):
+    // voice generation is too slow under load — when 10–15 people
+    // message at once, replies go late and customers are lost. The
+    // AI NEVER sends a voice note: not for long/explanatory replies,
+    // not even when a customer explicitly asks for voice
+    // ("Voice karo"). Voice is owner-manual only — the owner clicks
+    // the voice button in the composer, types, and the voice note is
+    // generated and sent (POST /api/experience/tts, untouched by
+    // this change). This supersedes the short→text / long→voice
+    // rule (`decideVoiceReply` / `resolveVoiceForReply`) for AI
+    // replies, and the forced welcome greeting goes out as TEXT too
+    // (its text is already the reply) with no voice lock written.
+    // The voice decision below is the single gate: with sendVoice
+    // false the synthesis block never runs, so no TTS call is ever
+    // made for an AI reply. The per-chat voice mode now only drives
+    // the owner's manual composer sends. The voice machinery below
+    // (loads, synthesis block, `synthesizeAiVoiceReply`) is retained,
+    // not deleted, so the policy can be re-enabled by restoring the
+    // decision — it is unreachable while sendVoice stays false.
+    // (The loads still run — they parallel the model call and cost
+    // ~nothing wall-clock; the values are only referenced by the
+    // unreachable synthesis block.)
     const chatVoiceSettings = await chatVoiceSettingsPromise
     const voiceMode = chatVoiceSettings.mode
     const voiceSettings = await voiceSettingsPromise
     const elevenLabs = await elevenLabsPromise
-    // Forced welcome greeting: BYPASS the `automatic` short→text
-    // outcome (`decideVoiceReply` / `resolveVoiceForReply`) — this
-    // one reply is ALWAYS a voice note, in the caller-supplied
-    // gender-matched voice (or the account default voice when the
-    // caller passed none, e.g. unknown gender — `resolveTtsVoice`
-    // validates the name and falls back to the saved/default voice).
-    // The per-chat voice MODE is never changed here. The lock is
-    // written for the forced voice — the same `resolved_voice`
-    // column `resolveVoiceForReply` writes on a first voice reply —
-    // so future voice replies in this chat keep the greeting's
-    // gender. Best-effort: a failed lock write never costs the
-    // reply.
-    let decision: Awaited<ReturnType<typeof resolveVoiceForReply>>
-    if (forcedVoiceGreeting) {
-      const forcedVoiceName = resolveTtsVoice(
-        voiceSettings,
-        forcedVoiceGreeting.voiceName,
-      )
-      decision = { sendVoice: true, voiceName: forcedVoiceName }
-      await saveLockedVoice(
-        db,
-        accountId,
-        conversationId,
-        forcedVoiceName,
-      ).catch(() => false)
-    } else {
-      decision = await resolveVoiceForReply(
-        db,
-        accountId,
-        conversationId,
-        {
-          mode: voiceMode,
-          inboundIsVoice: voiceNote,
-          defaultVoice: resolveTtsVoice(voiceSettings),
-          // The reply text + the latest turn's explicit format request
-          // drive the `automatic` decision (short → text, explanatory
-          // → voice). `latestUserTurn` is the turn being answered —
-          // a voice transcript included, with its "[Voice message]"
-          // marker stripped inside the detector.
-          replyText,
-          explicitPreference: detectExplicitVoicePreference(latestUserTurn),
-        },
-        // Lock already loaded with the mode above (one query) — the
-        // resolver uses it as-is instead of a second round trip to
-        // the same table. Null here means "no lock", exactly what a
-        // fresh `loadLockedVoice` would have returned.
-        { lockedVoice: chatVoiceSettings.lockedVoice },
-      )
-    }
+    const decision: VoiceReplyDecision = { sendVoice: false, voiceName: null }
     let sentAsVoice = false
     if (decision.sendVoice && decision.voiceName && !voiceFallback) {
       // A THROWING synthesis falls back to text exactly like an
@@ -966,14 +937,97 @@ export async function dispatchInboundToAiReply(
       }
     }
     if (!sentAsVoice) {
-      await engineSendText({
-        accountId,
-        userId: configOwnerUserId,
-        conversationId,
-        contactId,
-        text: replyText,
-        aiGenerated: true,
-      })
+      // Interactive reply (buttons / list) — parsed from the model's
+      // reply AFTER it is final (handoff/fallback logic above and
+      // the hasNewerInbound check have already run). The forced
+      // welcome greeting supplies exact text and never produces an
+      // interactive; the voice-transcription fallback is fixed text
+      // too. An interactive goes out only inside Meta's 24h window
+      // (measured from the latest inbound); outside it, or when the
+      // block is missing/invalid, the stripped text goes out exactly
+      // as before. A failed interactive send falls back to that same
+      // text — the customer always gets a reply, never silence and
+      // never raw JSON. The interactive body carries the question,
+      // so the stripped outside text is not sent alongside it.
+      const parsed =
+        forcedVoiceGreeting || voiceFallback
+          ? null
+          : parseInteractiveReply(replyText)
+      const interactive =
+        parsed?.interactive &&
+        canSendInteractive(latestInbound?.created_at)
+          ? parsed.interactive
+          : null
+      const textToSend = parsed ? parsed.text : replyText
+      if (interactive) {
+        try {
+          if (interactive.kind === 'list') {
+            await engineSendInteractiveList({
+              accountId,
+              userId: configOwnerUserId,
+              conversationId,
+              contactId,
+              bodyText: interactive.body,
+              buttonLabel: interactive.button_label,
+              sections: interactive.sections,
+              ...(interactive.header
+                ? { headerText: interactive.header }
+                : {}),
+              ...(interactive.footer
+                ? { footerText: interactive.footer }
+                : {}),
+            })
+          } else {
+            await engineSendInteractiveButtons({
+              accountId,
+              userId: configOwnerUserId,
+              conversationId,
+              contactId,
+              bodyText: interactive.body,
+              buttons: interactive.buttons,
+              ...(interactive.header
+                ? { headerText: interactive.header }
+                : {}),
+              ...(interactive.footer
+                ? { footerText: interactive.footer }
+                : {}),
+            })
+          }
+        } catch (interactiveErr) {
+          console.error(
+            '[ai auto-reply] interactive send failed (falling back to text):',
+            interactiveErr,
+          )
+          if (textToSend.trim() !== '') {
+            await engineSendText({
+              accountId,
+              userId: configOwnerUserId,
+              conversationId,
+              contactId,
+              text: textToSend,
+              aiGenerated: true,
+            })
+          }
+        }
+      } else if (textToSend.trim() !== '') {
+        await engineSendText({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          text: textToSend,
+          aiGenerated: true,
+        })
+      } else {
+        // The model sent only an invalid interactive block and its
+        // body was unusable — nothing clean to send. Log it loudly
+        // instead of sending raw JSON (or an empty message) to the
+        // customer; the inbound still sits in the inbox for a human.
+        console.warn(
+          '[ai auto-reply] reply was only an invalid interactive block — nothing sent.',
+          { conversationId },
+        )
+      }
     }
     // Website link under a voice reply (Part 6): Meta ignores captions
     // on audio, so when the spoken reply mentions the website URL the

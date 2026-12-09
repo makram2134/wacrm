@@ -10,6 +10,9 @@ export interface LatestInboundRow {
   content_text: string | null
   media_url: string | null
   media_type: string | null
+  /** When the inbound landed — the dispatcher measures Meta's 24h
+   *  customer-service window for interactive sends from it. */
+  created_at?: string | null
 }
 
 /**
@@ -25,7 +28,7 @@ export async function latestInboundMessage(
   conversationId: string,
   inboundMessageId?: string,
 ): Promise<LatestInboundRow | null> {
-  const cols = 'id, content_type, content_text, media_url, media_type'
+  const cols = 'id, content_type, content_text, media_url, media_type, created_at'
   if (inboundMessageId) {
     try {
       const { data, error } = await db

@@ -36,10 +36,13 @@ describe('speakableLength — URLs and markdown are not spoken content', () => {
     )
   })
 
-  it('keeps the pinned fallback short once its URL is stripped', () => {
-    // 119 speakable chars — the longest genuine short in the
-    // codebase, still under the 140 threshold.
-    expect(speakableLength(PINNED_ON_HANDOFF_FALLBACK)).toBe(119)
+  it('keeps the pinned fallback short (no link attached)', () => {
+    // 77 speakable chars — the longest genuine short in the
+    // codebase, still under the 140 threshold. The fallback
+    // carries no website link (2026-12-09: the link goes out
+    // only when it is relevant, never as a default sign-off).
+    expect(speakableLength(PINNED_ON_HANDOFF_FALLBACK)).toBe(77)
+    expect(PINNED_ON_HANDOFF_FALLBACK).not.toContain('ah-vision-store')
   })
 
   it('keeps markdown link text, drops the target', () => {
