@@ -2,8 +2,14 @@ import { describe, it, expect } from 'vitest'
 import {
   decideVoiceReply,
   isChatVoiceMode,
+  isMissingResolvedVoiceColumnError,
+  isPlausibleVoiceName,
   loadChatVoiceMode,
+  loadLockedVoice,
   pickRandomReplyVoice,
+  resolveVoiceForReply,
+  saveChatVoiceMode,
+  saveLockedVoice,
   DEFAULT_CHAT_VOICE_MODE,
   type ChatVoiceMode,
 } from './voice-mode'
@@ -113,5 +119,280 @@ describe('loadChatVoiceMode — fail-open', () => {
     expect(
       await loadChatVoiceMode(dbReturning({ voice_mode: 'weird' }), 'conv'),
     ).toBe('automatic')
+  })
+})
+
+// ============================================================
+// Per-conversation voice lock (Part 4)
+// ============================================================
+
+interface VoiceSettingsRowState {
+  voice_mode: string
+  resolved_voice: string | null
+}
+
+const MISSING_COLUMN_ERROR = {
+  code: 'PGRST204',
+  message:
+    'Could not find the column "conversation_voice_settings"."resolved_voice" in the schema cache.',
+}
+
+/**
+ * In-memory fake for `conversation_voice_settings`, with an optional
+ * missing-`resolved_voice`-column mode (migration 084 not applied).
+ * `rows` is exposed so tests can assert exactly what got stored.
+ */
+function fakeVoiceSettingsDb(opts: {
+  missingResolvedVoiceColumn?: boolean
+  rows?: Map<string, VoiceSettingsRowState>
+} = {}) {
+  const rows =
+    opts.rows ?? new Map<string, VoiceSettingsRowState>()
+  const missingColumn = opts.missingResolvedVoiceColumn === true
+  let selectedCols = ''
+  let eqValue: unknown = null
+
+  const chain: Record<string, unknown> = {}
+  chain.from = () => chain
+  chain.select = (cols: string) => {
+    selectedCols = cols
+    return chain
+  }
+  chain.eq = (_col: string, value: unknown) => {
+    eqValue = value
+    return chain
+  }
+  chain.maybeSingle = () => {
+    if (missingColumn && selectedCols.includes('resolved_voice')) {
+      return Promise.resolve({ data: null, error: MISSING_COLUMN_ERROR })
+    }
+    const row = rows.get(String(eqValue))
+    if (!row) return Promise.resolve({ data: null, error: null })
+    const data: Record<string, unknown> = {}
+    for (const col of selectedCols.split(',').map((c) => c.trim())) {
+      data[col] = (row as unknown as Record<string, unknown>)[col] ?? null
+    }
+    return Promise.resolve({ data, error: null })
+  }
+  chain.upsert = (payload: Record<string, unknown>) => {
+    if (missingColumn && 'resolved_voice' in payload) {
+      return Promise.resolve({ error: MISSING_COLUMN_ERROR })
+    }
+    const id = String(payload.conversation_id)
+    const prev = rows.get(id) ?? {
+      voice_mode: 'automatic',
+      resolved_voice: null,
+    }
+    rows.set(id, {
+      voice_mode: (payload.voice_mode as string) ?? prev.voice_mode,
+      resolved_voice:
+        'resolved_voice' in payload
+          ? (payload.resolved_voice as string | null)
+          : prev.resolved_voice,
+    })
+    return Promise.resolve({ error: null })
+  }
+  return { db: chain as unknown as SupabaseClient, rows }
+}
+
+describe('resolveVoiceForReply — voice locked per conversation', () => {
+  it('random rolls ONCE per conversation, never per reply', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    const first = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'random',
+      inboundIsVoice: true,
+      random: () => 0.1,
+    })
+    expect(first).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Fenrir')
+    // A second reply rolls the other way — the lock still wins.
+    const second = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'random',
+      inboundIsVoice: true,
+      random: () => 0.9,
+    })
+    expect(second).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Fenrir')
+  })
+
+  it('male / female stay the same voice across replies', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    for (const mode of ['male', 'female'] as const) {
+      const expected = mode === 'male' ? 'Fenrir' : 'Aoede'
+      const first = await resolveVoiceForReply(db, 'acct', `conv-${mode}`, {
+        mode,
+        inboundIsVoice: false,
+      })
+      const second = await resolveVoiceForReply(db, 'acct', `conv-${mode}`, {
+        mode,
+        inboundIsVoice: true,
+      })
+      expect(first.voiceName).toBe(expected)
+      expect(second.voiceName).toBe(expected)
+      expect(rows.get(`conv-${mode}`)?.resolved_voice).toBe(expected)
+    }
+  })
+
+  it('automatic locks after its first voice reply; text turns do not lock', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    // Text-only turns: no voice out, no lock written.
+    const text = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'automatic',
+      inboundIsVoice: false,
+      defaultVoice: 'Charon',
+    })
+    expect(text).toEqual({ sendVoice: false, voiceName: null })
+    expect(rows.has('conv')).toBe(false)
+
+    // First voice reply locks the account default voice.
+    const firstVoice = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'automatic',
+      inboundIsVoice: true,
+      defaultVoice: 'Charon',
+    })
+    expect(firstVoice).toEqual({ sendVoice: true, voiceName: 'Charon' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Charon')
+
+    // The account default changes mid-conversation — the lock stays.
+    const secondVoice = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'automatic',
+      inboundIsVoice: true,
+      defaultVoice: 'Kore',
+    })
+    expect(secondVoice).toEqual({ sendVoice: true, voiceName: 'Charon' })
+
+    // A later text turn still sends text (the lock only fixes the
+    // voice NAME, never the sendVoice decision).
+    const laterText = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'automatic',
+      inboundIsVoice: false,
+      defaultVoice: 'Kore',
+    })
+    expect(laterText).toEqual({ sendVoice: false, voiceName: null })
+    expect(rows.get('conv')?.resolved_voice).toBe('Charon')
+  })
+
+  it('voice_only locks the account default voice on its first reply', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    const first = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'voice_only',
+      inboundIsVoice: false,
+      defaultVoice: 'Charon',
+    })
+    expect(first).toEqual({ sendVoice: true, voiceName: 'Charon' })
+    const second = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'voice_only',
+      inboundIsVoice: true,
+      defaultVoice: 'Aoede',
+    })
+    expect(second).toEqual({ sendVoice: true, voiceName: 'Charon' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Charon')
+  })
+
+  it('text_only never locks a voice', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    const decision = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'text_only',
+      inboundIsVoice: true,
+    })
+    expect(decision).toEqual({ sendVoice: false, voiceName: null })
+    expect(rows.has('conv')).toBe(false)
+  })
+
+  it('changing the mode clears the lock so it re-resolves under the new mode', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    expect(
+      await saveChatVoiceMode(db, 'acct', 'conv', 'random'),
+    ).toBe(true)
+    const locked = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'random',
+      inboundIsVoice: true,
+      random: () => 0.1,
+    })
+    expect(locked.voiceName).toBe('Fenrir')
+    expect(rows.get('conv')).toEqual({
+      voice_mode: 'random',
+      resolved_voice: 'Fenrir',
+    })
+
+    // Owner switches to female: the lock is cleared with the save.
+    expect(
+      await saveChatVoiceMode(db, 'acct', 'conv', 'female'),
+    ).toBe(true)
+    expect(rows.get('conv')).toEqual({
+      voice_mode: 'female',
+      resolved_voice: null,
+    })
+    const after = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'female',
+      inboundIsVoice: true,
+    })
+    expect(after).toEqual({ sendVoice: true, voiceName: 'Aoede' })
+  })
+
+  it('saving the SAME mode does not clear the lock', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    await saveChatVoiceMode(db, 'acct', 'conv', 'male')
+    await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'male',
+      inboundIsVoice: true,
+    })
+    expect(rows.get('conv')?.resolved_voice).toBe('Fenrir')
+    expect(await saveChatVoiceMode(db, 'acct', 'conv', 'male')).toBe(true)
+    expect(rows.get('conv')?.resolved_voice).toBe('Fenrir')
+  })
+})
+
+describe('voice lock — missing-column fail-open (migration 084 pending)', () => {
+  it('loadLockedVoice returns null and the resolver behaves exactly as today', async () => {
+    const { db } = fakeVoiceSettingsDb({ missingResolvedVoiceColumn: true })
+    expect(await loadLockedVoice(db, 'conv')).toBeNull()
+    // No lock can be read or stored, so random rolls per reply again
+    // — the pre-lock behaviour, with no throw and no lost reply.
+    const first = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'random',
+      inboundIsVoice: true,
+      random: () => 0.1,
+    })
+    const second = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'random',
+      inboundIsVoice: true,
+      random: () => 0.9,
+    })
+    expect(first).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+    expect(second).toEqual({ sendVoice: true, voiceName: 'Aoede' })
+  })
+
+  it('saveChatVoiceMode still saves the mode when the column is missing', async () => {
+    const { db, rows } = fakeVoiceSettingsDb({
+      missingResolvedVoiceColumn: true,
+    })
+    // A mode change would normally clear the lock in the same upsert;
+    // without the column the save retries without it and succeeds.
+    expect(await saveChatVoiceMode(db, 'acct', 'conv', 'male')).toBe(true)
+    expect(rows.get('conv')?.voice_mode).toBe('male')
+  })
+
+  it('saveLockedVoice returns false (never throws) when the column is missing', async () => {
+    const { db } = fakeVoiceSettingsDb({ missingResolvedVoiceColumn: true })
+    expect(await saveLockedVoice(db, 'acct', 'conv', 'Fenrir')).toBe(false)
+  })
+
+  it('helpers recognise the missing-column error shapes', () => {
+    expect(isMissingResolvedVoiceColumnError(MISSING_COLUMN_ERROR)).toBe(true)
+    expect(
+      isMissingResolvedVoiceColumnError({
+        code: '42703',
+        message: 'column "resolved_voice" does not exist',
+      }),
+    ).toBe(true)
+    expect(
+      isMissingResolvedVoiceColumnError({ code: '42P01', message: 'x' }),
+    ).toBe(false)
+    expect(isPlausibleVoiceName('Fenrir')).toBe(true)
+    expect(isPlausibleVoiceName('Aoede')).toBe(true)
+    expect(isPlausibleVoiceName('')).toBe(false)
+    expect(isPlausibleVoiceName('bad name!')).toBe(false)
+    expect(isPlausibleVoiceName(null)).toBe(false)
   })
 })

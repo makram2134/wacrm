@@ -1,0 +1,347 @@
+import { describe, it, expect } from 'vitest'
+import {
+  buildConversationSummary,
+  buildMemorySection,
+  loadConversationMemory,
+  refreshConversationMemory,
+  saveConversationMemory,
+  upsertConversationMemory,
+  type ConversationMemory,
+} from './conversation-memory'
+import type { ChatMessage } from './types'
+
+// --- Fake Supabase client (in-memory) --------------------------
+
+function createFakeDb() {
+  const memories = new Map<string, Record<string, unknown>>()
+  let pastOrders: Record<string, unknown>[] = []
+  let throwOnRead = false
+  let throwOnWrite = false
+
+  const db = {
+    memories,
+    setPastOrders(rows: Record<string, unknown>[]) {
+      pastOrders = rows
+    },
+    setThrowOnRead(value: boolean) {
+      throwOnRead = value
+    },
+    setThrowOnWrite(value: boolean) {
+      throwOnWrite = value
+    },
+    from(table: string) {
+      if (table === 'orders') {
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          order: () => chain,
+          limit: () =>
+            Promise.resolve({ data: pastOrders, error: null }),
+        }
+        return chain
+      }
+      // conversation_memories
+      const eqArgs: Record<string, string> = {}
+      const chain = {
+        select: () => chain,
+        eq: (col: string, val: string) => {
+          eqArgs[col] = val
+          return chain
+        },
+        maybeSingle: () => {
+          if (throwOnRead) throw new Error('relation does not exist')
+          const row = memories.get(eqArgs.conversation_id)
+          return Promise.resolve({ data: row ?? null, error: null })
+        },
+        upsert: (row: Record<string, unknown>) => {
+          if (throwOnWrite) throw new Error('relation does not exist')
+          memories.set(String(row.conversation_id), { ...row })
+          return Promise.resolve({ error: null })
+        },
+      }
+      return chain
+    },
+  }
+  return db
+}
+
+const PRICE_ENTRIES = [
+  { category: 'TikTok', name: 'TikTok 1000 Likes', prices: [150] },
+  { category: 'TikTok', name: 'TikTok 1000 Followers', prices: [459] },
+]
+
+function memory(overrides: Partial<ConversationMemory> = {}): ConversationMemory {
+  return {
+    conversationId: 'conv-1',
+    accountId: 'acct-1',
+    contactId: 'contact-1',
+    summary:
+      'Latest request: mujhe TikTok 1000 Likes chahiye\nDetails already given: TikTok 1000 Likes x1000 @ Rs 150',
+    updatedAt: new Date().toISOString(),
+    expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    ...overrides,
+  }
+}
+
+describe('loadConversationMemory / saveConversationMemory', () => {
+  it('saves then loads the same conversation’s memory', async () => {
+    const db = createFakeDb()
+    await saveConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: 'contact-1',
+      summary: 'Latest request: hi',
+    })
+    const loaded = await loadConversationMemory(db as never, 'conv-1')
+    expect(loaded?.summary).toBe('Latest request: hi')
+    expect(loaded?.accountId).toBe('acct-1')
+    expect(loaded?.contactId).toBe('contact-1')
+    // Expiry is ~24h out.
+    const ttl = new Date(loaded!.expiresAt).getTime() - Date.now()
+    expect(ttl).toBeGreaterThan(23 * 60 * 60 * 1000)
+    expect(ttl).toBeLessThanOrEqual(24 * 60 * 60 * 1000)
+  })
+
+  it('upsertConversationMemory is the same save (alias)', async () => {
+    const db = createFakeDb()
+    await upsertConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: null,
+      summary: 'Latest request: hi',
+    })
+    expect(db.memories.has('conv-1')).toBe(true)
+  })
+
+  it('returns null when there is no memory', async () => {
+    const db = createFakeDb()
+    await expect(
+      loadConversationMemory(db as never, 'conv-unknown'),
+    ).resolves.toBeNull()
+  })
+
+  it('ignores expired memory (expires_at <= now)', async () => {
+    const db = createFakeDb()
+    await saveConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: 'contact-1',
+      summary: 'Latest request: hi',
+    })
+    // Age the row past its 24h expiry.
+    const row = db.memories.get('conv-1')!
+    row.expires_at = new Date(Date.now() - 1000).toISOString()
+    await expect(
+      loadConversationMemory(db as never, 'conv-1'),
+    ).resolves.toBeNull()
+  })
+
+  it('never loads another conversation’s memory (isolation)', async () => {
+    const db = createFakeDb()
+    await saveConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-A',
+      contactId: 'contact-A',
+      summary: 'Details already given: TikTok 1000 Likes x1000 @ Rs 150',
+    })
+    await saveConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-B',
+      contactId: 'contact-B',
+      summary: 'Details already given: CapCut Pro Android (Monthly) @ Rs 1500',
+    })
+    const a = await loadConversationMemory(db as never, 'conv-A')
+    const b = await loadConversationMemory(db as never, 'conv-B')
+    expect(a?.summary).toContain('TikTok 1000 Likes')
+    expect(a?.summary).not.toContain('CapCut')
+    expect(b?.summary).toContain('CapCut Pro Android')
+    expect(b?.summary).not.toContain('TikTok 1000 Likes')
+  })
+
+  it('fails open when the table is missing: load returns null, save resolves', async () => {
+    const db = createFakeDb()
+    db.setThrowOnRead(true)
+    db.setThrowOnWrite(true)
+    await expect(
+      loadConversationMemory(db as never, 'conv-1'),
+    ).resolves.toBeNull()
+    await expect(
+      saveConversationMemory(db as never, {
+        accountId: 'acct-1',
+        conversationId: 'conv-1',
+        contactId: null,
+        summary: 'Latest request: hi',
+      }),
+    ).resolves.toBeUndefined()
+  })
+})
+
+describe('buildMemorySection', () => {
+  it('renders the header and the stored summary', () => {
+    const section = buildMemorySection(memory())
+    expect(section).toContain('Conversation memory (last 24h)')
+    expect(section).toContain('TikTok 1000 Likes')
+    expect(section).toContain('Rs 150')
+  })
+
+  it('renders nothing for null / empty memory', () => {
+    expect(buildMemorySection(null)).toBe('')
+    expect(buildMemorySection(undefined)).toBe('')
+    expect(buildMemorySection(memory({ summary: '   ' }))).toBe('')
+  })
+})
+
+describe('buildConversationSummary (rule-based, no LLM)', () => {
+  it('extracts service, quantity and price from the turns', () => {
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'mujhe TikTok 1000 Likes chahiye' },
+      { role: 'assistant', content: 'TikTok 1000 Likes Rs 150 mein milega' },
+    ]
+    const summary = buildConversationSummary({
+      messages,
+      priceEntries: PRICE_ENTRIES,
+    })
+    expect(summary).toContain(
+      'Details already given: TikTok 1000 Likes x1000 @ Rs 150',
+    )
+    expect(summary).toContain('Preferred language: hinglish')
+    expect(summary).toContain('Latest request: mujhe TikTok 1000 Likes chahiye')
+  })
+
+  it('leaves the details out when nothing can be determined (no guessing)', () => {
+    const messages: ChatMessage[] = [{ role: 'user', content: 'hello' }]
+    const summary = buildConversationSummary({
+      messages,
+      priceEntries: PRICE_ENTRIES,
+    })
+    expect(summary).not.toContain('Details already given')
+    expect(summary).toContain('Preferred language: english')
+  })
+
+  it('records the open question from the latest user turn', () => {
+    const messages: ChatMessage[] = [
+      { role: 'user', content: 'mera order kab milega?' },
+    ]
+    const summary = buildConversationSummary({ messages })
+    expect(summary).toContain('Open question: mera order kab milega?')
+  })
+
+  it('includes open orders and past deals', () => {
+    const summary = buildConversationSummary({
+      messages: [{ role: 'user', content: 'ok thanks' }],
+      openOrders: [
+        {
+          id: 'o-1',
+          service_name: 'TikTok 1000 Followers',
+          status: 'payment_done',
+          amountDueRs: 0,
+        },
+      ],
+      pastOrders: [
+        {
+          id: 'o-0',
+          service_name: 'TikTok 1000 Likes',
+          quantity: 1,
+          total_rs: 150,
+          deliveredAt: '2026-12-05T10:00:00.000Z',
+        },
+      ],
+    })
+    expect(summary).toContain(
+      'Open order: TikTok 1000 Followers — payment_done — amount due Rs 0',
+    )
+    expect(summary).toContain(
+      'Past deal: TikTok 1000 Likes — Rs 150 (delivered 2026-12-05)',
+    )
+  })
+
+  it('returns empty when there is nothing to remember', () => {
+    expect(buildConversationSummary({ messages: [] })).toBe('')
+  })
+})
+
+describe('refreshConversationMemory', () => {
+  it('writes the summary with past deals and a fresh 24h expiry', async () => {
+    const db = createFakeDb()
+    db.setPastOrders([
+      {
+        id: 'o-0',
+        service_name: 'TikTok 1000 Likes',
+        quantity: 2,
+        total_rs: 300,
+        updated_at: '2026-12-05T10:00:00.000Z',
+      },
+    ])
+    await refreshConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: 'contact-1',
+      messages: [
+        { role: 'user', content: 'mujhe TikTok 1000 Likes chahiye' },
+      ],
+      openOrders: [],
+      priceEntries: PRICE_ENTRIES,
+    })
+    const saved = await loadConversationMemory(db as never, 'conv-1')
+    // Service + quantity come from the turn; no price was stated in
+    // the turns, so no price is recorded (never guessed).
+    expect(saved?.summary).toContain(
+      'Details already given: TikTok 1000 Likes x1000',
+    )
+    expect(saved?.summary).not.toContain('@ Rs 150')
+    expect(saved?.summary).toContain(
+      'Past deal: TikTok 1000 Likes x2 — Rs 300 (delivered 2026-12-05)',
+    )
+  })
+
+  it('carries the previous details line forward when the new turns are trivial', async () => {
+    const db = createFakeDb()
+    await saveConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: 'contact-1',
+      summary:
+        'Latest request: mujhe TikTok 1000 Likes chahiye\nDetails already given: TikTok 1000 Likes x1000 @ Rs 150',
+    })
+    await refreshConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: 'contact-1',
+      messages: [{ role: 'user', content: 'ok thanks' }],
+      openOrders: [],
+      priceEntries: PRICE_ENTRIES,
+    })
+    const saved = await loadConversationMemory(db as never, 'conv-1')
+    expect(saved?.summary).toContain(
+      'Details already given: TikTok 1000 Likes x1000 @ Rs 150',
+    )
+  })
+
+  it('skips the write when nothing can be determined', async () => {
+    const db = createFakeDb()
+    await refreshConversationMemory(db as never, {
+      accountId: 'acct-1',
+      conversationId: 'conv-1',
+      contactId: 'contact-1',
+      messages: [],
+      openOrders: [],
+      priceEntries: [],
+    })
+    expect(db.memories.has('conv-1')).toBe(false)
+  })
+
+  it('never throws when the memory table is missing', async () => {
+    const db = createFakeDb()
+    db.setThrowOnRead(true)
+    await expect(
+      refreshConversationMemory(db as never, {
+        accountId: 'acct-1',
+        conversationId: 'conv-1',
+        contactId: 'contact-1',
+        messages: [{ role: 'user', content: 'hi' }],
+        openOrders: [],
+        priceEntries: [],
+      }),
+    ).resolves.toBeUndefined()
+  })
+})

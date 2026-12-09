@@ -570,6 +570,7 @@
     },
     "composer": {
       "draftHint": "Tap the ✨ to draft a reply with AI — you can edit it before sending",
+      "aiLockout": "The AI is handling this chat — turn off AI to take over",
       "sessionExpiredHint": "24-hour session expired. Use a template to re-engage.",
       "templates": "Templates",
       "readOnlyPlaceholder": "Read-only — viewers can browse but not reply",
@@ -642,6 +643,7 @@
       "notDelivered": "Not delivered",
       "download": "Download",
       "downloadFailed": "Couldn't download the attachment",
+      "downloadOpenedInTab": "Opened the attachment in a new tab instead — the download could not start directly.",
       "viewImage": "View image",
       "expandVideo": "Expand video",
       "imageAlt": "Shared image",
@@ -664,6 +666,7 @@
       "openOriginal": "Open original",
       "download": "Download",
       "downloadFailed": "Couldn't download the attachment",
+      "downloadOpenedInTab": "Opened the attachment in a new tab instead — the download could not start directly.",
       "failed": "This attachment is no longer available",
       "imageAlt": "Shared image",
       "you": "You",
@@ -3460,7 +3463,8 @@
     "send": {
       "idsRequired": "Either conversation_id or contact_id, plus message_type, are required",
       "contactNotFound": "Contact not found",
-      "openConversationFailed": "Failed to open a conversation for this contact"
+      "openConversationFailed": "Failed to open a conversation for this contact",
+      "aiLockout": "The AI is handling this chat — turn off AI to send"
     },
     "templates": {
       "invalidId": "Invalid template id.",

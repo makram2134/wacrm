@@ -23,6 +23,15 @@ let callerRole: string = 'admin'
 let createdConversation: Record<string, unknown> | null = null
 let conversationCreatedConcurrently: Record<string, unknown> | null = null
 
+// Owner-lockout guard inputs (Part 3): the ai_configs row, active
+// message automations, and the Support tag — null/empty by default so
+// the guard stays open and the pre-existing tests keep passing.
+let aiConfigRow: Record<string, unknown> | null = null
+let aiConfigError = false
+let automationRows: Array<Record<string, unknown>> = []
+let supportTagRow: Record<string, unknown> | null = null
+let contactTagCount = 0
+
 const CONTACT = {
   id: 'contact-1',
   account_id: 'acct-1',
@@ -63,6 +72,17 @@ function makeSupabaseMock() {
           }
         case 'message_templates':
           return { data: null, error: null }
+        case 'ai_configs':
+          return {
+            data: aiConfigRow,
+            error: aiConfigError ? { message: 'db down' } : null,
+          }
+        case 'automations':
+          return { data: automationRows, error: null }
+        case 'tags':
+          return { data: supportTagRow, error: null }
+        case 'contact_tags':
+          return { data: [], count: contactTagCount, error: null }
         default:
           return { data: null, error: null }
       }
@@ -98,7 +118,7 @@ function makeSupabaseMock() {
 
     const b: Record<string, unknown> = {}
     const chain = () => b
-    for (const m of ['select', 'eq', 'in', 'order', 'limit', 'update', 'delete']) {
+    for (const m of ['select', 'eq', 'in', 'ilike', 'order', 'limit', 'update', 'delete']) {
       b[m] = vi.fn(chain)
     }
     b.insert = vi.fn((payload: Record<string, unknown>) => {
@@ -338,6 +358,149 @@ describe('POST /api/whatsapp/send — role enforcement', () => {
 
     const res = await postContactTemplate()
 
+    expect(res.status).toBe(200)
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('POST /api/whatsapp/send — owner lockout while AI is ON (Part 3)', () => {
+  // A thread where the bot is effectively ON: account auto-reply on,
+  // bot not paused, not pinned, no human owner, no automations.
+  const AI_ON_CONV = {
+    id: 'conv-existing',
+    account_id: 'acct-1',
+    contact_id: 'contact-1',
+    contact: CONTACT,
+    ai_autoreply_disabled: false,
+    ai_autoreply_override: false,
+    assigned_agent_id: null,
+  }
+
+  function postConversation(overrides: Record<string, unknown> = {}) {
+    return POST(
+      new Request('http://localhost/api/whatsapp/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversation_id: 'conv-existing',
+          message_type: 'template',
+          template_name: 'order_update',
+          template_language: 'en_US',
+          template_message_params: { body: ['Acme', '#1234'] },
+          template_params: ['Acme', '#1234'],
+          ...overrides,
+        }),
+      }),
+    )
+  }
+
+  beforeEach(() => {
+    conversationInserts.length = 0
+    messageInserts.length = 0
+    existingConversation = { ...AI_ON_CONV }
+    createdConversation = null
+    conversationCreatedConcurrently = null
+    contactRow = CONTACT
+    callerRole = 'admin'
+    aiConfigRow = { is_active: true, auto_reply_enabled: true }
+    aiConfigError = false
+    automationRows = []
+    supportTagRow = null
+    contactTagCount = 0
+    supabaseMock = makeSupabaseMock()
+    sendTemplateMessage.mockClear()
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it('refuses a text send with 409 while AI is effectively ON and never reaches Meta', async () => {
+    const res = await postConversation({
+      message_type: 'text',
+      content_text: 'hello',
+      template_name: undefined,
+      template_language: undefined,
+      template_message_params: undefined,
+      template_params: undefined,
+    })
+    const json = await res.json()
+
+    expect(res.status).toBe(409)
+    expect(json.error).toMatch(/AI is handling this chat/i)
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(messageInserts).toHaveLength(0)
+  })
+
+  it('refuses a media send with 409 while AI is ON', async () => {
+    const res = await postConversation({
+      message_type: 'image',
+      media_url: 'https://example.com/photo.jpg',
+      content_text: 'look at this',
+      template_name: undefined,
+      template_language: undefined,
+      template_message_params: undefined,
+      template_params: undefined,
+    })
+    expect(res.status).toBe(409)
+    expect(messageInserts).toHaveLength(0)
+  })
+
+  it('refuses a template send with 409 while AI is ON', async () => {
+    const res = await postConversation()
+    const json = await res.json()
+
+    expect(res.status).toBe(409)
+    expect(json.error).toMatch(/AI is handling this chat/i)
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+    expect(messageInserts).toHaveLength(0)
+  })
+
+  it('blocks a pinned-on send even with active message automations', async () => {
+    existingConversation = { ...AI_ON_CONV, ai_autoreply_override: true }
+    automationRows = [{ id: 'auto-1' }]
+
+    const res = await postConversation()
+    expect(res.status).toBe(409)
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
+  })
+
+  it('allows the send after handoff (ai_autoreply_disabled=true)', async () => {
+    existingConversation = { ...AI_ON_CONV, ai_autoreply_disabled: true }
+
+    const res = await postConversation()
+    expect(res.status).toBe(200)
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows the send when account auto-reply is off (no ai_configs row)', async () => {
+    aiConfigRow = null
+
+    const res = await postConversation()
+    expect(res.status).toBe(200)
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows the send when a human owns the thread and it is not pinned on', async () => {
+    existingConversation = { ...AI_ON_CONV, assigned_agent_id: 'user-1' }
+
+    const res = await postConversation()
+    expect(res.status).toBe(200)
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('allows the send when active automations stand the bot down (unpinned)', async () => {
+    automationRows = [{ id: 'auto-1' }]
+
+    const res = await postConversation()
+    expect(res.status).toBe(200)
+    expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
+  })
+
+  it('fails OPEN when the ai_configs lookup errors (send allowed)', async () => {
+    aiConfigError = true
+
+    const res = await postConversation()
     expect(res.status).toBe(200)
     expect(sendTemplateMessage).toHaveBeenCalledTimes(1)
   })

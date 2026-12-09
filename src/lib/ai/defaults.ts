@@ -28,6 +28,25 @@ export const HANDOFF_SENTINEL = '[[HANDOFF]]'
  *  bounds token spend on the caller's own key. */
 export const MAX_OUTPUT_TOKENS = 1024
 
+/**
+ * Deal-memory / human-like instructions, added to the auto-reply
+ * prompt next to the 24h conversation memory section (Part 1 +
+ * Part 5, 2026-12-09). They only apply when a memory section is
+ * present — i.e. this is a returning customer whose details are
+ * already known. The stored prompt is never touched; these live
+ * in the code scaffold only.
+ */
+export const MEMORY_INSTRUCTIONS =
+  'Conversation memory — use what this customer already told us: ' +
+  'never ask again for details already in the memory above (service, quantity, price, or anything else recorded there) — ' +
+  'confirm them instead and move on. ' +
+  'This is a returning customer, not a stranger — do not re-greet them as if you have never spoken, ' +
+  'and do not restart the conversation from "kya chahiye". ' +
+  'If the memory shows a past deal ("Past deal"), you may mention it naturally once ("aapne pehle humse ye deal li thi") — ' +
+  'never invent a past deal that is not in the memory. ' +
+  'After a deal completes, set it aside and ask once about their next need; if the customer declines, ask properly once and stop pushing. ' +
+  'No robotic repetition: never repeat the same greeting or "kya chahiye" question, and never loop back to a question the memory already answers.'
+
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000
 const DEFAULT_CONTEXT_MESSAGE_LIMIT = 20
 
@@ -91,8 +110,17 @@ export function buildSystemPrompt(args: {
    * transcript's language drives the reply.
    */
   replyLanguage?: CustomerLanguage
+  /**
+   * 24h conversation memory (see `buildMemorySection` in
+   * `./conversation-memory`): what this customer already told us
+   * in this chat, plus their past deals. Rendered AFTER the price
+   * list / sales section and BEFORE the business context, with
+   * the memory instructions (auto-reply mode only) next to it.
+   * Empty / absent → omitted, prompt unchanged.
+   */
+  memorySection?: string
 }): string {
-  const { userPrompt, mode, knowledge, replyInEnglish, priceList, salesSection, replyLanguage } = args
+  const { userPrompt, mode, knowledge, replyInEnglish, priceList, salesSection, replyLanguage, memorySection } = args
   const parts: string[] = [
     'You are a customer-messaging assistant for a business that uses a WhatsApp CRM. ' +
       'You are shown the recent WhatsApp conversation between the business (assistant) and a customer (user). ' +
@@ -128,6 +156,13 @@ export function buildSystemPrompt(args: {
 
   if (salesSection && salesSection.trim()) {
     parts.push(salesSection.trim())
+  }
+
+  if (memorySection && memorySection.trim()) {
+    parts.push(memorySection.trim())
+    if (mode === 'auto_reply') {
+      parts.push(MEMORY_INSTRUCTIONS)
+    }
   }
 
   if (userPrompt && userPrompt.trim()) {

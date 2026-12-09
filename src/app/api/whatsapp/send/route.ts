@@ -11,6 +11,7 @@ import {
   validateSendMessageParams,
   SendMessageError,
 } from '@/lib/whatsapp/send-message'
+import { isOwnerSendBlockedByAi } from '@/lib/ai/owner-send-guard'
 import { isUniqueViolation } from '@/lib/contacts/dedupe'
 import { getT } from '@/lib/i18n/translate'
 
@@ -97,11 +98,22 @@ export async function POST(request: Request) {
     // contact so a business-initiated template send (Contact detail view)
     // reuses the shared send core below.
     let conversationId: string | null = null
+    // Per-chat AI state for the owner lockout below — the toggle fields
+    // ride along with the row the route already loads, so the guard
+    // costs no extra conversation lookup on the inbox path.
+    let lockoutConversation: {
+      ai_autoreply_disabled?: boolean | null
+      ai_autoreply_override?: boolean | null
+      assigned_agent_id?: string | null
+      contact_id?: string | null
+    } | null = null
 
     if (conversationIdInput) {
       const { data, error: convError } = await supabase
         .from('conversations')
-        .select('id')
+        .select(
+          'id, ai_autoreply_disabled, ai_autoreply_override, assigned_agent_id, contact_id',
+        )
         .eq('id', conversationIdInput)
         .eq('account_id', accountId)
         .single()
@@ -113,6 +125,7 @@ export async function POST(request: Request) {
         )
       }
       conversationId = data.id
+      lockoutConversation = data
     } else {
       // contact_id path: verify the contact is in this account first so a
       // caller can't open a conversation against someone else's contact.
@@ -149,6 +162,42 @@ export async function POST(request: Request) {
       return NextResponse.json(
         { error: t('common.conversationNotFound') },
         { status: 404 }
+      )
+    }
+
+    // Owner lockout while AI is ON (Part 3): when the bot is effectively
+    // handling this chat, an owner send — text, media/voice, interactive
+    // or template, they all come through this route — is refused with
+    // 409 so a stale client can't double-reply next to the bot. The
+    // AI's own replies never come through here (engineSendText /
+    // engineSendMedia go Meta-direct), so they are unaffected. The
+    // guard fails open on a DB lookup error (logged inside), so a
+    // database blip never blocks the owner from replying.
+    // The contact_id path has no row yet at this point (find-or-create
+    // returns only the id), so load the toggle fields for it here; a
+    // failed lookup fails open — the guard is skipped, the send runs.
+    if (!lockoutConversation) {
+      const { data: lockoutRow } = await supabase
+        .from('conversations')
+        .select(
+          'ai_autoreply_disabled, ai_autoreply_override, assigned_agent_id, contact_id',
+        )
+        .eq('id', conversationId)
+        .eq('account_id', accountId)
+        .maybeSingle()
+      lockoutConversation = lockoutRow ?? null
+    }
+    if (
+      lockoutConversation &&
+      (await isOwnerSendBlockedByAi({
+        db: supabase,
+        accountId,
+        conversation: lockoutConversation,
+      }))
+    ) {
+      return NextResponse.json(
+        { error: t('send.aiLockout') },
+        { status: 409 },
       )
     }
 

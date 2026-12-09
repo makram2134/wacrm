@@ -570,6 +570,7 @@
     },
     "composer": {
       "draftHint": "✨를 눌러 AI로 답장 초안을 작성하세요 — 보내기 전에 수정할 수 있습니다",
+      "aiLockout": "AI가 이 채팅을 처리하고 있습니다 — 직접 응대하려면 AI를 꺼주세요",
       "sessionExpiredHint": "24시간 세션이 만료되었습니다. 다시 연결하려면 템플릿을 사용하세요.",
       "templates": "템플릿",
       "readOnlyPlaceholder": "읽기 전용 — 뷰어는 열람만 가능하고 답장할 수 없습니다",
@@ -642,6 +643,7 @@
       "notDelivered": "전송 실패",
       "download": "다운로드",
       "downloadFailed": "첨부파일을 다운로드할 수 없습니다",
+      "downloadOpenedInTab": "다운로드를 직접 시작할 수 없어 첨부파일을 새 탭에서 열었습니다.",
       "viewImage": "이미지 보기",
       "expandVideo": "동영상 확대",
       "imageAlt": "공유된 이미지",
@@ -664,6 +666,7 @@
       "openOriginal": "원본 열기",
       "download": "다운로드",
       "downloadFailed": "첨부파일을 다운로드할 수 없습니다",
+      "downloadOpenedInTab": "다운로드를 직접 시작할 수 없어 첨부파일을 새 탭에서 열었습니다.",
       "failed": "이 첨부파일은 더 이상 사용할 수 없습니다",
       "imageAlt": "공유된 이미지",
       "you": "나",
@@ -3460,7 +3463,8 @@
     "send": {
       "idsRequired": "conversation_id 또는 contact_id와 message_type이 필요합니다",
       "contactNotFound": "연락처를 찾을 수 없습니다",
-      "openConversationFailed": "이 연락처와 대화를 열지 못했습니다"
+      "openConversationFailed": "이 연락처와 대화를 열지 못했습니다",
+      "aiLockout": "AI가 이 채팅을 처리하고 있습니다 — 보내려면 AI를 꺼주세요"
     },
     "templates": {
       "invalidId": "잘못된 템플릿 ID입니다.",

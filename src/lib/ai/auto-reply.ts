@@ -5,7 +5,7 @@ import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { runHeadTask } from './hierarchy'
 import { loadKeyPool, geminiPoolKeys } from './key-pool'
-import { loadChatVoiceMode, decideVoiceReply } from './voice-mode'
+import { loadChatVoiceMode, resolveVoiceForReply } from './voice-mode'
 import {
   resolveTtsVoice,
   synthesizeVoiceWithFallback,
@@ -19,6 +19,11 @@ import type { AiConfig } from './types'
 import type { PoolKey } from './key-pool'
 import { isMissingColumnError } from '@/lib/sales/db'
 import { buildSystemPrompt } from './defaults'
+import {
+  buildMemorySection,
+  loadConversationMemory,
+  refreshConversationMemory,
+} from './conversation-memory'
 import { buildHandoffSummary } from './handoff'
 import { logAiUsage } from './usage'
 import { latestInboundMessage, latestUserMessage } from './query'
@@ -26,7 +31,7 @@ import { loadSalesKnowledge, withCombosForMessage } from './sales-knowledge'
 import { buildSalesPromptSection } from './sales-prompt'
 import { loadCustomerOpenOrders } from '@/lib/orders/tracking'
 import { transcribeVoiceNote } from './transcribe'
-import { detectCustomerLanguage } from './language'
+import { detectCustomerLanguage, type CustomerLanguage } from './language'
 import {
   FALLBACK_PRICES,
   buildPriceListPromptSection,
@@ -67,6 +72,67 @@ export const PINNED_ON_HANDOFF_FALLBACK =
  */
 export const VOICE_TRANSCRIPTION_FALLBACK =
   "Sorry, I couldn't hear your voice note. Could you please type your message here?"
+
+/**
+ * Store website — the single canonical URL the AI may share. Used
+ * both by the system-prompt instruction below and by the voice-reply
+ * link follow-up at the end of dispatch, so the link can never drift
+ * between the two.
+ */
+export const STORE_WEBSITE_URL = 'https://ah-vision-store.vercel.app/'
+
+/**
+ * Website link, spoken AND texted (Part 6) — appended to the system
+ * prompt for auto_reply mode, right after the proof instruction.
+ *
+ * When the AI mentions the website it must SAY it in the reply itself
+ * ("aap hamari website ko visit bhi kar sakte hain") AND put the link
+ * in the text below, with a line like "maine aapko neeche website ki
+ * link bhi share kar di hai, aap isme detail bhi le sakte hain" —
+ * never a bare link, and never a bare "kya chahiye" after a link.
+ * The text part matters most for voice replies: Meta ignores captions
+ * on audio, so the spoken reply alone would leave the customer with
+ * no link — the dispatcher sends the link as its own text message
+ * right after a voice reply that mentions the website (see the end
+ * of dispatch).
+ */
+export const WEBSITE_LINK_INSTRUCTION =
+  'When you mention the website, say it in the reply itself — for example "aap hamari website ko visit bhi kar sakte hain" — ' +
+  'and always include the website link as text below, with a line like "maine aapko neeche website ki link bhi share kar di hai, aap isme detail bhi le sakte hain", ' +
+  `followed by the link: ${STORE_WEBSITE_URL} — never send a bare link on its own, and never follow a link with a bare "kya chahiye". ` +
+  'The link must appear as text in the reply even when the reply goes out as a voice note.'
+
+/** Does the reply text mention the store website URL? */
+export function replyMentionsWebsite(replyText: string): boolean {
+  return replyText.includes(STORE_WEBSITE_URL.replace(/\/$/, ''))
+}
+
+/**
+ * The short text message sent right after a voice reply that mentions
+ * the website (Meta ignores captions on audio, so the link needs its
+ * own message). In the reply's language — the same detected language
+ * the system prompt was built with.
+ */
+export function websiteLinkFollowUpText(language: CustomerLanguage): string {
+  switch (language) {
+    case 'hinglish':
+      return (
+        'maine aapko neeche website ki link bhi share kar di hai, aap isme detail bhi le sakte hain\n' +
+        STORE_WEBSITE_URL
+      )
+    case 'urdu':
+      return (
+        'میں نے آپ کو نیچے ویب سائٹ کا لنک بھی شیئر کر دیا ہے، آپ اس میں تفصیل بھی دیکھ سکتے ہیں\n' +
+        STORE_WEBSITE_URL
+      )
+    case 'english':
+    default:
+      return (
+        "I've also shared our website link below — you can check the details there\n" +
+        STORE_WEBSITE_URL
+      )
+  }
+}
 
 interface DispatchArgs {
   /** Tenancy key — drives config, contact, and whatsapp_config lookups. */
@@ -195,42 +261,66 @@ export async function dispatchInboundToAiReply(
     if (conv.assigned_agent_id && !gateLifted) return // a human owns this thread
     if (conv.ai_autoreply_disabled) return // handed off / turned off here
 
-    const messages = await buildConversationContext(db, conversationId)
+    // 24h conversation memory (Part 1): loaded in parallel with the
+    // recent-turn context, by conversation_id only — never another
+    // conversation's data. Fail-open (null): a missing table or a
+    // failed lookup means "no memory", i.e. today's behaviour.
+    const [messages, memory] = await Promise.all([
+      buildConversationContext(db, conversationId),
+      loadConversationMemory(db, conversationId),
+    ])
 
     // A voice note carries no text, so the context builder excluded it
     // — without this the bot would reply to stale text, or stay silent
     // when a voice note is the customer's first message. If the inbound
     // is a voice note, transcribe it with Gemini and treat the
     // transcript as the latest user turn. Only Gemini accounts can
-    // transcribe (the native Gemini API); other providers keep today's
-    // behaviour — the voice note is simply not answered.
+    // transcribe (the native Gemini API); on any other provider the
+    // voice note takes the fixed "couldn't hear it, please type"
+    // fallback below — the model must NEVER answer the stale text
+    // context instead, which is what produced the repeated
+    // "kya chahiye" after a voice note that already stated the order.
     // The transcription itself runs after the rate-limit check below,
     // so a throttled account never burns the shared key on it.
     const isGemini =
       config.provider === 'openai_compatible' &&
       (config.baseUrl ?? '').includes('generativelanguage.googleapis.com')
+    // The latest inbound, looked up for every provider: only it tells
+    // us the message we're answering is a voice note (audio + media,
+    // no text). A row that already carries text is a persisted
+    // transcript from an earlier dispatch (see `persistVoiceTranscript`)
+    // — the transcript is already in `messages` via the context
+    // builder, so there is nothing to transcribe again.
     let pendingVoice: {
+      messageId: string | null
       mediaUrl: string
       mediaType: string | null
     } | null = null
-    if (isGemini) {
-      const latestInbound = await latestInboundMessage(
-        db,
-        conversationId,
-        inboundMessageId,
-      )
-      if (
-        latestInbound?.content_type === 'audio' &&
-        latestInbound.media_url &&
-        !latestInbound.content_text?.trim()
-      ) {
+    // Set when the latest inbound IS a voice note but this account
+    // cannot transcribe it (non-Gemini provider): there is no
+    // transcript to answer from.
+    let voiceNotTranscribable = false
+    const latestInbound = await latestInboundMessage(
+      db,
+      conversationId,
+      inboundMessageId,
+    )
+    if (
+      latestInbound?.content_type === 'audio' &&
+      latestInbound.media_url &&
+      !latestInbound.content_text?.trim()
+    ) {
+      if (isGemini) {
         pendingVoice = {
+          messageId: latestInbound.id ?? null,
           mediaUrl: latestInbound.media_url,
           mediaType: latestInbound.media_type,
         }
+      } else {
+        voiceNotTranscribable = true
       }
     }
-    if (messages.length === 0 && !pendingVoice) return
+    if (messages.length === 0 && !pendingVoice && !voiceNotTranscribable) return
 
     // Account-wide throttle on the shared BYO key. This bounds a burst
     // across many threads (a marketing blast landing 200 replies at
@@ -255,19 +345,30 @@ export async function dispatchInboundToAiReply(
     // 25 s or when our reply lands, whichever is first, so there's
     // nothing to undo on the handoff / no-text path. Strictly
     // best-effort: a failed indicator must never cost us the reply.
-    if (inboundMessageId) {
-      await showTypingIndicator(db, accountId, inboundMessageId)
-    }
+    // Started here — not awaited — so it runs concurrently with the
+    // transcription below; awaited right after, so the indicator is
+    // still out before the model call and a slow Meta call only
+    // delays us by whatever transcription didn't already cover.
+    const typingPromise = inboundMessageId
+      ? showTypingIndicator(db, accountId, inboundMessageId)
+      : Promise.resolve()
 
     // Transcribe the pending voice note now that we're committed.
-    // Success → the transcript becomes the latest user turn. The
+    // Success → the transcript becomes the latest user turn, AND is
+    // persisted back onto the audio message row (best-effort, see
+    // `persistVoiceTranscript`) so the NEXT turn's context still
+    // contains it — without the persist the voice turn vanishes from
+    // later turns (the context builder only reads text rows) and the
+    // bot re-asks "kya chahiye" for an order already stated. The
     // reply follows the customer's own language (Feature 3, batch 8:
     // Hindi → Hindi, English → English, Hinglish → Hinglish) — this
     // SUPERSEDES the old standing rule that voice-note replies stay
     // English. Failure → send the fixed "couldn't hear it, please
-    // type" reply instead of calling the model on nothing.
+    // type" reply instead of calling the model on nothing. A voice
+    // note this account cannot transcribe at all (non-Gemini
+    // provider) takes the same fallback path.
     let voiceNote = false
-    let voiceFallback = false
+    let voiceFallback = voiceNotTranscribable
     if (pendingVoice) {
       try {
         const transcript = await transcribeVoiceNote({
@@ -279,59 +380,79 @@ export async function dispatchInboundToAiReply(
         })
         messages.push({ role: 'user', content: `[Voice message] ${transcript}` })
         voiceNote = true
+        // Fire-and-forget: the reply doesn't depend on it, and the
+        // retrieval + model call below give it seconds to land. A
+        // failed persist only loses the next turn's memory of this
+        // voice note — never this reply.
+        if (pendingVoice.messageId) {
+          void persistVoiceTranscript(db, pendingVoice.messageId, transcript)
+        }
       } catch (err) {
         console.error('[ai auto-reply] voice transcription failed:', err)
         voiceFallback = true
       }
     }
+    await typingPromise
     if (messages.length === 0 && !voiceFallback) return
 
-    // Ground the reply in the account's knowledge base (best-effort).
-    const knowledge = voiceFallback
-      ? []
-      : await retrieveKnowledge(
-          db,
-          accountId,
-          config,
-          latestUserMessage(messages),
-        )
-
-    // Verified store prices only — the model must never invent a
-    // price (it once quoted TikTok Likes 1K at PKR 120; the real
-    // price is Rs 150). Best-effort: `getStorePrices` falls back to
-    // the baked-in verified list when the store is unreachable, and
-    // even a throw here must not cost the customer their reply.
-    // The same list drives the combo suggestions below.
-    const priceEntries = await getStorePrices().catch(() => FALLBACK_PRICES)
-
-    // Sales guidance (Phase 1) — discounts, bundles, objections,
-    // FAQs, combos from the account's own sales data. Best-effort
-    // and fail-open: `loadSalesKnowledge` never throws, and an
-    // empty result builds '' (no section), i.e. today's behaviour.
-    // Combos are derived for the service the customer is asking
-    // about, so the model can suggest a related add-on.
+    // Ground the reply — knowledge, verified prices, sales guidance,
+    // open orders, and the key pool — in ONE parallel batch (Part 2).
+    // Every leg depends only on the messages + latest user turn (the
+    // voice transcript included), never on each other, so running them
+    // one after another was pure latency: five round trips back to
+    // back before the model call. Every leg stays fail-open with its
+    // old fallback (a failed leg yields that fallback, never a lost
+    // reply); knowledge additionally catches now, because one
+    // rejection would fail the whole `Promise.all` — the old
+    // sequential code let a knowledge throw kill the dispatch, which
+    // contradicts its "best-effort" comment.
+    //   - knowledge: best-effort excerpts for this question.
+    //   - priceEntries: verified store prices only — the model must
+    //     never invent a price (it once quoted TikTok Likes 1K at PKR
+    //     120; the real price is Rs 150). The same list drives the
+    //     combo suggestions below.
+    //   - salesRaw: discounts, bundles, objections, FAQs, combos
+    //     from the account's own sales data. Combos are derived for
+    //     the service the customer is asking about.
+    //   - customerOrders: the contact's open orders, so the model
+    //     answers order-status questions from verified data instead
+    //     of inventing an order.
+    //   - poolKeys: loaded once for this dispatch — the head run
+    //     below and the voice synthesis after it share it.
+    // The voice-mode + voice-settings loads start here too and are
+    // awaited only in the voice-decision block below, so they run
+    // concurrently with the model call instead of sequentially after
+    // it. Both loaders are fail-open and never reject, so floating
+    // them across the early returns below is safe.
+    const latestUserTurn = latestUserMessage(messages)
+    const voiceModePromise = loadChatVoiceMode(db, conversationId)
+    const voiceSettingsPromise = loadVoiceSettingsForDispatch(db, accountId)
+    const [knowledge, priceEntries, salesRaw, customerOrders, poolKeys] =
+      await Promise.all([
+        voiceFallback
+          ? Promise.resolve([] as string[])
+          : retrieveKnowledge(
+              db,
+              accountId,
+              config,
+              latestUserTurn,
+            ).catch(() => [] as string[]),
+        getStorePrices().catch(() => FALLBACK_PRICES),
+        loadSalesKnowledge(db, accountId).catch(() => ({
+          settings: null,
+          bundles: [],
+          objections: [],
+          faqs: [],
+          combos: [],
+        })),
+        loadCustomerOpenOrders(db, accountId, contactId).catch(() => []),
+        loadKeyPool(db, accountId).catch(() => []),
+      ])
     const salesKnowledge = withCombosForMessage(
-      await loadSalesKnowledge(db, accountId).catch(() => ({
-        settings: null,
-        bundles: [],
-        objections: [],
-        faqs: [],
-        combos: [],
-      })),
+      salesRaw,
       priceEntries,
-      latestUserMessage(messages),
+      latestUserTurn,
     )
-
-    // The contact's open orders (Phase 2, feature 6) — real rows so
-    // the model answers order-status questions from verified data
-    // instead of inventing an order. Fail-open to [] on any error:
-    // a missing orders/wallet column or a failed lookup must never
-    // cost the customer their reply.
-    const customerOrders = await loadCustomerOpenOrders(
-      db,
-      accountId,
-      contactId,
-    ).catch(() => [])
 
     // Automatic proof sending (AI automation batch, Feature 4) — the
     // customer asked about a service AND asked for proof. Detection
@@ -377,6 +498,10 @@ export async function dispatchInboundToAiReply(
       // English" rule is superseded: `replyInEnglish` is no longer
       // set here, and the transcript's language drives the reply.
       replyLanguage: detectCustomerLanguage(latestUserMessage(messages)),
+      // 24h memory + past deals (Parts 1 + 5): the model sees what
+      // this customer already told us, so it confirms stored
+      // details instead of re-asking "kya chahiye".
+      memorySection: buildMemorySection(memory),
     })
     if (proofService) {
       systemPrompt +=
@@ -385,10 +510,12 @@ export async function dispatchInboundToAiReply(
           proof: proofToSend,
         })
     }
+    // Website link, spoken AND texted (Part 6) — see
+    // WEBSITE_LINK_INSTRUCTION above.
+    systemPrompt += '\n\n' + WEBSITE_LINK_INSTRUCTION
 
-    // The key pool, loaded once for this dispatch: the head run
-    // below and the voice synthesis after it share it.
-    const poolKeys = await loadKeyPool(db, accountId)
+    // (The key pool was loaded in the parallel batch above and is
+    // shared by the head run below and the voice synthesis after it.)
 
     // Voice-note fallback: nothing to answer from, so skip the model
     // and send the fixed reply. The handoff path below is bypassed —
@@ -557,13 +684,25 @@ export async function dispatchInboundToAiReply(
     // falls back to text, EXCEPT in voice_only mode, where a text
     // fallback is not allowed: the reply stays unsent and the inbound
     // waits in the inbox for a human.
-    const voiceMode = await loadChatVoiceMode(db, conversationId)
-    const voiceSettings = await loadVoiceSettingsForDispatch(db, accountId)
-    const decision = decideVoiceReply({
-      mode: voiceMode,
-      inboundIsVoice: voiceNote,
-      defaultVoice: resolveTtsVoice(voiceSettings),
-    })
+    // The voice-mode + voice-settings loads were started before the
+    // model call (see above) — awaiting them here costs only whatever
+    // they hadn't finished by now, usually nothing. The voice NAME
+    // comes from the per-conversation lock (`resolveVoiceForReply`,
+    // Part 4): once a voice is chosen for this conversation it stays
+    // for the whole conversation — `random` rolls once, `automatic`
+    // locks after its first voice reply.
+    const voiceMode = await voiceModePromise
+    const voiceSettings = await voiceSettingsPromise
+    const decision = await resolveVoiceForReply(
+      db,
+      accountId,
+      conversationId,
+      {
+        mode: voiceMode,
+        inboundIsVoice: voiceNote,
+        defaultVoice: resolveTtsVoice(voiceSettings),
+      },
+    )
     let sentAsVoice = false
     if (decision.sendVoice && decision.voiceName && !voiceFallback) {
       const audio = await synthesizeAiVoiceReply({
@@ -612,6 +751,47 @@ export async function dispatchInboundToAiReply(
         aiGenerated: true,
       })
     }
+    // Website link under a voice reply (Part 6): Meta ignores captions
+    // on audio, so when the spoken reply mentions the website URL the
+    // customer would otherwise never see the link. Send it as its own
+    // short text message right after the voice note, in the reply's
+    // language. A text reply already carries the link inline, so
+    // nothing extra goes out there; a reply with no website URL sends
+    // nothing extra either. Best-effort: the voice reply already went
+    // out, so a failed follow-up is logged and never fails the reply.
+    if (sentAsVoice && replyMentionsWebsite(replyText)) {
+      try {
+        await engineSendText({
+          accountId,
+          userId: configOwnerUserId,
+          conversationId,
+          contactId,
+          text: websiteLinkFollowUpText(
+            detectCustomerLanguage(latestUserMessage(messages)),
+          ),
+          aiGenerated: true,
+        })
+      } catch (followUpErr) {
+        console.error(
+          '[ai auto-reply] website-link follow-up failed (voice reply already sent):',
+          followUpErr,
+        )
+      }
+    }
+
+    // Refresh the 24h conversation memory from this reply's turns +
+    // the contact's current orders (rule-based, no extra LLM call;
+    // a newly delivered order shows up in the next refresh).
+    // Fire-and-forget so it never blocks or delays the customer
+    // send: `refreshConversationMemory` swallows its own errors.
+    void refreshConversationMemory(db, {
+      accountId,
+      conversationId,
+      contactId,
+      messages,
+      openOrders: customerOrders,
+      priceEntries,
+    })
   } catch (err) {
     console.error('[ai auto-reply] dispatch failed:', err)
   }
@@ -688,6 +868,56 @@ async function showTypingIndicator(
     })
   } catch (err) {
     console.warn('[ai auto-reply] typing indicator failed (continuing):', err)
+  }
+}
+
+/**
+ * Persist a voice note's transcript back onto its `messages` row
+ * (Part 2, Gap B fix).
+ *
+ * The context builder only reads text rows, so a transcript kept
+ * only in memory vanishes from every LATER turn: the voice order
+ * and the bot's own confirmation of it both drop out of context,
+ * and the bot re-asks "kya chahiye" for an order already stated.
+ * Writing `[Voice message] <transcript>` into the audio row's
+ * `content_text` makes the next turn's context include the voice
+ * turn (see `buildConversationContext`), and makes a re-dispatch of
+ * the same message a no-op for transcription (the row already
+ * carries text, so `pendingVoice` stays null and the stored
+ * transcript is used instead of re-transcribing).
+ *
+ * UI-safe: the inbox audio bubble (`MessageBubble`, `audio` case)
+ * renders only the player and never `content_text`, unlike image /
+ * video bubbles which show it as a caption.
+ *
+ * Best-effort and fail-open: returns false on any error — a failed
+ * persist only loses the next turn's memory of this voice note,
+ * never this reply. Never throws.
+ */
+async function persistVoiceTranscript(
+  db: ReturnType<typeof supabaseAdmin>,
+  messageId: string,
+  transcript: string,
+): Promise<boolean> {
+  try {
+    const { error } = await db
+      .from('messages')
+      .update({ content_text: `[Voice message] ${transcript}` })
+      .eq('id', messageId)
+    if (error) {
+      console.warn(
+        '[ai auto-reply] voice transcript persist failed (continuing):',
+        error,
+      )
+      return false
+    }
+    return true
+  } catch (err) {
+    console.warn(
+      '[ai auto-reply] voice transcript persist failed (continuing):',
+      err,
+    )
+    return false
   }
 }
 

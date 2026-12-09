@@ -224,13 +224,26 @@ export async function sendMessageToConversation(
 
   const isMediaKind = (MEDIA_KINDS as readonly string[]).includes(messageType);
 
-  // Conversation + contact, account-scoped.
-  const { data: conversation, error: convError } = await db
-    .from('conversations')
-    .select('*, contact:contacts(*)')
-    .eq('id', conversationId)
-    .eq('account_id', accountId)
-    .single();
+  // Conversation + contact and WhatsApp config, account-scoped. The two
+  // loads are independent (the config needs only the account id), so
+  // they run together instead of serially — one round-trip saved on
+  // every owner send. Error precedence is unchanged: a missing
+  // conversation still 404s before a missing config 400s.
+  const [convResult, configResult] = await Promise.all([
+    db
+      .from('conversations')
+      .select('*, contact:contacts(*)')
+      .eq('id', conversationId)
+      .eq('account_id', accountId)
+      .single(),
+    db
+      .from('whatsapp_config')
+      .select('*')
+      .eq('account_id', accountId)
+      .single(),
+  ]);
+  const { data: conversation, error: convError } = convResult;
+  const { data: config, error: configError } = configResult;
 
   if (convError || !conversation) {
     throw new SendMessageError('not_found', 'Conversation not found', 404);
@@ -257,13 +270,6 @@ export async function sendMessageToConversation(
   const sendTarget = resolvedTarget.target;
   const hasValidPhone = resolvedTarget.isPhone;
   const sanitizedPhone = hasValidPhone ? sendTarget : '';
-
-  // WhatsApp config, account-scoped.
-  const { data: config, error: configError } = await db
-    .from('whatsapp_config')
-    .select('*')
-    .eq('account_id', accountId)
-    .single();
 
   if (configError || !config) {
     throw new SendMessageError(

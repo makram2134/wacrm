@@ -570,6 +570,7 @@
     },
     "composer": {
       "draftHint": "Toca ✨ para redactar una respuesta con IA; puedes editarla antes de enviarla",
+      "aiLockout": "La IA está atendiendo este chat — desactiva la IA para tomar el control",
       "sessionExpiredHint": "La sesión de 24 horas expiró. Usa una plantilla para retomar el contacto.",
       "templates": "Plantillas",
       "readOnlyPlaceholder": "Solo lectura: los observadores pueden navegar, pero no responder",
@@ -642,6 +643,7 @@
       "notDelivered": "No entregado",
       "download": "Descargar",
       "downloadFailed": "No se pudo descargar el adjunto",
+      "downloadOpenedInTab": "El archivo se abrió en una pestaña nueva — no se pudo iniciar la descarga directamente.",
       "viewImage": "Ver imagen",
       "expandVideo": "Ampliar video",
       "imageAlt": "Imagen compartida",
@@ -664,6 +666,7 @@
       "openOriginal": "Abrir original",
       "download": "Descargar",
       "downloadFailed": "No se pudo descargar el adjunto",
+      "downloadOpenedInTab": "El archivo se abrió en una pestaña nueva — no se pudo iniciar la descarga directamente.",
       "failed": "Este adjunto ya no está disponible",
       "imageAlt": "Imagen compartida",
       "you": "Tú",
@@ -3460,7 +3463,8 @@
     "send": {
       "idsRequired": "Se requiere conversation_id o contact_id, además de message_type",
       "contactNotFound": "Contacto no encontrado",
-      "openConversationFailed": "Error al abrir una conversación con este contacto"
+      "openConversationFailed": "Error al abrir una conversación con este contacto",
+      "aiLockout": "La IA está atendiendo este chat — desactiva la IA para poder enviar"
     },
     "templates": {
       "invalidId": "ID de plantilla no válido.",

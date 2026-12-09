@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { buildSystemPrompt } from './defaults'
+import { buildSystemPrompt, MEMORY_INSTRUCTIONS } from './defaults'
+import { buildMemorySection } from './conversation-memory'
 import {
   buildPriceListPromptSection,
   parseStorePrices,
@@ -111,5 +112,89 @@ describe('buildSystemPrompt — reply language (Feature 6)', () => {
     })
     expect(prompt).toContain('Reply in English')
     expect(prompt).not.toContain('The customer wrote in Roman Urdu')
+  })
+})
+
+describe('buildSystemPrompt — 24h memory + deal memory (Parts 1 + 5)', () => {
+  const priceSection = buildPriceListPromptSection(FIXTURE_ENTRIES)
+  const memorySection = buildMemorySection({
+    conversationId: 'conv-1',
+    accountId: 'acct-1',
+    contactId: 'contact-1',
+    summary:
+      'Latest request: mujhe TikTok 1000 Likes chahiye\n' +
+      'Details already given: TikTok 1000 Likes x1000 @ Rs 150\n' +
+      'Past deal: TikTok 1000 Likes — Rs 150 (delivered 2026-12-05)',
+    updatedAt: '2026-12-09T10:00:00.000Z',
+    expiresAt: '2026-12-10T10:00:00.000Z',
+  })
+
+  it('injects the memory section with the stored details and past deal', () => {
+    const prompt = buildSystemPrompt({
+      userPrompt: null,
+      mode: 'auto_reply',
+      priceList: priceSection,
+      memorySection,
+    })
+    expect(prompt).toContain('Conversation memory (last 24h)')
+    expect(prompt).toContain('TikTok 1000 Likes x1000 @ Rs 150')
+    expect(prompt).toContain(
+      'Past deal: TikTok 1000 Likes — Rs 150 (delivered 2026-12-05)',
+    )
+  })
+
+  it('adds the no-re-ask / returning-customer instructions next to the memory', () => {
+    const prompt = buildSystemPrompt({
+      userPrompt: null,
+      mode: 'auto_reply',
+      memorySection,
+    })
+    expect(prompt).toContain(MEMORY_INSTRUCTIONS)
+    expect(prompt).toContain('never ask again for details already in the memory')
+    expect(prompt).toContain('returning customer, not a stranger')
+    expect(prompt).toContain('do not restart the conversation from "kya chahiye"')
+    expect(prompt).toContain('aapne pehle humse ye deal li thi')
+    expect(prompt).toContain('No robotic repetition')
+  })
+
+  it('inserts the memory section after the price list and before the business context', () => {
+    const prompt = buildSystemPrompt({
+      userPrompt: 'Be friendly.',
+      mode: 'auto_reply',
+      priceList: priceSection,
+      memorySection,
+    })
+    const priceIdx = prompt.indexOf('Verified store prices')
+    const memoryIdx = prompt.indexOf('Conversation memory (last 24h)')
+    const contextIdx = prompt.indexOf('Business context and instructions:')
+    expect(priceIdx).toBeGreaterThan(-1)
+    expect(memoryIdx).toBeGreaterThan(priceIdx)
+    expect(contextIdx).toBeGreaterThan(memoryIdx)
+  })
+
+  it('omits the memory section and its instructions entirely when there is no memory', () => {
+    const prompt = buildSystemPrompt({
+      userPrompt: null,
+      mode: 'auto_reply',
+      priceList: priceSection,
+    })
+    expect(prompt).not.toContain('Conversation memory (last 24h)')
+    expect(prompt).not.toContain('never ask again for details already in the memory')
+    const empty = buildSystemPrompt({
+      userPrompt: null,
+      mode: 'auto_reply',
+      memorySection: '   ',
+    })
+    expect(empty).not.toContain('Conversation memory (last 24h)')
+  })
+
+  it('does not add the memory instructions in draft mode (auto-reply only)', () => {
+    const prompt = buildSystemPrompt({
+      userPrompt: null,
+      mode: 'draft',
+      memorySection,
+    })
+    expect(prompt).toContain('Conversation memory (last 24h)')
+    expect(prompt).not.toContain(MEMORY_INSTRUCTIONS)
   })
 })

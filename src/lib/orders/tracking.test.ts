@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   buildOrderStatusReply,
   loadCustomerOpenOrders,
+  loadCustomerPastOrders,
   matchesOrderStatusQuestion,
   orderAmountDue,
   orderStatusLabel,
@@ -276,5 +277,62 @@ describe('loadCustomerOpenOrders', () => {
     await expect(
       loadCustomerOpenOrders(db, 'acc-1', 'contact-1')
     ).rejects.toMatchObject({ code: '42501' })
+  })
+})
+
+describe('loadCustomerPastOrders (deal memory)', () => {
+  const rows = [
+    {
+      id: 'order-new',
+      service_name: 'TikTok 1000 Likes',
+      quantity: 2,
+      total_rs: 300,
+      updated_at: '2026-12-05T10:00:00.000Z',
+    },
+    {
+      id: 'order-old',
+      service_name: 'CapCut Pro Monthly',
+      quantity: 1,
+      total_rs: 1500,
+      updated_at: '2026-12-01T10:00:00.000Z',
+    },
+  ]
+
+  it('returns delivered orders with quantity, total and delivered date', async () => {
+    const { db } = createFakeDb(() => ({ data: rows, error: null }))
+    const result = await loadCustomerPastOrders(db, 'acc-1', 'contact-1')
+    expect(result).toEqual([
+      {
+        id: 'order-new',
+        service_name: 'TikTok 1000 Likes',
+        quantity: 2,
+        total_rs: 300,
+        deliveredAt: '2026-12-05T10:00:00.000Z',
+      },
+      {
+        id: 'order-old',
+        service_name: 'CapCut Pro Monthly',
+        quantity: 1,
+        total_rs: 1500,
+        deliveredAt: '2026-12-01T10:00:00.000Z',
+      },
+    ])
+  })
+
+  it('returns [] on an empty result', async () => {
+    const { db } = createFakeDb(() => ({ data: [], error: null }))
+    await expect(
+      loadCustomerPastOrders(db, 'acc-1', 'contact-1')
+    ).resolves.toEqual([])
+  })
+
+  it('fails open to [] on any error (missing table, DB error)', async () => {
+    const { db } = createFakeDb(() => ({
+      data: null,
+      error: { code: '42P01', message: 'relation does not exist' },
+    }))
+    await expect(
+      loadCustomerPastOrders(db, 'acc-1', 'contact-1')
+    ).resolves.toEqual([])
   })
 })

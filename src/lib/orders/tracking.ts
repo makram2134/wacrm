@@ -254,3 +254,63 @@ export async function loadCustomerOpenOrders(
     return rows.map(toCustomerOrderRow)
   }
 }
+
+// ------------------------------------------------------------
+// Loading the contact's past (delivered) orders — deal memory
+// ------------------------------------------------------------
+
+/** One completed deal, for the AI's deal memory (Part 5). */
+export interface PastOrderRow {
+  id: string
+  service_name: string
+  quantity: number
+  total_rs: number
+  /**
+   * When the deal completed. The orders table has no delivered_at
+   * column, so this is updated_at (stamped when the status moved
+   * to delivered) — a delivery-date proxy, never invented.
+   */
+  deliveredAt: string | null
+}
+
+const PAST_ORDER_COLUMNS =
+  'id, service_name, quantity, total_rs, updated_at'
+
+/**
+ * The contact's delivered orders, newest first, max 5 — the deal
+ * memory the AI uses to recognise a returning customer ("aapne
+ * pehle humse ye deal li thi") instead of treating them as a
+ * stranger. Fail-open to [] on ANY error (missing table, failed
+ * lookup): a failed deal-memory lookup must never cost the
+ * customer their reply.
+ */
+export async function loadCustomerPastOrders(
+  db: SupabaseClient,
+  accountId: string,
+  contactId: string,
+  limit = 5
+): Promise<PastOrderRow[]> {
+  try {
+    const { data, error } = await db
+      .from('orders')
+      .select(PAST_ORDER_COLUMNS)
+      .eq('account_id', accountId)
+      .eq('contact_id', contactId)
+      .eq('status', 'delivered')
+      .order('updated_at', { ascending: false })
+      .limit(limit)
+    if (error) return []
+    return ((data ?? []) as unknown as Record<string, unknown>[]).map(
+      (row) => ({
+        id: String(row.id),
+        service_name: String(row.service_name),
+        quantity: Number(row.quantity ?? 1),
+        total_rs: Number(row.total_rs ?? 0),
+        deliveredAt:
+          row.updated_at == null ? null : String(row.updated_at),
+      })
+    )
+  } catch {
+    return []
+  }
+}

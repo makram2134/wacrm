@@ -13,6 +13,14 @@ interface DbMessage {
  * and bot messages become `assistant`. Non-text messages (media,
  * templates, interactive) are excluded — they carry no text to model.
  *
+ * One exception: a voice note (`audio`) whose transcript was persisted
+ * onto the row's `content_text` by the auto-reply dispatcher (see
+ * `persistVoiceTranscript`) IS included — without it the voice turn
+ * vanishes from every later turn's context and the bot re-asks
+ * "kya chahiye" for an order the customer already stated. Audio rows
+ * with no transcript (never transcribed) still carry no text and are
+ * dropped by the empty-content filter below, exactly as before.
+ *
  * Ordered oldest-first (chronological) so the transcript reads
  * naturally and the most recent customer message lands last.
  *
@@ -33,7 +41,7 @@ export async function buildConversationContext(
     .from('messages')
     .select('sender_type, content_text')
     .eq('conversation_id', conversationId)
-    .eq('content_type', 'text')
+    .in('content_type', ['text', 'audio'])
     .order('created_at', { ascending: false })
     .limit(limit)
 

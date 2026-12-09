@@ -23,6 +23,19 @@ const h = vi.hoisted(() => ({
     updates: [] as { payload: Record<string, unknown>; isNull: string[] }[],
     rpcCalls: [] as { name: string; args: unknown }[],
     latestInbound: [] as { message_id: string }[],
+    // Voice-transcript persist (Part 2): .update() calls on the
+    // messages table, with the .eq() they were scoped by.
+    messageUpdates: [] as {
+      payload: Record<string, unknown>
+      eqCol: string
+      eqVal: unknown
+    }[],
+    // 24h memory (Parts 1 + 5): the stored row for the conversation
+    // under test, past delivered orders, and the row the
+    // fire-and-forget refresh upserted after the reply.
+    memory: null as Record<string, unknown> | null,
+    pastOrders: [] as Record<string, unknown>[],
+    savedMemory: null as Record<string, unknown> | null,
   },
 }))
 
@@ -84,6 +97,50 @@ vi.mock('./admin-client', () => ({
           order: () => chain,
           limit: () =>
             Promise.resolve({ data: h.state.latestInbound, error: null }),
+          // Voice-transcript persist: .update({...}).eq('id', …)
+          update: (payload: Record<string, unknown>) => ({
+            eq: (col: string, val: unknown) => {
+              h.state.messageUpdates.push({ payload, eqCol: col, eqVal: val })
+              return Promise.resolve({ error: null })
+            },
+          }),
+        }
+        return chain
+      }
+      // 24h memory (Parts 1 + 5): .eq('conversation_id', …) is
+      // honoured, so a row stored for another conversation never
+      // loads here — that is the isolation the tests assert.
+      if (table === 'conversation_memories') {
+        const eqArgs: Record<string, string> = {}
+        const chain = {
+          select: () => chain,
+          eq: (col: string, val: string) => {
+            eqArgs[col] = val
+            return chain
+          },
+          maybeSingle: () => {
+            const row = h.state.memory
+            const match =
+              row && eqArgs.conversation_id === row.conversation_id
+                ? row
+                : null
+            return Promise.resolve({ data: match, error: null })
+          },
+          upsert: (row: Record<string, unknown>) => {
+            h.state.savedMemory = row
+            return Promise.resolve({ error: null })
+          },
+        }
+        return chain
+      }
+      // Past (delivered) orders for the memory refresh.
+      if (table === 'orders') {
+        const chain = {
+          select: () => chain,
+          eq: () => chain,
+          order: () => chain,
+          limit: () =>
+            Promise.resolve({ data: h.state.pastOrders, error: null }),
         }
         return chain
       }
@@ -160,6 +217,10 @@ beforeEach(() => {
   h.state.updates = []
   h.state.rpcCalls = []
   h.state.latestInbound = [{ message_id: 'wamid.inbound-1' }]
+  h.state.messageUpdates = []
+  h.state.memory = null
+  h.state.pastOrders = []
+  h.state.savedMemory = null
   h.loadAiConfig.mockResolvedValue(aiConfig())
   h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'hi' }])
   h.retrieveKnowledge.mockResolvedValue([])
@@ -324,6 +385,7 @@ describe('dispatchInboundToAiReply — eligibility gates', () => {
 
 describe('dispatchInboundToAiReply — voice notes', () => {
   const voiceRow = {
+    id: 'msg-voice-1',
     content_type: 'audio',
     content_text: null,
     media_url: 'https://example.supabase.co/voice.ogg',
@@ -382,16 +444,22 @@ describe('dispatchInboundToAiReply — voice notes', () => {
     )
   })
 
-  it('does not transcribe on a non-Gemini provider', async () => {
-    // Default test config is provider 'openai' — voice notes keep
-    // today's behaviour (no transcription, text context only).
+  it('does not answer stale text on a non-Gemini provider — sends the couldn\'t-hear fallback', async () => {
+    // Default test config is provider 'openai': the voice note cannot
+    // be transcribed, so the model must NOT answer the stale text
+    // context ('hi') with a "kya chahiye" — the honest fallback goes
+    // out instead, asking the customer to type. (Part 2, Gap A.)
     h.latestInboundMessage.mockResolvedValue(voiceRow)
     await dispatchInboundToAiReply(ARGS)
 
     expect(h.transcribeVoiceNote).not.toHaveBeenCalled()
-    expect(h.generateReply).toHaveBeenCalledTimes(1)
-    const generateArgs = h.generateReply.mock.calls[0][0]
-    expect(generateArgs.messages).toEqual([{ role: 'user', content: 'hi' }])
+    expect(h.generateReply).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: VOICE_TRANSCRIPTION_FALLBACK,
+      }),
+    )
   })
 
   it('does not transcribe a typed message', async () => {
@@ -406,6 +474,92 @@ describe('dispatchInboundToAiReply — voice notes', () => {
 
     expect(h.transcribeVoiceNote).not.toHaveBeenCalled()
     expect(h.generateReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('acts on a voice order: the transcript + verified price reach the model, and the reply confirms it', async () => {
+    // The reported bug: a voice note saying "mujhe ye lena hai" got a
+    // reply that ignored the order and asked "kya chahiye". The
+    // dispatch must hand the model the order as the latest user turn,
+    // grounded in the verified price list — and send the model's
+    // confirming reply, never a generic fallback.
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue(voiceRow)
+    h.transcribeVoiceNote.mockResolvedValue('mujhe TikTok 1000 Likes lena hai')
+    h.generateReply.mockResolvedValue({
+      text: 'Ji, TikTok 1000 Likes Rs 150 mein mil jayenge. Apna TikTok link bhej dein?',
+      handoff: false,
+    })
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    const generateArgs = h.generateReply.mock.calls[0][0]
+    expect(generateArgs.messages.at(-1)).toEqual({
+      role: 'user',
+      content: '[Voice message] mujhe TikTok 1000 Likes lena hai',
+    })
+    // Verified price grounding: the model sees the real Rs 150 price
+    // for the service the voice note named.
+    expect(generateArgs.systemPrompt).toContain('TikTok 1000 Likes')
+    expect(generateArgs.systemPrompt).toContain('150')
+    // The reply confirms the order — never a "kya chahiye" fallback.
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: 'Ji, TikTok 1000 Likes Rs 150 mein mil jayenge. Apna TikTok link bhej dein?',
+      }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalledWith(
+      expect.objectContaining({ text: VOICE_TRANSCRIPTION_FALLBACK }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalledWith(
+      expect.objectContaining({ text: PINNED_ON_HANDOFF_FALLBACK }),
+    )
+  })
+
+  it('persists the transcript onto the audio message row for the next turn', async () => {
+    // Part 2, Gap B: without the persist the voice turn vanishes from
+    // the next turn's context and the bot re-asks "kya chahiye".
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue(voiceRow)
+    h.transcribeVoiceNote.mockResolvedValue('mujhe TikTok 1000 Likes lena hai')
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.state.messageUpdates).toContainEqual(
+      expect.objectContaining({
+        payload: {
+          content_text: '[Voice message] mujhe TikTok 1000 Likes lena hai',
+        },
+        eqCol: 'id',
+        eqVal: 'msg-voice-1',
+      }),
+    )
+  })
+
+  it('does not re-transcribe a voice note whose transcript is already persisted', async () => {
+    // A re-dispatch of the same message: the row now carries the
+    // transcript as content_text, so pendingVoice stays null and the
+    // stored transcript (already in the text context) is used.
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue({
+      ...voiceRow,
+      content_text: '[Voice message] mujhe TikTok 1000 Likes lena hai',
+    })
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'hi' },
+      {
+        role: 'user',
+        content: '[Voice message] mujhe TikTok 1000 Likes lena hai',
+      },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+
+    expect(h.transcribeVoiceNote).not.toHaveBeenCalled()
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    const generateArgs = h.generateReply.mock.calls[0][0]
+    expect(generateArgs.messages.at(-1)).toEqual({
+      role: 'user',
+      content: '[Voice message] mujhe TikTok 1000 Likes lena hai',
+    })
   })
 })
 
@@ -772,5 +926,86 @@ describe('dispatchInboundToAiReply — language-aware replies (Feature 6)', () =
     const systemPrompt = h.generateReply.mock.calls[0][0].systemPrompt as string
     expect(systemPrompt).toContain('Roman Urdu / Hinglish')
     expect(systemPrompt).not.toContain('Reply in English')
+  })
+})
+
+describe('dispatchInboundToAiReply — 24h memory + deal memory (Parts 1 + 5)', () => {
+  function storedMemory(overrides: Record<string, unknown> = {}) {
+    return {
+      conversation_id: 'conv-1',
+      account_id: 'acct-1',
+      contact_id: 'contact-1',
+      summary:
+        'Latest request: mujhe TikTok 1000 Likes chahiye\n' +
+        'Details already given: TikTok 1000 Likes x1000 @ Rs 150\n' +
+        'Past deal: TikTok 1000 Likes — Rs 150 (delivered 2026-12-05)',
+      updated_at: '2026-12-09T10:00:00.000Z',
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+      ...overrides,
+    }
+  }
+
+  function systemPromptOfFirstCall(): string {
+    return h.generateReply.mock.calls[0][0].systemPrompt as string
+  }
+
+  it('a returning customer with memory gets the stored details — no "kya chahiye" re-ask', async () => {
+    h.state.memory = storedMemory()
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'mujhe dobara wahi chahiye' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    const systemPrompt = systemPromptOfFirstCall()
+    expect(systemPrompt).toContain('Conversation memory (last 24h)')
+    expect(systemPrompt).toContain('TikTok 1000 Likes x1000 @ Rs 150')
+    expect(systemPrompt).toContain(
+      'Past deal: TikTok 1000 Likes — Rs 150 (delivered 2026-12-05)',
+    )
+    expect(systemPrompt).toContain(
+      'never ask again for details already in the memory',
+    )
+    expect(systemPrompt).toContain('returning customer, not a stranger')
+    expect(systemPrompt).toContain(
+      'do not restart the conversation from "kya chahiye"',
+    )
+    // The reply went out, and the memory was refreshed afterwards
+    // (fire-and-forget) with the new turns + past deals.
+    await vi.waitFor(() =>
+      expect(h.state.savedMemory).not.toBeNull(),
+    )
+    expect(String(h.state.savedMemory?.summary)).toContain(
+      'TikTok 1000 Likes',
+    )
+  })
+
+  it('expired memory is ignored — the prompt carries none of the stored details', async () => {
+    h.state.memory = storedMemory({
+      expires_at: new Date(Date.now() - 1000).toISOString(),
+    })
+    await dispatchInboundToAiReply(ARGS)
+    const systemPrompt = systemPromptOfFirstCall()
+    expect(systemPrompt).not.toContain('Conversation memory (last 24h)')
+    expect(systemPrompt).not.toContain('TikTok 1000 Likes x1000 @ Rs 150')
+    expect(systemPrompt).not.toContain('Past deal: TikTok 1000 Likes')
+  })
+
+  it('never loads another conversation’s memory (isolation)', async () => {
+    h.state.memory = storedMemory({
+      conversation_id: 'conv-OTHER',
+      summary:
+        'Details already given: CapCut Pro Android (Monthly) @ Rs 1500',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    const systemPrompt = systemPromptOfFirstCall()
+    expect(systemPrompt).not.toContain('Conversation memory (last 24h)')
+    expect(systemPrompt).not.toContain('CapCut Pro Android')
+  })
+
+  it('still replies with no memory at all (today’s behaviour, unchanged)', async () => {
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    expect(systemPromptOfFirstCall()).not.toContain(
+      'Conversation memory (last 24h)',
+    )
   })
 })

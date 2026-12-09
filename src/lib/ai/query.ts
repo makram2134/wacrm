@@ -2,6 +2,10 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { ChatMessage } from './types'
 
 export interface LatestInboundRow {
+  /** Internal `messages.id` — the dispatcher persists a voice-note
+   *  transcript back onto this row (see `persistVoiceTranscript` in
+   *  `./auto-reply`). Null in hand-built test rows. */
+  id?: string | null
   content_type: string
   content_text: string | null
   media_url: string | null
@@ -21,7 +25,7 @@ export async function latestInboundMessage(
   conversationId: string,
   inboundMessageId?: string,
 ): Promise<LatestInboundRow | null> {
-  const cols = 'content_type, content_text, media_url, media_type'
+  const cols = 'id, content_type, content_text, media_url, media_type'
   if (inboundMessageId) {
     try {
       const { data, error } = await db

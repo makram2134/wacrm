@@ -116,6 +116,17 @@ interface MediaDraft {
 interface MessageComposerProps {
   conversationId: string;
   sessionExpired: boolean;
+  /**
+   * Owner lockout while AI is ON (Part 3): the bot is effectively
+   * handling this chat, so the owner can't type, send, record a voice
+   * note, attach, or send a quick reply / template / interactive
+   * message from here. The composer still renders (read-only) with a
+   * banner saying so; the AI toggle + Take over / Resume AI banner
+   * stay reachable in the thread, so the owner turns AI off to regain
+   * access. The server send route enforces the same lockout (409), so
+   * a stale client can't double-reply either.
+   */
+  aiLocked?: boolean;
   onSend: (text: string, replyToId?: string) => void;
   onSendMedia: (payload: SendMediaPayload) => void;
   onSendInteractive: (payload: InteractiveMessagePayload, replyToId?: string) => void;
@@ -144,6 +155,7 @@ const OPUS_ENCODER_PATH = "/opus/encoderWorker.min.js";
 export function MessageComposer({
   conversationId,
   sessionExpired,
+  aiLocked = false,
   onSend,
   onSendMedia,
   onSendInteractive,
@@ -258,7 +270,10 @@ export function MessageComposer({
   const canSend = useCan("send-messages");
   const readOnly = !canSend;
   // Media (like free-form text) is only allowed inside the 24h window.
-  const inputsDisabled = readOnly || sessionExpired;
+  // aiLocked folds in here too: while the bot handles this chat every
+  // send path (attach menu, + menu, mic, send button, draft, TTS) reads
+  // inputsDisabled, so one flag locks the whole composer.
+  const inputsDisabled = readOnly || sessionExpired || aiLocked;
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -299,7 +314,7 @@ export function MessageComposer({
 
   const handleSendAsVoice = useCallback(async () => {
     const trimmed = text.trim();
-    if (!trimmed || ttsSending || sessionExpired) return;
+    if (!trimmed || ttsSending || sessionExpired || aiLocked) return;
 
     setTtsSending(true);
     try {
@@ -352,7 +367,7 @@ export function MessageComposer({
     } finally {
       setTtsSending(false);
     }
-  }, [text, ttsSending, sessionExpired, conversationId, onSendMedia, replyTo?.id, onClearReply, t]);
+  }, [text, ttsSending, sessionExpired, aiLocked, conversationId, onSendMedia, replyTo?.id, onClearReply, t]);
 
   const handleSend = useCallback(async () => {
     if (sendAsVoice) {
@@ -360,7 +375,7 @@ export function MessageComposer({
       return;
     }
     const trimmed = text.trim();
-    if (!trimmed || sending || sessionExpired) return;
+    if (!trimmed || sending || sessionExpired || aiLocked) return;
 
     setSending(true);
     try {
@@ -372,7 +387,7 @@ export function MessageComposer({
     } finally {
       setSending(false);
     }
-  }, [text, sending, sessionExpired, onSend, replyTo?.id, sendAsVoice, handleSendAsVoice]);
+  }, [text, sending, sessionExpired, aiLocked, onSend, replyTo?.id, sendAsVoice, handleSendAsVoice]);
 
   // "Send as voice" toggle. The TTS status is fetched lazily on
   // first toggle-on so opening a thread costs no extra request.
@@ -412,7 +427,7 @@ export function MessageComposer({
   // composer for the agent to edit + send. Read-only server-side —
   // nothing is sent until the agent hits Send.
   const handleDraft = useCallback(async () => {
-    if (drafting) return;
+    if (drafting || aiLocked) return;
     setDrafting(true);
     setDraftVoiceNote(null);
     try {
@@ -457,7 +472,7 @@ export function MessageComposer({
     } finally {
       setDrafting(false);
     }
-  }, [drafting, conversationId, adjustHeight, t]);
+  }, [drafting, aiLocked, conversationId, adjustHeight, t]);
 
   // ---- Interactive message + quick replies --------------------------
 
@@ -516,6 +531,7 @@ export function MessageComposer({
   );
 
   const sendInteractive = useCallback(() => {
+    if (aiLocked) return;
     const result = validateInteractivePayload(interactivePayload);
     if (!result.ok) {
       toast.error(result.error);
@@ -524,7 +540,7 @@ export function MessageComposer({
     onSendInteractive(interactivePayload, replyTo?.id);
     setInteractiveOpen(false);
     onClearReply?.();
-  }, [interactivePayload, onSendInteractive, replyTo?.id, onClearReply]);
+  }, [interactivePayload, aiLocked, onSendInteractive, replyTo?.id, onClearReply]);
 
   // Persist the current builder payload as a reusable interactive snippet.
   const saveAsQuickReply = useCallback(async () => {
@@ -565,6 +581,7 @@ export function MessageComposer({
   // builder pre-filled so the agent can tweak before sending.
   const handlePickQuickReply = useCallback(
     (qr: QuickReply) => {
+      if (aiLocked) return;
       setQuickReplyOpen(false);
       if (qr.kind === "interactive" && qr.interactive_payload) {
         openInteractiveBuilder(qr.interactive_payload);
@@ -585,12 +602,13 @@ export function MessageComposer({
         }
       });
     },
-    [openInteractiveBuilder, adjustHeight],
+    [openInteractiveBuilder, adjustHeight, aiLocked],
   );
 
   // Upload a captured file to chat-media and stage it as a draft.
   const stageUpload = useCallback(
     async (kind: ComposerMediaKind, file: File) => {
+      if (aiLocked) return;
       // Per-kind ceiling mirrors Meta's caps (image 5 MB, etc.) so we
       // reject before upload rather than orphaning an object that Meta
       // would then refuse at send.
@@ -617,7 +635,7 @@ export function MessageComposer({
         setBusy(false);
       }
     },
-    [removeStaged, t],
+    [removeStaged, aiLocked, t],
   );
 
   const handlePicked = useCallback(
@@ -656,7 +674,7 @@ export function MessageComposer({
           filename: file.name,
           caption: "",
         };
-        if (autoSendRef.current) {
+        if (autoSendRef.current && !aiLocked) {
           autoSendRef.current = false;
           onSendMedia({
             kind: audioDraft.kind,
@@ -677,7 +695,7 @@ export function MessageComposer({
         setBusy(false);
       }
     },
-    [removeStaged, t, onSendMedia, onClearReply, replyTo?.id],
+    [removeStaged, t, aiLocked, onSendMedia, onClearReply, replyTo?.id],
   );
 
   const startRecording = useCallback(async () => {
@@ -798,10 +816,18 @@ export function MessageComposer({
     }
   }, [recording, recordSeconds, stopRecording]);
 
+  // Owner lockout engaging mid-recording: cancel the take so a voice
+  // note started while the bot was off can't be sent after it turns
+  // on. (The send paths guard aiLocked too; this just ends the
+  // recording promptly instead of leaving the mic live.)
+  useEffect(() => {
+    if (aiLocked && recording) cancelRecording();
+  }, [aiLocked, recording, cancelRecording]);
+
   // ---- Draft send / discard -----------------------------------------
 
   const sendDraft = useCallback(() => {
-    if (!draft || busy) return;
+    if (!draft || busy || aiLocked) return;
     onSendMedia({
       kind: draft.kind,
       mediaUrl: draft.mediaUrl,
@@ -816,7 +842,7 @@ export function MessageComposer({
     // The object is now owned by the sent message — clear without GC.
     setDraft(null);
     onClearReply?.();
-  }, [draft, busy, onSendMedia, replyTo?.id, onClearReply]);
+  }, [draft, busy, aiLocked, onSendMedia, replyTo?.id, onClearReply]);
 
   // Discard GCs the staged object — it was uploaded but never sent.
   const discardDraft = useCallback(() => {
@@ -832,6 +858,21 @@ export function MessageComposer({
 
   return (
     <div className="border-t border-[#E9EDEF] bg-white p-3">
+      {/* Owner lockout (Part 3): the bot is handling this chat. The
+          composer below stays rendered but read-only; the AI toggle
+          in the thread header + the Take over / Resume AI banner above
+          stay reachable so the owner can turn AI off and take over. */}
+      {aiLocked && (
+        <div
+          role="status"
+          className="mb-2 flex items-center gap-2 rounded-lg border border-[#00A884]/30 bg-[#E7F8F3] px-3 py-2"
+        >
+          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#008069]" />
+          <p className="text-xs font-medium text-[#111B21]">
+            {t("aiLockout")}
+          </p>
+        </div>
+      )}
       {replyTo && (
         <div className="mb-2">
           <ReplyQuote
@@ -849,6 +890,7 @@ export function MessageComposer({
           <Button
             variant="ghost"
             size="sm"
+            disabled={aiLocked}
             className="h-7 text-xs text-amber-600 hover:text-amber-700"
             onClick={onOpenTemplates}
           >
@@ -938,7 +980,7 @@ export function MessageComposer({
         <MediaDraftPreview
           draft={draft}
           busy={busy}
-          readOnly={readOnly}
+          readOnly={readOnly || aiLocked}
           onCaptionChange={setCaption}
           onDiscard={discardDraft}
           onSend={sendDraft}
@@ -1056,7 +1098,7 @@ export function MessageComposer({
           <GatedButton
             variant="ghost"
             size="sm"
-            canAct={!readOnly}
+            canAct={!readOnly && !aiLocked}
             gateReason={tGate("reasons.sendMessages")}
             title={readOnly ? undefined : t("sendTemplate")}
             className="h-9 w-9 shrink-0 p-0 text-[#667781] hover:text-[#111B21]"
@@ -1068,7 +1110,7 @@ export function MessageComposer({
           <GatedButton
             variant="ghost"
             size="sm"
-            canAct={!readOnly}
+            canAct={!readOnly && !aiLocked}
             gateReason={tGate("reasons.sendMessages")}
             disabled={drafting}
             title={readOnly ? undefined : t("draftWithAI")}
@@ -1131,13 +1173,15 @@ export function MessageComposer({
             onChange={handleChange}
             onKeyDown={handleKeyDown}
             placeholder={
-              readOnly
-                ? t("readOnlyPlaceholder")
-                : sessionExpired
-                  ? t("sessionExpiredPlaceholder")
-                  : t("typeMessagePlaceholder")
+              aiLocked
+                ? t("aiLockout")
+                : readOnly
+                  ? t("readOnlyPlaceholder")
+                  : sessionExpired
+                    ? t("sessionExpiredPlaceholder")
+                    : t("typeMessagePlaceholder")
             }
-            disabled={sessionExpired || readOnly}
+            disabled={sessionExpired || readOnly || aiLocked}
             rows={1}
             // Textarea keeps its own inline title — the GatedButton
             // wrapping pattern doesn't apply to non-button inputs.
@@ -1145,7 +1189,7 @@ export function MessageComposer({
             title={readOnly ? t("readOnlyTitle") : undefined}
             className={cn(
               "order-1 min-w-0 flex-1 resize-none rounded-3xl border border-transparent bg-[#F0F2F5] px-4 py-2.5 text-sm text-[#111B21] placeholder:text-[#667781] outline-none transition-colors focus:border-[#00A884]/40 sm:order-2",
-              (sessionExpired || readOnly) && "cursor-not-allowed opacity-50"
+              (sessionExpired || readOnly || aiLocked) && "cursor-not-allowed opacity-50"
             )}
           />
 
@@ -1171,7 +1215,7 @@ export function MessageComposer({
           ) : (
             <GatedButton
               size="sm"
-              canAct={!readOnly}
+              canAct={!readOnly && !aiLocked}
               gateReason={tGate("reasons.sendMessages")}
               disabled={sessionExpired || sending || ttsSending}
               onClick={handleSend}
@@ -1248,7 +1292,11 @@ export function MessageComposer({
               )}
               {t("saveAsQuickReply")}
             </Button>
-            <Button onClick={sendInteractive} className="bg-[#00A884] text-white hover:bg-[#008069]">
+            <Button
+              disabled={aiLocked}
+              onClick={sendInteractive}
+              className="bg-[#00A884] text-white hover:bg-[#008069]"
+            >
               <Send className="mr-1 h-4 w-4" />
               {t("send")}
             </Button>
@@ -1330,6 +1378,7 @@ function MediaDraftPreview({
           <input
             value={draft.caption}
             maxLength={MEDIA_CAPTION_MAX}
+            disabled={readOnly}
             onChange={(e) => onCaptionChange(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {

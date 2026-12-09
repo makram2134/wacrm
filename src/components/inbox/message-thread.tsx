@@ -80,6 +80,11 @@ import {
 import { DealDescriptionPanel } from "@/components/inbox/deal-description-panel";
 import type { Order } from "@/lib/orders/types";
 import { AiToggleSwitch, type AiTogglePatch } from "./ai-toggle-switch";
+import { isAiToggleOn } from "@/lib/ai/toggle";
+import {
+  fetchAiAccountStatus,
+  type AiAccountStatus,
+} from "@/lib/ai/account-status-cache";
 import { VoiceModeSelect } from "./voice-mode-select";
 import { SUPPORT_TAG_NAME } from "@/lib/ai/support";
 import { buildReplyPreview } from "./reply-quote";
@@ -98,6 +103,7 @@ import {
   withBusinessReaction,
 } from "@/lib/inbox/business-reaction";
 import { toast } from "sonner";
+import { fetchWithRetry } from "@/lib/fetch-retry";
 import { Button } from "@/components/ui/button";
 import {
   confirmedSendUpdate,
@@ -435,9 +441,33 @@ export function MessageThread({
   const tQuote = useTranslations("Inbox.replyQuote");
   const tNotes = useTranslations("Team.notes");
 
-  const { user, canManageMembers, isViewer } = useAuth();
+  const { user, accountId, canManageMembers, isViewer } = useAuth();
   const { getPresence, getRow, now } = usePresence();
   const [loading, setLoading] = useState(false);
+  // Owner lockout while AI is ON (Part 3) — account-level half of the
+  // effective AI-on state. Fetched through the same 30 s module cache
+  // the header AI switch uses (`fetchAiAccountStatus`), so this is
+  // usually a cache hit, not a second /api/ai/config request. The
+  // per-chat half comes from the conversation row + contact tags
+  // (support mode) below; the two halves combine in `aiLocked`.
+  // `null` = still loading → fail-open (never lock before we know).
+  const [aiAccountStatus, setAiAccountStatus] =
+    useState<AiAccountStatus | null>(null);
+  useEffect(() => {
+    if (!accountId) return;
+    let alive = true;
+    fetchAiAccountStatus(accountId).then(
+      (s) => alive && setAiAccountStatus(s),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [accountId]);
+  // Latest-value mirror of `aiLocked` (computed further down, after
+  // `supportMode`) for the send handlers above it: they run after
+  // render, so the ref always holds the current value without
+  // re-creating every handler on each toggle flip.
+  const aiLockedRef = useRef(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollAnchorRef = useRef<{ scrollHeight: number; scrollTop: number } | null>(null);
   const [olderPages, setOlderPages] = useState<{
@@ -664,7 +694,10 @@ export function MessageThread({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(
+        // Retried: a transient first-visit failure (cold Vercel
+        // function) used to leave the banner absent until
+        // messages.length changed (~90–120s on a fresh load).
+        const res = await fetchWithRetry(
           `/api/orders?conversation_id=${conversationId}&status=order_placed`,
         );
         const json = await res.json().catch(() => ({}));
@@ -708,7 +741,9 @@ export function MessageThread({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(
+        // Retried like proofOrders above (same transient
+        // first-visit failure mode).
+        const res = await fetchWithRetry(
           `/api/orders?conversation_id=${conversationId}`,
         );
         const json = await res.json().catch(() => ({}));
@@ -749,7 +784,9 @@ export function MessageThread({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(
+        // Retried like proofOrders above (same transient
+        // first-visit failure mode).
+        const res = await fetchWithRetry(
           `/api/payments/unclaimed-proofs?conversation_id=${conversationId}`,
         );
         const json = await res.json().catch(() => ({}));
@@ -1282,7 +1319,10 @@ export function MessageThread({
 
   const handleSend = useCallback(
     async (text: string, replyToId?: string) => {
-      if (!conversation) return;
+      // Owner lockout (Part 3): the composer is already disabled
+      // while AI is ON, but a stale in-flight send must not slip
+      // through either — the server route 409s it as well.
+      if (!conversation || aiLockedRef.current) return;
 
       const tempId = newTempMessageId();
 
@@ -1339,7 +1379,8 @@ export function MessageThread({
 
   const handleSendMedia = useCallback(
     async (payload: SendMediaPayload) => {
-      if (!conversation) return;
+      // Owner lockout (Part 3) — see handleSend.
+      if (!conversation || aiLockedRef.current) return;
 
       // Documents show their filename in our own bubble (and to the
       // recipient as the Meta caption when no caption was typed); other
@@ -1405,7 +1446,8 @@ export function MessageThread({
 
   const handleSendInteractive = useCallback(
     async (payload: InteractiveMessagePayload, replyToId?: string) => {
-      if (!conversation) return;
+      // Owner lockout (Part 3) — see handleSend.
+      if (!conversation || aiLockedRef.current) return;
 
       const tempId = newTempMessageId();
       // Optimistic bubble — renders the buttons/list immediately via the
@@ -1484,7 +1526,8 @@ export function MessageThread({
         buttonParams?: Record<number, string>;
       },
     ) => {
-      if (!conversation) return;
+      // Owner lockout (Part 3) — see handleSend.
+      if (!conversation || aiLockedRef.current) return;
 
       const renderedBody = renderTemplateBody(template.body_text, values.body);
       const tempId = newTempMessageId();
@@ -1817,6 +1860,36 @@ export function MessageThread({
       ) ?? false,
     [contact],
   );
+  // Owner lockout while AI is ON (Part 3): the effective AI-on state
+  // from `isAiToggleOn` — the same computation the header switch
+  // shows. Inputs, cheapest correct sources, no new fetches:
+  //   - accountAutoReplyOn + hasActiveMessageAutomations: the cached
+  //     /api/ai/config status above (shared 30 s cache with the
+  //     switch — no extra request in the common case).
+  //   - disabled / override / assignedAgentId: the conversation row
+  //     the thread already holds (realtime-patched on every flip).
+  //   - supportMode: the contact tags the thread already holds.
+  // While the account status is still loading (null) the composer
+  // stays open — fail-open, never lock before we know. When AI is
+  // effectively ON the composer locks; turning AI off (header switch
+  // or Take over / Resume AI banner) or a handoff (disabled=true)
+  // releases it immediately. Viewing is never locked, and the toggle
+  // + banner stay reachable — they are rendered outside the composer.
+  const aiLocked = useMemo(
+    () =>
+      aiAccountStatus !== null &&
+      isAiToggleOn({
+        accountAutoReplyOn: aiAccountStatus.autoReplyOn,
+        disabled: conversation?.ai_autoreply_disabled ?? false,
+        assignedAgentId: conversation?.assigned_agent_id ?? null,
+        override: conversation?.ai_autoreply_override ?? false,
+        supportMode,
+        hasActiveMessageAutomations:
+          aiAccountStatus.hasActiveMessageAutomations,
+      }),
+    [aiAccountStatus, conversation, supportMode],
+  );
+  aiLockedRef.current = aiLocked;
   // One patch path for the header switch and the Take over / Resume
   // AI banner below: both write the same pause flag + toggle pin,
   // so the two controls can never disagree about this thread.
@@ -2385,10 +2458,11 @@ export function MessageThread({
         onChange={handleAiPatch}
       />
 
-      {/* Composer */}
+      {/* Composer — locked (read-only + banner) while AI is ON. */}
       <MessageComposer
         conversationId={conversation.id}
         sessionExpired={sessionInfo.expired}
+        aiLocked={aiLocked}
         fillText={composerFill}
         onSend={handleSend}
         onSendMedia={handleSendMedia}
@@ -2399,8 +2473,11 @@ export function MessageThread({
       />
 
       {/* Smart replies — suggestion chips under the composer. Tapping
-          one fills the composer; the agent still presses send. */}
-      {!sessionInfo.expired &&
+          one fills the composer; the agent still presses send.
+          Hidden while AI is ON: the composer is locked then, so a
+          chip that fills it would be a dead end. */}
+      {!aiLocked &&
+        !sessionInfo.expired &&
         !isViewer &&
         latestCustomerMessageId &&
         (smartRepliesLoading ||
