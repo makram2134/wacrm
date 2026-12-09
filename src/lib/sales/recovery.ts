@@ -23,6 +23,8 @@ import {
 } from '@/lib/follow-ups/eligibility'
 import {
   isAiOnForConversation,
+  mapWithConcurrency,
+  RUN_CONCURRENCY,
   type FollowUpsDb,
   type SalesOrderRow,
 } from '@/lib/follow-ups/runner'
@@ -155,15 +157,17 @@ interface SalesFollowUpDraft {
  * never disqualifies: eligibility is checked with hasOrder false
  * and isPriceQuestion true (see the matching bypass in
  * processDueFollowUps). Blocked contacts, AI-off chats, a pending
- * row, and a reminder inside 7 days still skip.
+ * row, and a reminder inside 7 days still skip. Returns this
+ * order's partial summary (the caller merges); orders are
+ * independent, so they are scheduled concurrently (bounded).
  */
 async function scheduleOne(
   db: FollowUpsDb,
   order: SalesOrderRow,
   draft: SalesFollowUpDraft,
-  summary: SalesScheduleSummary,
   now: number,
-): Promise<void> {
+): Promise<SalesScheduleSummary> {
+  const summary = emptySummary()
   const [contact, aiConfig, latestFollowUp, pending] = await Promise.all([
     db.getContact(order.contact_id),
     db.getAiConfig(order.account_id),
@@ -184,7 +188,7 @@ async function scheduleOne(
   })
   if (reason) {
     bump(summary, reason)
-    return
+    return summary
   }
   const inserted = await db.insertFollowUp({
     account_id: order.account_id,
@@ -202,10 +206,23 @@ async function scheduleOne(
   // scheduled first) — that row is the reminder; count as skipped.
   if (!inserted) {
     bump(summary, 'already_pending')
-    return
+    return summary
   }
   if (draft.kind === 'abandoned_order') summary.abandonedScheduled += 1
   else summary.upsellScheduled += 1
+  return summary
+}
+
+function mergeSalesSummaries(a: SalesScheduleSummary, b: SalesScheduleSummary): SalesScheduleSummary {
+  const out = { ...a, skippedReasons: { ...a.skippedReasons } }
+  out.abandonedScheduled += b.abandonedScheduled
+  out.upsellScheduled += b.upsellScheduled
+  out.skipped += b.skipped
+  for (const [k, v] of Object.entries(b.skippedReasons)) {
+    const key = k as SkipReason
+    out.skippedReasons[key] = (out.skippedReasons[key] ?? 0) + (v ?? 0)
+  }
+  return out
 }
 
 /**
@@ -227,38 +244,41 @@ export async function scheduleSalesFollowUps(
     db.listRecentlyDelivered(deliveredSince, RUN_BUDGET),
   ])
 
-  for (const order of abandoned) {
-    if (!shouldRemindAbandoned(order, now)) continue
-    await scheduleOne(
+  // Orders are independent — schedule them concurrently (bounded)
+  // instead of one at a time; each needs several sequential DB
+  // round trips, and a big orders list serially is the same 30s
+  // budget problem the runner phases had.
+  const abandonedPartials = await mapWithConcurrency(abandoned, RUN_CONCURRENCY, async (order) => {
+    if (!shouldRemindAbandoned(order, now)) return emptySummary()
+    return scheduleOne(
       db,
       order,
       {
         kind: 'abandoned_order',
         messageText: buildAbandonedText(order.service_name, order.total_rs),
       },
-      summary,
       now,
     )
-  }
+  })
 
-  for (const order of delivered) {
-    if (!shouldQueueUpsell(order, now)) continue
+  const deliveredPartials = await mapWithConcurrency(delivered, RUN_CONCURRENCY, async (order) => {
+    if (!shouldQueueUpsell(order, now)) return emptySummary()
     const suggestion = pickUpsellSuggestion(order.service_name, entries)
     if (!suggestion) {
-      bump(summary, 'no_upsell_suggestion')
-      continue
+      const skipped = emptySummary()
+      bump(skipped, 'no_upsell_suggestion')
+      return skipped
     }
-    await scheduleOne(
+    return scheduleOne(
       db,
       order,
       {
         kind: 'upsell_after_delivery',
         messageText: buildUpsellText(order.service_name, suggestion.name, suggestion.priceRs),
       },
-      summary,
       now,
     )
-  }
+  })
 
-  return summary
+  return [...abandonedPartials, ...deliveredPartials].reduce(mergeSalesSummaries, summary)
 }

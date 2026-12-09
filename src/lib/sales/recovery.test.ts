@@ -256,3 +256,58 @@ describe('scheduleSalesFollowUps', () => {
     expect(db.insertFollowUp).not.toHaveBeenCalled()
   })
 })
+
+describe('scheduleSalesFollowUps — bounded concurrency', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  /**
+   * Fake DB where every call awaits `delayMs` and tracks in-flight
+   * calls — a stand-in for the PostgREST round trips the live tick
+   * pays per order. Serial code pays the delay once per call per
+   * order; concurrent code pays it once per wave.
+   */
+  function delayedDb(
+    over: Partial<FollowUpsDb>,
+    delayMs: number,
+    tracker: { inFlight: number; max: number },
+  ): FollowUpsDb {
+    const db = fakeDb(over)
+    for (const key of Object.keys(db) as (keyof FollowUpsDb)[]) {
+      const orig = db[key] as (...args: unknown[]) => Promise<unknown>
+      const wrapped = async (...args: unknown[]) => {
+        tracker.inFlight += 1
+        tracker.max = Math.max(tracker.max, tracker.inFlight)
+        try {
+          await sleep(delayMs)
+          return await orig(...args)
+        } finally {
+          tracker.inFlight -= 1
+        }
+      }
+      ;(db as unknown as Record<string, unknown>)[key] = wrapped
+    }
+    return db
+  }
+
+  it('schedules many abandoned orders concurrently with the same counts', async () => {
+    const tracker = { inFlight: 0, max: 0 }
+    const orders = Array.from({ length: 10 }, (_, i) =>
+      order({ id: `ord-${i}`, conversation_id: `conv-${i}`, contact_id: `contact-${i}` }),
+    )
+    const db = delayedDb(
+      { listAbandonedOrders: vi.fn().mockResolvedValue(orders) },
+      40,
+      tracker,
+    )
+    const started = Date.now()
+    const out = await scheduleSalesFollowUps(db, FALLBACK_PRICES, NOW)
+    const elapsed = Date.now() - started
+    expect(out.abandonedScheduled).toBe(10)
+    expect(out.upsellScheduled).toBe(0)
+    expect(out.skipped).toBe(0)
+    // Serial would be 10 orders x ~3 sequential 40ms steps = ~1200ms.
+    expect(elapsed).toBeLessThan(800)
+    // Proof the work actually overlapped instead of running one by one.
+    expect(tracker.max).toBeGreaterThanOrEqual(3)
+  })
+})

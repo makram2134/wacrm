@@ -5,6 +5,8 @@ import {
   scheduleSmartSequences,
   processDueFollowUps,
   isAiOnForConversation,
+  hasOrder,
+  mapWithConcurrency,
   type FollowUpsDb,
   type FollowUpRow,
   type ConversationCandidate,
@@ -663,5 +665,184 @@ describe('runFollowUps — sequence precedence', () => {
     expect(db.insertFollowUp).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'silent_after_details' }),
     )
+  })
+})
+
+describe('mapWithConcurrency', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  it('returns results in input order even when later items finish first', async () => {
+    const out = await mapWithConcurrency([3, 1, 2], 2, async (n) => {
+      await sleep((4 - n) * 10)
+      return n * 10
+    })
+    expect(out).toEqual([30, 10, 20])
+  })
+
+  it('never exceeds the limit in flight', async () => {
+    let inFlight = 0
+    let max = 0
+    await mapWithConcurrency(
+      Array.from({ length: 10 }, (_, i) => i),
+      3,
+      async () => {
+        inFlight += 1
+        max = Math.max(max, inFlight)
+        await sleep(20)
+        inFlight -= 1
+      },
+    )
+    expect(max).toBeLessThanOrEqual(3)
+    expect(max).toBeGreaterThan(1)
+  })
+
+  it('runs everything when the limit exceeds the item count', async () => {
+    expect(await mapWithConcurrency([1, 2], 10, async (n) => n + 1)).toEqual([2, 3])
+  })
+
+  it('returns [] for no items without calling fn', async () => {
+    const fn = vi.fn()
+    expect(await mapWithConcurrency([], 4, fn)).toEqual([])
+    expect(fn).not.toHaveBeenCalled()
+  })
+
+  it('propagates a worker failure', async () => {
+    await expect(
+      mapWithConcurrency([1, 2, 3], 2, async (n) => {
+        if (n === 2) throw new Error('boom')
+        return n
+      }),
+    ).rejects.toThrow('boom')
+  })
+})
+
+describe('hasOrder', () => {
+  it('checks deals and orders together and returns true when either exists', async () => {
+    const db = fakeDb({ hasOrderDeal: vi.fn().mockResolvedValue(true) })
+    expect(await hasOrder(db, 'acct-1', 'contact-1', 'conv-1')).toBe(true)
+    expect(db.hasOrderDeal).toHaveBeenCalled()
+    // Both queries run (one round trip, not two serial ones).
+    expect(db.hasActiveOrder).toHaveBeenCalled()
+  })
+
+  it('returns false when neither check finds an order', async () => {
+    expect(await hasOrder(fakeDb(), 'acct-1', 'contact-1', 'conv-1')).toBe(false)
+  })
+})
+
+describe('bounded concurrency — 30s cron budget regression', () => {
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
+  /**
+   * Fake DB where every call awaits `delayMs` and tracks in-flight
+   * calls — a stand-in for the ~100-250ms PostgREST round trips
+   * the live tick pays. Serial code pays the delay once per call
+   * per item; concurrent code pays it once per wave.
+   */
+  function delayedDb(
+    over: Partial<FollowUpsDb>,
+    delayMs: number,
+    tracker: { inFlight: number; max: number },
+  ): FollowUpsDb {
+    const db = fakeDb(over)
+    for (const key of Object.keys(db) as (keyof FollowUpsDb)[]) {
+      const orig = db[key] as (...args: unknown[]) => Promise<unknown>
+      const wrapped = async (...args: unknown[]) => {
+        tracker.inFlight += 1
+        tracker.max = Math.max(tracker.max, tracker.inFlight)
+        try {
+          await sleep(delayMs)
+          return await orig(...args)
+        } finally {
+          tracker.inFlight -= 1
+        }
+      }
+      ;(db as unknown as Record<string, unknown>)[key] = wrapped
+    }
+    return db
+  }
+
+  it('schedules 12 price-question conversations concurrently, not serially', async () => {
+    const tracker = { inFlight: 0, max: 0 }
+    const convs = Array.from({ length: 12 }, (_, i) =>
+      conv({ id: `conv-${i}`, contact_id: `contact-${i}` }),
+    )
+    const db = delayedDb(
+      {
+        listRecentConversations: vi.fn().mockResolvedValue(convs),
+        getLatestCustomerMessage: vi.fn().mockResolvedValue(priceMessage(NOW - 60 * 60 * 1000)),
+      },
+      40,
+      tracker,
+    )
+    const started = Date.now()
+    const out = await scheduleNewFollowUps(db, FALLBACK_PRICES, NOW)
+    const elapsed = Date.now() - started
+    expect(out.scheduled).toBe(12)
+    expect(out.skipped).toBe(0)
+    // Serial would be 12 conversations x ~5 sequential 40ms steps
+    // = ~2400ms; concurrent (limit 8) is ~2 waves x ~160ms.
+    expect(elapsed).toBeLessThan(1200)
+    // Proof the work actually overlapped instead of running one by one.
+    expect(tracker.max).toBeGreaterThanOrEqual(4)
+  })
+
+  it('processes due rows concurrently with the same counts as serial', async () => {
+    const tracker = { inFlight: 0, max: 0 }
+    const rows = Array.from({ length: 6 }, (_, i) =>
+      followUp({ id: `fu-${i + 1}`, conversation_id: `conv-${i + 1}`, contact_id: `contact-${i + 1}` }),
+    )
+    const db = delayedDb(
+      {
+        listDueFollowUps: vi.fn().mockResolvedValue(rows),
+        getLatestInboundAt: vi.fn().mockResolvedValue(iso(NOW - 60 * 60 * 1000)),
+      },
+      40,
+      tracker,
+    )
+    const sender = vi.fn().mockImplementation(async () => {
+      await sleep(40)
+      return { whatsapp_message_id: 'wamid-1' }
+    })
+    const started = Date.now()
+    const out = await processDueFollowUps(db, sender, NOW)
+    const elapsed = Date.now() - started
+    expect(out.sent).toBe(6)
+    expect(out.queued).toBe(0)
+    expect(out.skipped).toBe(0)
+    expect(sender).toHaveBeenCalledTimes(6)
+    // Serial would be 6 rows x ~5 sequential 40ms steps = ~1200ms.
+    expect(elapsed).toBeLessThan(800)
+    expect(tracker.max).toBeGreaterThanOrEqual(3)
+  })
+
+  it('keeps mixed outcomes identical under concurrency', async () => {
+    const tracker = { inFlight: 0, max: 0 }
+    const convs = [
+      conv({ id: 'conv-ok', contact_id: 'contact-ok' }),
+      conv({ id: 'conv-blocked', contact_id: 'contact-blocked' }),
+      conv({ id: 'conv-old', contact_id: 'contact-old' }),
+    ]
+    const db = delayedDb(
+      {
+        listRecentConversations: vi.fn().mockResolvedValue(convs),
+        getLatestCustomerMessage: vi.fn(async (conversationId: string) => {
+          if (conversationId === 'conv-old') {
+            return { id: 'msg-old', content_text: 'hello, thanks', created_at: iso(NOW - 60 * 60 * 1000) }
+          }
+          return priceMessage(NOW - 60 * 60 * 1000)
+        }),
+        getContact: vi.fn(async (contactId: string) => ({
+          is_blocked: contactId === 'contact-blocked',
+        })),
+      },
+      10,
+      tracker,
+    )
+    const out = await scheduleNewFollowUps(db, FALLBACK_PRICES, NOW)
+    expect(out.scheduled).toBe(1)
+    expect(out.skipped).toBe(2)
+    expect(out.skippedReasons.blocked).toBe(1)
+    expect(out.skippedReasons.not_price_question).toBe(1)
   })
 })

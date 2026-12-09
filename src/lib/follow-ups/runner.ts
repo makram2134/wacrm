@@ -228,10 +228,62 @@ export async function hasOrder(
   contactId: string,
   conversationId: string,
 ): Promise<boolean> {
-  if (await db.hasOrderDeal(accountId, contactId, conversationId)) return true
-  // The orders table (migration 069) may not exist yet — the adapter
-  // treats a missing table as "no orders", never a crash.
-  return db.hasActiveOrder(accountId, contactId, conversationId)
+  // The two checks are independent queries, so run them together.
+  // (The old code short-circuited the orders query when a deal
+  // existed; the outcome is the same OR, and the common case — no
+  // deal — ran both queries anyway, serially.)
+  const [deal, active] = await Promise.all([
+    db.hasOrderDeal(accountId, contactId, conversationId),
+    // The orders table (migration 069) may not exist yet — the adapter
+    // treats a missing table as "no orders", never a crash.
+    db.hasActiveOrder(accountId, contactId, conversationId),
+  ])
+  return deal || active
+}
+
+/**
+ * Max concurrent per-item DB work inside one phase of a tick.
+ *
+ * A tick scans ~30 recent conversations and each needs ~5
+ * sequential DB round trips; done one conversation at a time that
+ * is ~150 serial round trips, which is what pushed the cron tick
+ * past its 30s budget (warm tick measured ~20s, cold/slow ticks
+ * timed out). 8 in flight cuts that to ~20 sequential batches
+ * while staying gentle on the free-tier database. Phases stay
+ * sequential with each other — only the independent items inside
+ * one phase run together — so scheduling precedence (smart
+ * sequences before the legacy reminder, process-due last) is
+ * unchanged, and each conversation is still handled by exactly
+ * one worker (the per-conversation partial unique index still
+ * settles any cross-tick race).
+ */
+export const RUN_CONCURRENCY = 8
+
+/**
+ * Run `fn` over `items` with at most `limit` invocations in flight
+ * at once. Results keep input order. The first rejection rejects
+ * the whole call — the same fail-the-tick behaviour the old serial
+ * loops had when a DB call threw.
+ */
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = new Array(items.length)
+  let next = 0
+  const workers = Array.from(
+    { length: Math.min(Math.max(limit, 1), items.length) },
+    async () => {
+      while (next < items.length) {
+        const index = next
+        next += 1
+        results[index] = await fn(items[index], index)
+      }
+    },
+  )
+  await Promise.all(workers)
+  return results
 }
 
 /**
@@ -244,19 +296,25 @@ export async function scheduleNewFollowUps(
   entries: StorePriceEntry[],
   now: number = Date.now(),
 ): Promise<{ scheduled: number; skipped: number; skippedReasons: Partial<Record<SkipReason, number>> }> {
-  const summary = { scheduled: 0, skipped: 0, skippedReasons: {} as Partial<Record<SkipReason, number>> }
   const since = new Date(now - PRICE_QUESTION_LOOKBACK_MS).toISOString()
   const conversations = await db.listRecentConversations(since, RUN_BUDGET)
-  for (const conv of conversations) {
+  // Conversations are independent — work them concurrently (bounded)
+  // instead of one at a time. Each worker returns its own partial
+  // summary; they are merged below so counts match the serial run.
+  const partials = await mapWithConcurrency(conversations, RUN_CONCURRENCY, async (conv) => {
+    const summary = {
+      scheduled: 0,
+      skipped: 0,
+      skippedReasons: {} as Partial<Record<SkipReason, number>>,
+    }
     const latest = await db.getLatestCustomerMessage(conv.id)
-    if (!latest || !latest.content_text) continue
+    if (!latest || !latest.content_text) return summary
     // The trigger must be the customer's latest message, and recent.
-    if (now - new Date(latest.created_at).getTime() > PRICE_QUESTION_LOOKBACK_MS) continue
+    if (now - new Date(latest.created_at).getTime() > PRICE_QUESTION_LOOKBACK_MS) return summary
     const { entry } = isPriceQuestion(latest.content_text, entries)
     if (!entry) {
-      summary.skipped += 1
-      summary.skippedReasons.not_price_question = (summary.skippedReasons.not_price_question ?? 0) + 1
-      continue
+      bump(summary, 'not_price_question')
+      return summary
     }
 
     const [contact, aiConfig, latestFollowUp, pending] = await Promise.all([
@@ -278,9 +336,8 @@ export async function scheduleNewFollowUps(
       isPriceQuestion: true,
     })
     if (reason) {
-      summary.skipped += 1
-      summary.skippedReasons[reason] = (summary.skippedReasons[reason] ?? 0) + 1
-      continue
+      bump(summary, reason)
+      return summary
     }
 
     const inserted = await db.insertFollowUp({
@@ -294,13 +351,13 @@ export async function scheduleNewFollowUps(
     // null = lost the race to the partial unique index (another tick
     // scheduled first) — that row is the reminder; count as skipped.
     if (!inserted) {
-      summary.skipped += 1
-      summary.skippedReasons.already_pending = (summary.skippedReasons.already_pending ?? 0) + 1
-      continue
+      bump(summary, 'already_pending')
+      return summary
     }
     summary.scheduled += 1
-  }
-  return summary
+    return summary
+  })
+  return mergeScheduleSummaries(partials)
 }
 
 /**
@@ -331,32 +388,39 @@ export async function scheduleSmartSequences(
   entries: StorePriceEntry[],
   now: number = Date.now(),
 ): Promise<{ scheduled: number; skipped: number; skippedReasons: Partial<Record<SkipReason, number>> }> {
-  const summary = { scheduled: 0, skipped: 0, skippedReasons: {} as Partial<Record<SkipReason, number>> }
   const lookbackMs = Math.max(SILENT_TRIGGER_LOOKBACK_MS, BUSY_TRIGGER_LOOKBACK_MS)
   const since = new Date(now - lookbackMs).toISOString()
   const conversations = await db.listRecentConversations(since, RUN_BUDGET)
-  for (const conv of conversations) {
+  // Conversations are independent — work them concurrently (bounded)
+  // instead of one at a time. Each worker returns its own partial
+  // summary; they are merged below so counts match the serial run.
+  const partials = await mapWithConcurrency(conversations, RUN_CONCURRENCY, async (conv) => {
+    const summary = {
+      scheduled: 0,
+      skipped: 0,
+      skippedReasons: {} as Partial<Record<SkipReason, number>>,
+    }
     const latest = await db.getLatestMessage(conv.id)
-    if (!latest || !latest.content_text) continue
+    if (!latest || !latest.content_text) return summary
     const triggerAt = new Date(latest.created_at).getTime()
-    if (Number.isNaN(triggerAt)) continue
+    if (Number.isNaN(triggerAt)) return summary
 
     // --- work out which sequence (if any) this latest message starts
     let kind: SequenceKind | null = null
     let serviceName: string | null = null
     if (latest.sender_type === 'customer') {
       const intent = detectBusyPaymentIntent(latest.content_text)
-      if (!intent) continue
+      if (!intent) return summary
       // A busy message only starts a sequence inside a service
       // conversation — check the recent history for service context.
       const recent = await db.listRecentMessages(conv.id, 20)
       const hasContext = recent.some((m) =>
         m.content_text ? messageHasServiceContext(m.content_text, entries) : false,
       )
-      if (!hasContext) continue
+      if (!hasContext) return summary
       kind = 'busy_payment_pending'
     } else {
-      if (!isDetailsMessage(latest.content_text, entries)) continue
+      if (!isDetailsMessage(latest.content_text, entries)) return summary
       kind = 'silent_after_details'
       serviceName = lookupStorePrice(entries, latest.content_text)?.name ?? null
     }
@@ -370,9 +434,8 @@ export async function scheduleSmartSequences(
     // --- stale trigger: step 1 should have fired long ago (cron was down)
     const step1Due = triggerAt + firstStepDelayMs(kind)
     if (step1Due < now - SEQUENCE_STALE_GRACE_MS) {
-      summary.skipped += 1
-      summary.skippedReasons.stale_trigger = (summary.skippedReasons.stale_trigger ?? 0) + 1
-      continue
+      bump(summary, 'stale_trigger')
+      return summary
     }
 
     const [contact, aiConfig, latestFollowUp, pending] = await Promise.all([
@@ -394,9 +457,8 @@ export async function scheduleSmartSequences(
       isPriceQuestion: true,
     })
     if (reason) {
-      summary.skipped += 1
-      summary.skippedReasons[reason] = (summary.skippedReasons[reason] ?? 0) + 1
-      continue
+      bump(summary, reason)
+      return summary
     }
 
     const inserted = await db.insertFollowUp({
@@ -411,13 +473,13 @@ export async function scheduleSmartSequences(
       step: 1,
     })
     if (!inserted) {
-      summary.skipped += 1
-      summary.skippedReasons.already_pending = (summary.skippedReasons.already_pending ?? 0) + 1
-      continue
+      bump(summary, 'already_pending')
+      return summary
     }
     summary.scheduled += 1
-  }
-  return summary
+    return summary
+  })
+  return mergeScheduleSummaries(partials)
 }
 
 /**
@@ -430,14 +492,18 @@ export async function processDueFollowUps(
   sender: FollowUpSender,
   now: number = Date.now(),
 ): Promise<Omit<RunSummary, 'scheduled' | 'continued' | 'sequencesScheduled'>> {
-  const summary: Omit<RunSummary, 'scheduled' | 'continued' | 'sequencesScheduled'> = {
-    sent: 0,
-    queued: 0,
-    skipped: 0,
-    skippedReasons: {},
-  }
   const due = await db.listDueFollowUps(new Date(now).toISOString(), RUN_BUDGET)
-  for (const row of due) {
+  // Due rows are independent (one pending row per conversation, and
+  // the chain insert for a sent step touches only that conversation)
+  // — process them concurrently (bounded) instead of one at a time.
+  // Each worker returns its own partial summary; merged below.
+  const partials = await mapWithConcurrency(due, RUN_CONCURRENCY, async (row) => {
+    const summary: Omit<RunSummary, 'scheduled' | 'continued' | 'sequencesScheduled'> = {
+      sent: 0,
+      queued: 0,
+      skipped: 0,
+      skippedReasons: {},
+    }
     const [contact, aiConfig, order, lastInboundAt] = await Promise.all([
       db.getContact(row.contact_id),
       db.getAiConfig(row.account_id),
@@ -457,7 +523,7 @@ export async function processDueFollowUps(
     ) {
       await db.updateFollowUp(row.id, { status: 'cancelled' })
       bump(summary, 'customer_replied')
-      continue
+      return summary
     }
     // Window check needs the conversation's AI flags; re-read them
     // (they may have changed since scheduling).
@@ -479,14 +545,14 @@ export async function processDueFollowUps(
     if (reason) {
       await db.updateFollowUp(row.id, { status: 'skipped' })
       bump(summary, reason)
-      continue
+      return summary
     }
     if (!isWithinWindow(lastInboundAt, now)) {
       // Window expired and no approved follow-up template exists —
       // queue, never send free-form text outside the window.
       await db.updateFollowUp(row.id, { status: 'queued' })
       summary.queued += 1
-      continue
+      return summary
     }
     const ownerUserId = (await db.getAccountOwnerUserId(row.account_id)) ?? ''
     try {
@@ -505,7 +571,7 @@ export async function processDueFollowUps(
       // silently drop the row.
       console.error('[follow-ups] send failed, will retry next tick:', err)
       bump(summary, 'send_error')
-      continue
+      return summary
     }
     await db.updateFollowUp(row.id, { status: 'sent', sent_at: new Date(now).toISOString() })
     summary.sent += 1
@@ -536,8 +602,9 @@ export async function processDueFollowUps(
         }
       }
     }
-  }
-  return summary
+    return summary
+  })
+  return mergeProcessedSummaries(partials)
 }
 
 /** One cron tick: schedule new + process due. */
@@ -567,14 +634,47 @@ export async function runFollowUps(
   }
 }
 
-function mergeReasons(
-  a: Partial<Record<SkipReason | 'send_error', number>>,
-  b: Partial<Record<SkipReason | 'send_error', number>>,
-): Partial<Record<SkipReason | 'send_error', number>> {
-  const out: Partial<Record<SkipReason | 'send_error', number>> = { ...a }
-  for (const [k, v] of Object.entries(b)) {
-    const key = k as SkipReason | 'send_error'
-    out[key] = (out[key] ?? 0) + (v ?? 0)
+function mergeReasons<T extends string>(
+  a: Partial<Record<T, number>>,
+  b: Partial<Record<T, number>>,
+): Partial<Record<T, number>> {
+  const out: Partial<Record<T, number>> = { ...a }
+  for (const k of Object.keys(b) as T[]) {
+    const v = b[k]
+    if (typeof v === 'number') out[k] = (out[k] ?? 0) + v
+  }
+  return out
+}
+
+/** One worker's partial summary from a schedule phase. */
+type SchedulePhaseSummary = {
+  scheduled: number
+  skipped: number
+  skippedReasons: Partial<Record<SkipReason, number>>
+}
+
+/** Sum per-conversation partials into the phase summary. */
+function mergeScheduleSummaries(partials: SchedulePhaseSummary[]): SchedulePhaseSummary {
+  const out: SchedulePhaseSummary = { scheduled: 0, skipped: 0, skippedReasons: {} }
+  for (const p of partials) {
+    out.scheduled += p.scheduled
+    out.skipped += p.skipped
+    out.skippedReasons = mergeReasons(out.skippedReasons, p.skippedReasons)
+  }
+  return out
+}
+
+/** One worker's partial summary from the due-processing phase. */
+type ProcessedPhaseSummary = Omit<RunSummary, 'scheduled' | 'continued' | 'sequencesScheduled'>
+
+/** Sum per-row partials into the phase summary. */
+function mergeProcessedSummaries(partials: ProcessedPhaseSummary[]): ProcessedPhaseSummary {
+  const out: ProcessedPhaseSummary = { sent: 0, queued: 0, skipped: 0, skippedReasons: {} }
+  for (const p of partials) {
+    out.sent += p.sent
+    out.queued += p.queued
+    out.skipped += p.skipped
+    out.skippedReasons = mergeReasons(out.skippedReasons, p.skippedReasons)
   }
   return out
 }
