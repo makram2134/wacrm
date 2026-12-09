@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { requireRole, toErrorResponse } from '@/lib/auth/account'
 import { supabaseAdmin } from '@/lib/flows/admin-client'
-import { validateFlowForActivation } from '@/lib/flows/validate'
+import { validateFlowForActivation, validateInteractiveLimits } from '@/lib/flows/validate'
 import { MAX_FLOW_TIMEOUT_HOURS } from '@/lib/flows/types'
 import { getT } from '@/lib/i18n/translate'
 
@@ -126,6 +126,24 @@ export async function PUT(
   }
 
   const admin = supabaseAdmin()
+
+  // Meta hard limits are enforced on EVERY save — draft or live.
+  // A draft may hold an incomplete graph (missing edges, empty
+  // text) but an over-limit footer/body/button can never send, so
+  // saving it just plants the next outage: the run fails at send
+  // time with no fallback. Reject with 422 before touching the DB;
+  // the first issue is the top-level error so the editor toast
+  // names the field and the limit, and the full list rides in
+  // `issues` for the validation panel.
+  if (body.nodes !== undefined) {
+    const limitIssues = validateInteractiveLimits(body.nodes)
+    if (limitIssues.length > 0) {
+      return NextResponse.json(
+        { error: limitIssues[0].message, issues: limitIssues },
+        { status: 422 },
+      )
+    }
+  }
 
   const activeBlockers = await validateIfActive(admin, id, body)
   if (activeBlockers) {

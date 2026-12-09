@@ -7,6 +7,15 @@
  * sees issues live) and server (so a broken POST/PUT can't slip in
  * via direct API call).
  *
+ * EXCEPTION — Meta's interactive hard limits (footer/header/body
+ * length, button/row counts and lengths, the list image-header ban)
+ * are enforced on EVERY save, draft included, via
+ * `validateInteractiveLimits`. An incomplete graph is legitimate
+ * work-in-progress; an over-limit config can never send — the run
+ * fails at send time with no fallback (the Welcome Flow's 79-char
+ * footer did exactly this on 2026-12-09). The PUT route rejects
+ * such saves with 422 before touching the DB.
+ *
  * Three rule categories:
  *   1. Trigger sanity — keyword flows need keywords, etc.
  *   2. Graph integrity — entry node exists, all next_node_key
@@ -162,6 +171,21 @@ export function validateFlowForActivation(
   return issues;
 }
 
+/**
+ * Save-time gate: Meta interactive hard limits ONLY, for every node
+ * in a save payload — no presence/graph rules, so drafts stay
+ * saveable while incomplete. The PUT /api/flows/[id] route rejects
+ * with 422 when this returns any issue, draft or live alike; the
+ * same issues also surface in `validateFlowForActivation` (and so
+ * in the editor's live validation panel + activation block) because
+ * `validateNode` runs the same helper.
+ */
+export function validateInteractiveLimits(
+  nodes: NodeInput[],
+): ValidationIssue[] {
+  return nodes.flatMap((n) => interactiveLimitIssues(n));
+}
+
 export function longestAutoAdvancingChain(
   nodes: NodeInput[],
 ): { start: string; length: number } | null {
@@ -290,6 +314,252 @@ function validateTrigger(
 }
 
 // ============================================================
+// Meta interactive hard limits — the save-time subset
+// ============================================================
+
+/**
+ * The Meta hard limits for one node: body/header/footer lengths,
+ * button/row counts and title lengths, and the list image-header
+ * ban. `validateFlowForActivation` AND the every-save gate
+ * `validateInteractiveLimits` share this helper, so save-time and
+ * send-time (`meta-api.ts`) can never disagree: every limit here
+ * reads `INTERACTIVE_LIMITS` (or the same ban the sender enforces)
+ * and nothing is hard-coded twice.
+ *
+ * Only LENGTH/COUNT limits live here — never presence or graph
+ * rules. A missing title or a dangling edge is incomplete work a
+ * draft may legitimately hold; an over-limit footer is a config
+ * that can never send, so it is rejected even on draft saves.
+ *
+ * Authored text only: the engine interpolates {{vars}} at send
+ * time, which can still push a field past its cap — the send-time
+ * validator in meta-api.ts remains the backstop for that case.
+ */
+function interactiveLimitIssues(node: NodeInput): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const err = (field: string, message: string) => {
+    issues.push({
+      severity: "error",
+      scope: "node",
+      node_key: node.node_key,
+      field,
+      message,
+    });
+  };
+  // "{got} chars — {over} over the limit of {max}", shared by
+  // every length check so the message always names the field, the
+  // actual length, the overage, and the limit.
+  const overBy = (value: string, max: number) => ({
+    got: value.length,
+    over: value.length - max,
+    max,
+  });
+
+  switch (node.node_type) {
+    case "send_buttons": {
+      const cfg = node.config as {
+        text?: string;
+        header_text?: string;
+        footer_text?: string;
+        buttons?: Array<{ title?: string }>;
+      };
+      if (cfg.text && cfg.text.length > INTERACTIVE_LIMITS.bodyMaxLength) {
+        err(
+          "text",
+          t(
+            "sendButtonsBodyTooLong",
+            overBy(cfg.text, INTERACTIVE_LIMITS.bodyMaxLength),
+          ),
+        );
+      }
+      if (
+        cfg.header_text &&
+        cfg.header_text.length > INTERACTIVE_LIMITS.headerTextMaxLength
+      ) {
+        err(
+          "header_text",
+          t(
+            "headerTooLong",
+            overBy(cfg.header_text, INTERACTIVE_LIMITS.headerTextMaxLength),
+          ),
+        );
+      }
+      if (
+        cfg.footer_text &&
+        cfg.footer_text.length > INTERACTIVE_LIMITS.footerMaxLength
+      ) {
+        err(
+          "footer_text",
+          t(
+            "footerTooLong",
+            overBy(cfg.footer_text, INTERACTIVE_LIMITS.footerMaxLength),
+          ),
+        );
+      }
+      const btns = cfg.buttons ?? [];
+      if (btns.length > INTERACTIVE_LIMITS.maxButtons) {
+        err(
+          "buttons",
+          t("tooManyButtons", { max: INTERACTIVE_LIMITS.maxButtons }),
+        );
+      }
+      btns.forEach((b, i) => {
+        if (
+          b.title?.trim() &&
+          b.title.length > INTERACTIVE_LIMITS.buttonTitleMaxLength
+        ) {
+          err(
+            `buttons.${i}.title`,
+            t("buttonTitleTooLong", {
+              n: i + 1,
+              max: INTERACTIVE_LIMITS.buttonTitleMaxLength,
+            }),
+          );
+        }
+      });
+      break;
+    }
+
+    case "send_list": {
+      const cfg = node.config as {
+        text?: string;
+        header_text?: string;
+        header_image_url?: string;
+        footer_text?: string;
+        button_label?: string;
+        sections?: Array<{
+          rows?: Array<{ title?: string; description?: string }>;
+        }>;
+      };
+      if (cfg.text && cfg.text.length > INTERACTIVE_LIMITS.bodyMaxLength) {
+        err(
+          "text",
+          t(
+            "sendListBodyTooLong",
+            overBy(cfg.text, INTERACTIVE_LIMITS.bodyMaxLength),
+          ),
+        );
+      }
+      if (
+        cfg.header_text &&
+        cfg.header_text.length > INTERACTIVE_LIMITS.headerTextMaxLength
+      ) {
+        err(
+          "header_text",
+          t(
+            "headerTooLong",
+            overBy(cfg.header_text, INTERACTIVE_LIMITS.headerTextMaxLength),
+          ),
+        );
+      }
+      if (
+        cfg.footer_text &&
+        cfg.footer_text.length > INTERACTIVE_LIMITS.footerMaxLength
+      ) {
+        err(
+          "footer_text",
+          t(
+            "footerTooLong",
+            overBy(cfg.footer_text, INTERACTIVE_LIMITS.footerMaxLength),
+          ),
+        );
+      }
+      // Meta only allows TEXT headers on list messages — an image
+      // header is rejected at send time (#131009). The Welcome Flow
+      // hit exactly this on 2026-12-08; catch it at save time.
+      if (cfg.header_image_url?.trim()) {
+        err("header_image_url", t("listImageHeaderNotAllowed"));
+      }
+      if (
+        cfg.button_label?.trim() &&
+        cfg.button_label.length > INTERACTIVE_LIMITS.buttonTitleMaxLength
+      ) {
+        err(
+          "button_label",
+          t(
+            "listButtonLabelTooLong",
+            overBy(cfg.button_label, INTERACTIVE_LIMITS.buttonTitleMaxLength),
+          ),
+        );
+      }
+      const sections = cfg.sections ?? [];
+      if (sections.length > INTERACTIVE_LIMITS.maxListSections) {
+        err(
+          "sections",
+          t("tooManySections", {
+            max: INTERACTIVE_LIMITS.maxListSections,
+            got: sections.length,
+          }),
+        );
+      }
+      const totalRows = sections.reduce(
+        (sum, s) => sum + (s.rows?.length ?? 0),
+        0,
+      );
+      if (totalRows > INTERACTIVE_LIMITS.maxListRowsTotal) {
+        err(
+          "sections",
+          t("tooManyRows", { max: INTERACTIVE_LIMITS.maxListRowsTotal }),
+        );
+      }
+      sections.forEach((section, si) => {
+        (section.rows ?? []).forEach((row, ri) => {
+          const field = `sections.${si}.rows.${ri}`;
+          if (
+            row.title?.trim() &&
+            row.title.length > INTERACTIVE_LIMITS.listRowTitleMaxLength
+          ) {
+            err(
+              `${field}.title`,
+              t("rowTitleTooLong", {
+                n: ri + 1,
+                max: INTERACTIVE_LIMITS.listRowTitleMaxLength,
+              }),
+            );
+          }
+          if (
+            row.description &&
+            row.description.length >
+              INTERACTIVE_LIMITS.listRowDescriptionMaxLength
+          ) {
+            err(
+              `${field}.description`,
+              t("rowDescriptionTooLong", {
+                n: ri + 1,
+                max: INTERACTIVE_LIMITS.listRowDescriptionMaxLength,
+              }),
+            );
+          }
+        });
+      });
+      break;
+    }
+
+    case "send_media": {
+      const cfg = node.config as { media_type?: string; caption?: string };
+      // Caption cap mirrors Meta's interactive body cap; audio is
+      // excluded — it has no caption at all (flagged in validateNode).
+      if (
+        cfg.media_type !== "audio" &&
+        cfg.caption &&
+        cfg.caption.length > INTERACTIVE_LIMITS.bodyMaxLength
+      ) {
+        err(
+          "caption",
+          t("captionTooLong", { max: INTERACTIVE_LIMITS.bodyMaxLength }),
+        );
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+
+  return issues;
+}
+
+// ============================================================
 // Per-node
 // ============================================================
 
@@ -298,6 +568,11 @@ function validateNode(
   knownKeys: Set<string>,
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
+
+  // Meta hard limits first — shared with the every-save gate
+  // (validateInteractiveLimits) so activation-time and save-time
+  // can never disagree.
+  issues.push(...interactiveLimitIssues(node));
 
   switch (node.node_type) {
     case "start": {
@@ -395,22 +670,6 @@ function validateNode(
           message: t("audioNoCaption"),
         });
       }
-      // Caption cap mirrors Meta's interactive body cap; documented as a
-      // hard limit in the WhatsApp Cloud API media-message reference.
-      // Audio is excluded — it has no caption at all (handled above).
-      if (
-        cfg.media_type !== "audio" &&
-        cfg.caption &&
-        cfg.caption.length > INTERACTIVE_LIMITS.bodyMaxLength
-      ) {
-        issues.push({
-          severity: "error",
-          scope: "node",
-          node_key: node.node_key,
-          field: "caption",
-          message: t("captionTooLong", { max: INTERACTIVE_LIMITS.bodyMaxLength }),
-        });
-      }
       if (!cfg.next_node_key) {
         issues.push({
           severity: "error",
@@ -459,15 +718,6 @@ function validateNode(
           message: t("sendButtonsNeedsButton"),
         });
       }
-      if (btns.length > INTERACTIVE_LIMITS.maxButtons) {
-        issues.push({
-          severity: "error",
-          scope: "node",
-          node_key: node.node_key,
-          field: "buttons",
-          message: t("tooManyButtons", { max: INTERACTIVE_LIMITS.maxButtons }),
-        });
-      }
       const seenIds = new Set<string>();
       btns.forEach((b, i) => {
         const field = `buttons.${i}`;
@@ -497,17 +747,6 @@ function validateNode(
             node_key: node.node_key,
             field: `${field}.title`,
             message: t("buttonNeedsTitle", { n: i + 1 }),
-          });
-        } else if (b.title.length > INTERACTIVE_LIMITS.buttonTitleMaxLength) {
-          issues.push({
-            severity: "error",
-            scope: "node",
-            node_key: node.node_key,
-            field: `${field}.title`,
-            message: t("buttonTitleTooLong", {
-              n: i + 1,
-              max: INTERACTIVE_LIMITS.buttonTitleMaxLength,
-            }),
           });
         }
 
@@ -578,15 +817,6 @@ function validateNode(
           message: t("sendListNeedsRow"),
         });
       }
-      if (totalRows > INTERACTIVE_LIMITS.maxListRowsTotal) {
-        issues.push({
-          severity: "error",
-          scope: "node",
-          node_key: node.node_key,
-          field: "sections",
-          message: t("tooManyRows", { max: INTERACTIVE_LIMITS.maxListRowsTotal }),
-        });
-      }
       const seenIds = new Set<string>();
       sections.forEach((section, si) => {
         const rows = section.rows ?? [];
@@ -618,35 +848,6 @@ function validateNode(
               node_key: node.node_key,
               field: `${field}.title`,
               message: t("rowNeedsTitle", { n: ri + 1 }),
-            });
-          } else if (
-            row.title.length > INTERACTIVE_LIMITS.listRowTitleMaxLength
-          ) {
-            issues.push({
-              severity: "error",
-              scope: "node",
-              node_key: node.node_key,
-              field: `${field}.title`,
-              message: t("rowTitleTooLong", {
-                n: ri + 1,
-                max: INTERACTIVE_LIMITS.listRowTitleMaxLength,
-              }),
-            });
-          }
-          if (
-            row.description &&
-            row.description.length >
-              INTERACTIVE_LIMITS.listRowDescriptionMaxLength
-          ) {
-            issues.push({
-              severity: "error",
-              scope: "node",
-              node_key: node.node_key,
-              field: `${field}.description`,
-              message: t("rowDescriptionTooLong", {
-                n: ri + 1,
-                max: INTERACTIVE_LIMITS.listRowDescriptionMaxLength,
-              }),
             });
           }
           if (!row.next_node_key) {

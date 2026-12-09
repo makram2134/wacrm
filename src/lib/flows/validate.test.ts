@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   validateFlowForActivation,
+  validateInteractiveLimits,
   reachableFromEntry,
   findAutoAdvancingCycles,
   longestAutoAdvancingChain,
@@ -423,6 +424,217 @@ describe("validateFlowForActivation — nodes", () => {
     expect(
       issues.some((i) => i.message.includes("Unknown node type")),
     ).toBe(true);
+  });
+});
+
+describe("validateInteractiveLimits — Meta hard limits on save", () => {
+  const buttonsNode = (config: Record<string, unknown>) => ({
+    node_key: "b",
+    node_type: "send_buttons",
+    config: {
+      text: "Hi",
+      buttons: [{ reply_id: "x", title: "X", next_node_key: "h" }],
+      ...config,
+    },
+  });
+  const listNode = (config: Record<string, unknown>) => ({
+    node_key: "l",
+    node_type: "send_list",
+    config: {
+      text: "Pick",
+      button_label: "Pick",
+      sections: [
+        { rows: [{ reply_id: "x", title: "X", next_node_key: "h" }] },
+      ],
+      ...config,
+    },
+  });
+
+  it("rejects a 61-char footer on save, naming the field and the limit", () => {
+    const issues = validateInteractiveLimits([
+      buttonsNode({ footer_text: "x".repeat(61) }),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({
+      severity: "error",
+      node_key: "b",
+      field: "footer_text",
+    });
+    expect(issues[0].message).toMatch(/Footer text is 61 chars/);
+    expect(issues[0].message).toMatch(/1 over the WhatsApp limit of 60/);
+  });
+
+  it("rejects the exact 79-char Welcome Flow footer", () => {
+    const issues = validateInteractiveLimits([
+      buttonsNode({
+        footer_text:
+          "Baat krny ky lie Nichy *`Baat kryn`* py click kry Otherwise Reply Nhi mil skta ",
+      }),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0].field).toBe("footer_text");
+    expect(issues[0].message).toMatch(/79 chars/);
+    expect(issues[0].message).toMatch(/19 over the WhatsApp limit of 60/);
+  });
+
+  it("accepts a footer of exactly 60 chars", () => {
+    expect(
+      validateInteractiveLimits([
+        buttonsNode({ footer_text: "x".repeat(60) }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("rejects a header over 60 chars", () => {
+    const issues = validateInteractiveLimits([
+      buttonsNode({ header_text: "x".repeat(61) }),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ field: "header_text" });
+    expect(issues[0].message).toMatch(/Header text is 61 chars/);
+    expect(issues[0].message).toMatch(/limit of 60/);
+  });
+
+  it("rejects a body over 1024 chars", () => {
+    const issues = validateInteractiveLimits([
+      buttonsNode({ text: "x".repeat(1025) }),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ field: "text" });
+    expect(issues[0].message).toMatch(/1025 chars/);
+    expect(issues[0].message).toMatch(/limit of 1024/);
+  });
+
+  it("accepts a body of exactly 1024 chars", () => {
+    expect(
+      validateInteractiveLimits([buttonsNode({ text: "x".repeat(1024) })]),
+    ).toEqual([]);
+  });
+
+  it("rejects a button title over 20 chars", () => {
+    const issues = validateInteractiveLimits([
+      buttonsNode({
+        buttons: [{ reply_id: "x", title: "x".repeat(21), next_node_key: "h" }],
+      }),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ field: "buttons.0.title" });
+    expect(issues[0].message).toMatch(/over 20/);
+  });
+
+  it("rejects a list button label over 20 chars", () => {
+    const issues = validateInteractiveLimits([
+      listNode({ button_label: "x".repeat(21) }),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ field: "button_label" });
+    expect(issues[0].message).toMatch(/21 chars/);
+    expect(issues[0].message).toMatch(/limit of 20/);
+  });
+
+  it("rejects a list with more than 10 sections", () => {
+    const sections = Array.from({ length: 11 }, (_, i) => ({
+      title: `S${i}`,
+      rows: [{ reply_id: `r${i}`, title: "X", next_node_key: "h" }],
+    }));
+    const issues = validateInteractiveLimits([listNode({ sections })]);
+    expect(
+      issues.some(
+        (i) =>
+          i.field === "sections" && i.message.includes("at most 10 sections"),
+      ),
+    ).toBe(true);
+  });
+
+  it("rejects an image header on a list node", () => {
+    const issues = validateInteractiveLimits([
+      listNode({ header_image_url: "https://cdn.example/poster.jpg" }),
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ field: "header_image_url" });
+    expect(issues[0].message).toMatch(/image header/);
+  });
+
+  it("rejects an over-limit list footer and body too", () => {
+    const issues = validateInteractiveLimits([
+      listNode({ footer_text: "x".repeat(61), text: "x".repeat(1025) }),
+    ]);
+    expect(issues.map((i) => i.field).sort()).toEqual([
+      "footer_text",
+      "text",
+    ]);
+  });
+
+  it("rejects a media caption over 1024 chars", () => {
+    const issues = validateInteractiveLimits([
+      {
+        node_key: "m",
+        node_type: "send_media",
+        config: {
+          media_type: "image",
+          media_url: "https://cdn.example/x.png",
+          caption: "x".repeat(1025),
+        },
+      },
+    ]);
+    expect(issues).toHaveLength(1);
+    expect(issues[0]).toMatchObject({ field: "caption" });
+  });
+
+  it("accepts a valid buttons node and a valid list node", () => {
+    expect(
+      validateInteractiveLimits([
+        buttonsNode({ footer_text: "x".repeat(60) }),
+        listNode({ footer_text: "OK", button_label: "x".repeat(20) }),
+      ]),
+    ).toEqual([]);
+  });
+
+  it("surfaces the same footer error in activation validation (editor panel + activation block)", () => {
+    const nodes = [
+      { node_key: "s", node_type: "start", config: { next_node_key: "b" } },
+      {
+        node_key: "b",
+        node_type: "send_buttons",
+        config: {
+          text: "Hi",
+          footer_text: "x".repeat(61),
+          buttons: [{ reply_id: "x", title: "X", next_node_key: "h" }],
+        },
+      },
+      { node_key: "h", node_type: "handoff", config: {} },
+    ];
+    const issues = validateFlowForActivation(
+      { ...validFlow, entry_node_id: "s" },
+      nodes,
+    );
+    expect(
+      issues.some(
+        (i) =>
+          i.node_key === "b" &&
+          i.field === "footer_text" &&
+          i.message.includes("limit of 60"),
+      ),
+    ).toBe(true);
+  });
+
+  it("passes activation validation with a 60-char footer", () => {
+    const nodes = [
+      { node_key: "s", node_type: "start", config: { next_node_key: "b" } },
+      {
+        node_key: "b",
+        node_type: "send_buttons",
+        config: {
+          text: "Hi",
+          footer_text: "x".repeat(60),
+          buttons: [{ reply_id: "x", title: "X", next_node_key: "h" }],
+        },
+      },
+      { node_key: "h", node_type: "handoff", config: {} },
+    ];
+    expect(
+      validateFlowForActivation({ ...validFlow, entry_node_id: "s" }, nodes),
+    ).toEqual([]);
   });
 });
 

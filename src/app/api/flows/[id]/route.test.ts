@@ -130,6 +130,97 @@ describe('PUT /api/flows/[id]', () => {
     expect(h.rpc).toHaveBeenCalledTimes(1)
   })
 
+  it('rejects a 61-char footer on a DRAFT save, before touching nodes', async () => {
+    seed('draft')
+    const nodes = [
+      { node_key: 'start', node_type: 'start', config: { next_node_key: 'menu' } },
+      {
+        node_key: 'menu',
+        node_type: 'send_buttons',
+        config: {
+          text: 'Hi',
+          footer_text: 'x'.repeat(61),
+          buttons: [{ reply_id: 'a', title: 'A', next_node_key: 'bye' }],
+        },
+      },
+      { node_key: 'bye', node_type: 'end', config: {} },
+    ]
+    const res = await put({ nodes })
+    expect(res.status).toBe(422)
+    const json = await res.json()
+    expect(json.error).toMatch(/Footer text is 61 chars/)
+    expect(json.error).toMatch(/1 over the WhatsApp limit of 60/)
+    expect(json.issues[0]).toMatchObject({
+      node_key: 'menu',
+      field: 'footer_text',
+    })
+    expect(h.rpc).not.toHaveBeenCalled()
+  })
+
+  it('rejects the exact 79-char Welcome Flow footer on save', async () => {
+    seed('draft')
+    const nodes = [
+      { node_key: 'start', node_type: 'start', config: { next_node_key: 'menu' } },
+      {
+        node_key: 'menu',
+        node_type: 'send_buttons',
+        config: {
+          text: 'Hi',
+          footer_text:
+            'Baat krny ky lie Nichy *`Baat kryn`* py click kry Otherwise Reply Nhi mil skta ',
+          buttons: [{ reply_id: 'a', title: 'A', next_node_key: 'bye' }],
+        },
+      },
+      { node_key: 'bye', node_type: 'end', config: {} },
+    ]
+    const res = await put({ nodes })
+    expect(res.status).toBe(422)
+    const json = await res.json()
+    expect(json.error).toMatch(/79 chars/)
+    expect(json.error).toMatch(/19 over the WhatsApp limit of 60/)
+    expect(h.rpc).not.toHaveBeenCalled()
+  })
+
+  it('accepts a 60-char footer on a draft save', async () => {
+    seed('draft')
+    const nodes = [
+      { node_key: 'start', node_type: 'start', config: { next_node_key: 'menu' } },
+      {
+        node_key: 'menu',
+        node_type: 'send_buttons',
+        config: {
+          text: 'Hi',
+          footer_text: 'x'.repeat(60),
+          buttons: [{ reply_id: 'a', title: 'A', next_node_key: 'bye' }],
+        },
+      },
+      { node_key: 'bye', node_type: 'end', config: {} },
+    ]
+    const res = await put({ nodes })
+    expect(res.status).toBe(200)
+    expect(h.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects an over-limit footer on a LIVE flow save too', async () => {
+    seed('active')
+    const nodes = [
+      { node_key: 'start', node_type: 'start', config: { next_node_key: 'menu' } },
+      {
+        node_key: 'menu',
+        node_type: 'send_buttons',
+        config: {
+          text: 'Hi',
+          footer_text: 'x'.repeat(61),
+          buttons: [{ reply_id: 'a', title: 'A', next_node_key: 'bye' }],
+        },
+      },
+      { node_key: 'bye', node_type: 'end', config: {} },
+    ]
+    const res = await put({ nodes })
+    expect(res.status).toBe(422)
+    expect(h.rpc).not.toHaveBeenCalled()
+  })
+
   it.each([99999999, 0, -1, '24'])('rejects on_timeout_hours %s before saving', async (hours) => {
     seed('draft')
     const res = await put({ fallback_policy: { on_timeout_hours: hours } })
