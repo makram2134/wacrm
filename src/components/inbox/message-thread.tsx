@@ -2271,15 +2271,21 @@ export function MessageThread({
                         )}
                       {/* Deal description + privacy blur (AI automation
                           batch, Feature 1): same anchor as the banner —
-                          this message is the payment-proof image for an
-                          open order. The panel generates the copy-ready
-                          group post and offers the blurred download. */}
-                      {proofOrder && msg.content_type === "image" && (
-                        <DealDescriptionPanel
-                          conversationId={conversation.id}
-                          message={msg}
-                        />
-                      )}
+                          this message is a payment-proof image. It shows
+                          both for an open order (proofOrder) AND for a
+                          payment screenshot with no order yet
+                          (unclaimedProof) — the Summarize button must be
+                          reachable on the payment screenshot itself, not
+                          only after the order is confirmed. The panel
+                          generates the copy-ready group post and offers
+                          the blurred download. */}
+                      {(proofOrder || unclaimedProof) &&
+                        msg.content_type === "image" && (
+                          <DealDescriptionPanel
+                            conversationId={conversation.id}
+                            message={msg}
+                          />
+                        )}
                       </Fragment>
                     );
                   })}

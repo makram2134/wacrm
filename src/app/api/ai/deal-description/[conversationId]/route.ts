@@ -11,6 +11,7 @@ import { logAiUsage } from '@/lib/ai/usage'
 import { supabaseAdmin } from '@/lib/ai/admin-client'
 import { AiError } from '@/lib/ai/types'
 import { getT } from '@/lib/i18n/translate'
+import { getBusinessPhone } from '@/lib/marketing/chat-links'
 import {
   buildPriceListPromptSection,
   FALLBACK_PRICES,
@@ -25,20 +26,25 @@ type Params = { params: Promise<{ conversationId: string }> }
 /**
  * POST /api/ai/deal-description/[conversationId]  (agent+)
  *
- * Returns: { description, valid, problems, contactPhone, saved } —
+ * Returns: { description, valid, problems, businessPhone, saved } —
  * a copy-ready promo for the deal just finalized in this
  * conversation, for the agent to paste into WhatsApp groups.
  *
  * Mirrors the summary route (same rate-limit buckets, same
- * config/context/usage handling). Differences: the contact's phone
- * number is loaded (it goes on the last line of the description),
- * prices come from the verified store list only, and the generated
- * text is validated (`validateDealDescription`) before it is shown
- * as copy-ready — an unverified price or a missing contact line
- * comes back as `problems` instead of a silent bad post. The
- * description is saved to `deal_descriptions` when that table
- * exists (fail-open: a missing table means "not saved", never an
- * error). Read-only for the customer: nothing is ever sent.
+ * config/context/usage handling). Differences: the BUSINESS WhatsApp
+ * number is resolved from whatsapp_config via Meta (see
+ * getBusinessPhone — never hardcoded, never the customer's number)
+ * and goes on the last line of the description, the title is styled
+ * with a fancy alphabet from the style pack, prices come from the
+ * verified store list only, and the generated text is validated
+ * (`validateDealDescription`) before it is shown as copy-ready — an
+ * unverified price or a missing contact line comes back as
+ * `problems` instead of a silent bad post. When the business number
+ * cannot be resolved the description falls back to an "inbox to
+ * order" footer instead of failing. The description is saved to
+ * `deal_descriptions` when that table exists (fail-open: a missing
+ * table means "not saved", never an error). Read-only for the
+ * customer: nothing is ever sent.
  */
 export async function POST(request: Request, { params }: Params) {
   try {
@@ -85,16 +91,14 @@ export async function POST(request: Request, { params }: Params) {
       return NextResponse.json({ error: t('common.conversationNotFound') }, { status: 404 })
     }
 
-    let contactPhone: string | null = null
-    if (conversation.contact_id) {
-      const { data: contact } = await supabase
-        .from('contacts')
-        .select('phone')
-        .eq('id', conversation.contact_id)
-        .maybeSingle()
-      contactPhone =
-        (contact as { phone?: string | null } | null)?.phone ?? null
-    }
+    // Business number for the footer — resolved from whatsapp_config
+    // via Meta (the account's own WhatsApp Business display number),
+    // never hardcoded and never the customer's number. Best-effort:
+    // when it cannot be resolved the prompt falls back to an
+    // "inbox to order" footer instead of failing the request.
+    const businessPhone = await getBusinessPhone(supabase, accountId).catch(
+      () => null,
+    )
 
     const config = await loadAiConfig(supabase, accountId).catch((err) => {
       // Decrypt failure — surface distinctly from "not configured".
@@ -133,7 +137,7 @@ export async function POST(request: Request, { params }: Params) {
     const { description, usage } = await generateDealDescription({
       config,
       messages,
-      contactPhone,
+      businessPhone,
       priceListSection,
     })
     if (!description) {
@@ -197,7 +201,7 @@ export async function POST(request: Request, { params }: Params) {
       description,
       valid,
       problems,
-      contactPhone,
+      businessPhone,
       saved,
     })
   } catch (err) {

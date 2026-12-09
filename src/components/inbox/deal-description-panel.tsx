@@ -137,36 +137,41 @@ export function DealDescriptionPanel({
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={generate}
-            disabled={state === "loading"}
-            className="flex items-center gap-1.5 text-xs font-medium text-[#008069] hover:underline disabled:opacity-60"
-          >
-            {state === "loading" ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="h-3.5 w-3.5" />
+        <div className="flex flex-col gap-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={generate}
+              disabled={state === "loading"}
+              className="flex items-center gap-1.5 text-xs font-medium text-[#008069] hover:underline disabled:opacity-60"
+            >
+              {state === "loading" ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="h-3.5 w-3.5" />
+              )}
+              {state === "loading"
+                ? t("dealDescriptionGenerating")
+                : t("dealDescriptionSummarize")}
+            </button>
+            {state === "error" && (
+              <span className="text-[11px] text-red-500">
+                {t("dealDescriptionFailed")}
+              </span>
             )}
-            {state === "loading"
-              ? t("dealDescriptionGenerating")
-              : t("dealDescriptionSummarize")}
-          </button>
-          {state === "error" && (
-            <span className="text-[11px] text-red-500">
-              {t("dealDescriptionFailed")}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={downloadBlurred}
-            disabled={blurring}
-            className="ml-auto flex items-center gap-1 rounded-md border border-[#E9EDEF] px-2 py-1 text-xs font-medium text-[#667781] hover:bg-[#F5F6F6] disabled:opacity-60"
-          >
-            {blurring && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            {t("blurDownload")}
-          </button>
+            <button
+              type="button"
+              onClick={downloadBlurred}
+              disabled={blurring}
+              className="ml-auto flex items-center gap-1 rounded-md border border-[#E9EDEF] px-2 py-1 text-xs font-medium text-[#667781] hover:bg-[#F5F6F6] disabled:opacity-60"
+            >
+              {blurring && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {t("blurDownload")}
+            </button>
+          </div>
+          <p className="text-[11px] text-[#667781]">
+            {t("dealDescriptionBusinessFooterHint")}
+          </p>
         </div>
       )}
     </div>

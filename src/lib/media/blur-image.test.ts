@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  blurAndVerify,
+  blurOutcomeToast,
   downloadBlurredPaymentScreenshot,
   mergeBoxes,
   normalizeBoxes,
@@ -20,7 +22,7 @@ function paymentMessage(): Message {
 }
 
 describe('downloadBlurredPaymentScreenshot — orchestration', () => {
-  it('downloads nothing when locate finds no number', async () => {
+  it('downloads nothing when locate finds no number and no name', async () => {
     const outcome = await downloadBlurredPaymentScreenshot(
       paymentMessage(),
       {
@@ -28,6 +30,7 @@ describe('downloadBlurredPaymentScreenshot — orchestration', () => {
         locate: async () => ({
           boxes: [],
           numbers: [],
+          names: [],
           minConfidence: null,
           noneFound: true,
         }),
@@ -61,6 +64,199 @@ describe('downloadBlurredPaymentScreenshot — orchestration', () => {
       media_url: undefined,
     });
     expect(outcome.status).toBe('failed');
+  });
+
+  // The dynamic `import('./filename')` on the save path is slow to
+  // transform under a loaded worker (~3s alone); the timeout below
+  // covers it without weakening the assertions.
+  it('downloads the blurred bytes when numbers and a sender name are located and verified', async () => {
+    const saved: Blob[] = [];
+    const seenNames: string[][] = [];
+    const blurredBoxes: { x_min: number; y_min: number; x_max: number; y_max: number }[][] = [];
+    const outcome = await downloadBlurredPaymentScreenshot(
+      paymentMessage(),
+      {
+        loadBlob: async () => new Blob(['bytes'], { type: 'image/jpeg' }),
+        locate: async () => ({
+          boxes: [
+            { x_min: 100, y_min: 200, x_max: 400, y_max: 260 },
+            { x_min: 100, y_min: 400, x_max: 400, y_max: 460 },
+          ],
+          numbers: ['03123456789'],
+          names: ['NAIMAT ULLAH'],
+          minConfidence: 0.85,
+          noneFound: false,
+        }),
+        // The canvas blur needs a browser; the stub stands in for it
+        // so the orchestration (locate → blur → verify → save) is
+        // exercised in node.
+        blur: async (blob, boxes) => {
+          blurredBoxes.push(boxes);
+          return blob;
+        },
+        verify: async (_blob, blurredNames) => {
+          seenNames.push(blurredNames ?? []);
+          return { verified: true, numbersFound: [], namesFound: [] };
+        },
+        saveBlob: (blob) => {
+          saved.push(blob);
+        },
+      },
+    );
+    expect(outcome).toEqual({
+      status: 'downloaded',
+      numbersBlurred: 1,
+      namesBlurred: 1,
+    });
+    expect(saved).toHaveLength(1);
+    // Both the number box and the sender-name box reach the blur step.
+    expect(blurredBoxes).toEqual([
+      [
+        { x_min: 100, y_min: 200, x_max: 400, y_max: 260 },
+        { x_min: 100, y_min: 400, x_max: 400, y_max: 460 },
+      ],
+    ]);
+    // The located sender name is handed to verify, so the re-read
+    // can tell a still-readable blurred name from the visible
+    // recipient name.
+    expect(seenNames).toEqual([['NAIMAT ULLAH']]);
+  }, 15000);
+
+  it('downloads nothing when a sender name is still readable after blur', async () => {
+    const outcome = await downloadBlurredPaymentScreenshot(
+      paymentMessage(),
+      {
+        loadBlob: async () => new Blob(['bytes'], { type: 'image/jpeg' }),
+        locate: async () => ({
+          boxes: [
+            { x_min: 100, y_min: 400, x_max: 400, y_max: 460 },
+          ],
+          numbers: [],
+          names: ['NAIMAT ULLAH'],
+          minConfidence: 0.9,
+          noneFound: false,
+        }),
+        blur: async (blob) => blob,
+        verify: async () => ({
+          verified: false,
+          numbersFound: [],
+          namesFound: ['NAIMAT ULLAH'],
+        }),
+        saveBlob: () => {
+          throw new Error('must not save');
+        },
+      },
+    );
+    expect(outcome).toEqual({
+      status: 'not_verified',
+      numbersFound: [],
+      namesFound: ['NAIMAT ULLAH'],
+    });
+  });
+
+  it('downloads with the number-only toast when no name was located', async () => {
+    const outcome = await downloadBlurredPaymentScreenshot(
+      paymentMessage(),
+      {
+        loadBlob: async () => new Blob(['bytes'], { type: 'image/jpeg' }),
+        locate: async () => ({
+          boxes: [
+            { x_min: 100, y_min: 200, x_max: 400, y_max: 260 },
+          ],
+          numbers: ['03123456789'],
+          names: [],
+          minConfidence: 0.9,
+          noneFound: false,
+        }),
+        blur: async (blob) => blob,
+        verify: async () => ({
+          verified: true,
+          numbersFound: [],
+          namesFound: [],
+        }),
+        saveBlob: () => {},
+      },
+    );
+    expect(outcome).toEqual({
+      status: 'downloaded',
+      numbersBlurred: 1,
+      namesBlurred: 0,
+    });
+    expect(blurOutcomeToast(outcome)).toEqual({
+      kind: 'success',
+      key: 'blurDownloaded',
+    });
+  }, 15000);
+});
+
+describe('blurOutcomeToast', () => {
+  it('uses the name toast when a sender name was blurred', () => {
+    expect(
+      blurOutcomeToast({
+        status: 'downloaded',
+        numbersBlurred: 1,
+        namesBlurred: 1,
+      }),
+    ).toEqual({ kind: 'success', key: 'blurDownloadedWithName' });
+  });
+
+  it('uses the number-only toast when no name was blurred', () => {
+    expect(
+      blurOutcomeToast({
+        status: 'downloaded',
+        numbersBlurred: 1,
+        namesBlurred: 0,
+      }),
+    ).toEqual({ kind: 'success', key: 'blurDownloaded' });
+  });
+
+  it('maps not_verified to the blurNotVerified key', () => {
+    expect(
+      blurOutcomeToast({
+        status: 'not_verified',
+        numbersFound: [],
+        namesFound: ['NAIMAT ULLAH'],
+      }),
+    ).toEqual({ kind: 'error', key: 'blurNotVerified' });
+  });
+});
+
+describe('blurAndVerify', () => {
+  it('passes the blurred names through to verify', async () => {
+    const verify = vi.fn().mockResolvedValue({
+      verified: true,
+      numbersFound: [],
+      namesFound: [],
+    });
+    const result = await blurAndVerify(
+      new Blob(['bytes'], { type: 'image/jpeg' }),
+      [{ x_min: 100, y_min: 400, x_max: 400, y_max: 460 }],
+      verify,
+      ['NAIMAT ULLAH'],
+      async (blob) => blob,
+    );
+    expect(result.ok).toBe(true);
+    expect(verify).toHaveBeenCalledWith(expect.any(Blob), ['NAIMAT ULLAH']);
+  });
+
+  it('reports not_verified with the names found when verify fails', async () => {
+    const result = await blurAndVerify(
+      new Blob(['bytes'], { type: 'image/jpeg' }),
+      [{ x_min: 100, y_min: 400, x_max: 400, y_max: 460 }],
+      async () => ({
+        verified: false,
+        numbersFound: [],
+        namesFound: ['NAIMAT ULLAH'],
+      }),
+      ['NAIMAT ULLAH'],
+      async (blob) => blob,
+    );
+    expect(result).toEqual({
+      ok: false,
+      reason: 'not_verified',
+      numbersFound: [],
+      namesFound: ['NAIMAT ULLAH'],
+    });
   });
 });
 

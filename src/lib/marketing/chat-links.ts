@@ -62,6 +62,54 @@ export function buildEmbedSnippet(businessPhone: string): string {
 type PhoneInfoFn = typeof verifyPhoneNumber
 
 /**
+ * Resolve the account's WhatsApp business display name via Meta
+ * (`verified_name` on the phone-number lookup — the name the
+ * business shows as on WhatsApp). Returns null when WhatsApp is not
+ * connected, the token cannot be decrypted, or Meta does not return
+ * a name — never a guessed or hardcoded name. `verifyFn` is
+ * injectable for tests. Used by the payment-screenshot name blur:
+ * the recipient/business name stays visible on the downloaded
+ * receipt while the sender/customer name is blurred.
+ */
+export async function getBusinessName(
+  db: SupabaseClient,
+  accountId: string,
+  verifyFn: PhoneInfoFn = verifyPhoneNumber,
+): Promise<string | null> {
+  const { data: config, error } = await db
+    .from('whatsapp_config')
+    .select('phone_number_id, access_token, status')
+    .eq('account_id', accountId)
+    .maybeSingle()
+
+  if (error || !config || config.status !== 'connected') return null
+  const row = config as {
+    phone_number_id?: string | null
+    access_token?: string | null
+    status?: string | null
+  }
+  if (!row.phone_number_id || !row.access_token) return null
+
+  let accessToken: string
+  try {
+    accessToken = decrypt(row.access_token)
+  } catch {
+    return null
+  }
+
+  try {
+    const info = await verifyFn({
+      phoneNumberId: row.phone_number_id,
+      accessToken,
+    })
+    const name = info?.verified_name?.trim()
+    return name ? name : null
+  } catch {
+    return null
+  }
+}
+
+/**
  * Resolve the account's dialable business number via Meta.
  * Returns null when WhatsApp is not connected, the token cannot be
  * decrypted, or Meta does not return a display number — never a

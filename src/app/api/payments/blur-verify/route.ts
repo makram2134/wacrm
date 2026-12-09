@@ -9,18 +9,30 @@ import {
   canUseGeminiVision,
   MAX_PAYMENT_IMAGE_BYTES,
 } from '@/lib/payments/vision'
+import { isBusinessName, namesMatch } from '@/lib/payments/name-locate'
+import { getBusinessName } from '@/lib/marketing/chat-links'
 
 const t = getT('Api')
 
 /**
  * POST /api/payments/blur-verify  (agent+)
  *
- * Body: { imageBase64, mimeType } — the blurred image bytes, as
- * produced by the browser. Re-reads them with payment vision and
- * reports whether any phone number is still readable:
+ * Body: { imageBase64, mimeType, blurredNames? } — the blurred
+ * image bytes, as produced by the browser. Re-reads them with
+ * payment vision and reports whether any phone number or sender
+ * name is still readable:
  *
- *   { verified: true, numbersFound: [] }        — safe to share
- *   { verified: false, numbersFound: ["03…"] }  — do NOT share
+ *   { verified: true, numbersFound: [], namesFound: [] }  — safe to share
+ *   { verified: false, numbersFound: ["03…"], namesFound: ["…"] } — do NOT share
+ *
+ * `blurredNames` is the list of names the caller blurred (from the
+ * locate step). When it is supplied, a name the re-read finds only
+ * fails verification when it matches one of the blurred names —
+ * the recipient/business name stays visible on purpose, so
+ * "any readable name" would false-fail on it. When it is absent
+ * (the manual region path, which never ran locate), any readable
+ * name fails unless it matches the account's business name
+ * (`verified_name` from the WhatsApp profile, never hardcoded).
  *
  * The honest bar for the privacy blur: a download only happens
  * when this endpoint says `verified`. A vision failure is reported
@@ -42,6 +54,7 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => ({}))) as {
       imageBase64?: unknown
       mimeType?: unknown
+      blurredNames?: unknown
     }
     const imageBase64 =
       typeof body.imageBase64 === 'string' ? body.imageBase64 : ''
@@ -49,6 +62,11 @@ export async function POST(request: Request) {
       typeof body.mimeType === 'string' && body.mimeType
         ? body.mimeType
         : 'image/jpeg'
+    const blurredNames = Array.isArray(body.blurredNames)
+      ? body.blurredNames.filter(
+          (n): n is string => typeof n === 'string' && n.trim() !== '',
+        )
+      : []
     if (!imageBase64) {
       return NextResponse.json(
         { error: 'imageBase64 is required.' },
@@ -108,9 +126,28 @@ export async function POST(request: Request) {
     }
 
     const numbersFound = result.sender_number ? [result.sender_number] : []
+    // The business name stays visible on purpose, so a name the
+    // re-read finds is only a failure when it is one of the names
+    // that was blurred (auto path) or, without that list (manual
+    // path), any name other than the business name.
+    const businessName = await getBusinessName(supabase, accountId).catch(
+      () => null,
+    )
+    const namesFound: string[] = []
+    if (result.sender_name) {
+      const found = result.sender_name
+      if (blurredNames.length > 0) {
+        if (blurredNames.some((n) => namesMatch(found, n))) {
+          namesFound.push(found)
+        }
+      } else if (!isBusinessName(found, businessName)) {
+        namesFound.push(found)
+      }
+    }
     return NextResponse.json({
-      verified: numbersFound.length === 0,
+      verified: numbersFound.length === 0 && namesFound.length === 0,
       numbersFound,
+      namesFound,
     })
   } catch (err) {
     if (err instanceof AiError) {

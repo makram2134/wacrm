@@ -4,6 +4,7 @@ import { AiError, type AiConfig } from '@/lib/ai/types'
 const h = vi.hoisted(() => ({
   loadAiConfig: vi.fn(),
   analyzeFromBytes: vi.fn(),
+  getBusinessName: vi.fn(),
 }))
 
 vi.mock('next/server', () => ({
@@ -30,6 +31,9 @@ vi.mock('@/lib/auth/account', () => ({
 }))
 
 vi.mock('@/lib/ai/config', () => ({ loadAiConfig: h.loadAiConfig }))
+vi.mock('@/lib/marketing/chat-links', () => ({
+  getBusinessName: h.getBusinessName,
+}))
 vi.mock('@/lib/payments/vision', () => ({
   canUseGeminiVision: (config: AiConfig | null) =>
     config !== null &&
@@ -75,6 +79,7 @@ beforeEach(() => {
   __resetRateLimitForTests()
   vi.clearAllMocks()
   h.loadAiConfig.mockResolvedValue(geminiConfig())
+  h.getBusinessName.mockResolvedValue('AH Vision')
   h.analyzeFromBytes.mockResolvedValue({
     amount_rs: null,
     sender_number: null,
@@ -89,6 +94,85 @@ describe('POST /api/payments/blur-verify', () => {
     expect(res.status).toBe(200)
     expect(res.body.verified).toBe(true)
     expect(res.body.numbersFound).toEqual([])
+    expect(res.body.namesFound).toEqual([])
+  })
+
+  it('fails verification when a blurred sender name is still readable', async () => {
+    h.analyzeFromBytes.mockResolvedValue({
+      amount_rs: 150,
+      sender_number: null,
+      sender_name: 'NAIMAT ULLAH',
+      is_payment_screenshot: true,
+    })
+    const res = await post({
+      imageBase64: IMAGE,
+      mimeType: 'image/jpeg',
+      blurredNames: ['NAIMAT ULLAH'],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.verified).toBe(false)
+    expect(res.body.numbersFound).toEqual([])
+    expect(res.body.namesFound).toEqual(['NAIMAT ULLAH'])
+  })
+
+  it('fails verification when a blurred name is only half-readable', async () => {
+    h.analyzeFromBytes.mockResolvedValue({
+      amount_rs: 150,
+      sender_number: null,
+      sender_name: 'NAIMAT',
+      is_payment_screenshot: true,
+    })
+    const res = await post({
+      imageBase64: IMAGE,
+      mimeType: 'image/jpeg',
+      blurredNames: ['NAIMAT ULLAH'],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.verified).toBe(false)
+    expect(res.body.namesFound).toEqual(['NAIMAT'])
+  })
+
+  it('passes when the re-read only finds the visible recipient name', async () => {
+    h.analyzeFromBytes.mockResolvedValue({
+      amount_rs: 150,
+      sender_number: null,
+      sender_name: 'ALI HASNAIN',
+      is_payment_screenshot: true,
+    })
+    const res = await post({
+      imageBase64: IMAGE,
+      mimeType: 'image/jpeg',
+      blurredNames: ['NAIMAT ULLAH'],
+    })
+    expect(res.status).toBe(200)
+    expect(res.body.verified).toBe(true)
+    expect(res.body.namesFound).toEqual([])
+  })
+
+  it('passes when the re-read only finds the business name', async () => {
+    h.analyzeFromBytes.mockResolvedValue({
+      amount_rs: 150,
+      sender_number: null,
+      sender_name: 'AH Vision',
+      is_payment_screenshot: true,
+    })
+    const res = await post({ imageBase64: IMAGE, mimeType: 'image/jpeg' })
+    expect(res.status).toBe(200)
+    expect(res.body.verified).toBe(true)
+    expect(res.body.namesFound).toEqual([])
+  })
+
+  it('fails without a blurred-names list when any non-business name is readable', async () => {
+    h.analyzeFromBytes.mockResolvedValue({
+      amount_rs: 150,
+      sender_number: null,
+      sender_name: 'NAIMAT ULLAH',
+      is_payment_screenshot: true,
+    })
+    const res = await post({ imageBase64: IMAGE, mimeType: 'image/jpeg' })
+    expect(res.status).toBe(200)
+    expect(res.body.verified).toBe(false)
+    expect(res.body.namesFound).toEqual(['NAIMAT ULLAH'])
   })
 
   it('fails verification when a number is still readable', async () => {

@@ -4,6 +4,7 @@ import {
   buildChatLink,
   buildEmbedSnippet,
   digitsOnly,
+  getBusinessName,
   getBusinessPhone,
 } from './chat-links'
 
@@ -126,5 +127,56 @@ describe('getBusinessPhone', () => {
       status: 'connected',
     })
     await expect(getBusinessPhone(db, 'acct-1', verifyFn)).resolves.toBeNull()
+  })
+})
+
+describe('getBusinessName', () => {
+  it('returns the verified name from Meta when connected', async () => {
+    const verifyFn = vi.fn().mockResolvedValue({
+      verified_name: 'AH Vision',
+      display_phone_number: '+92 300 1234567',
+    })
+    const { encrypt } = await import('@/lib/whatsapp/encryption')
+    const db = stubDb({
+      phone_number_id: '12345',
+      access_token: encrypt('test-token'),
+      status: 'connected',
+    })
+    await expect(getBusinessName(db, 'acct-1', verifyFn)).resolves.toBe(
+      'AH Vision',
+    )
+    expect(verifyFn).toHaveBeenCalledWith({
+      phoneNumberId: '12345',
+      accessToken: 'test-token',
+    })
+  })
+
+  it('returns null when WhatsApp is not connected', async () => {
+    const verifyFn = vi.fn()
+    const db = stubDb({ status: 'disconnected' })
+    await expect(getBusinessName(db, 'acct-1', verifyFn)).resolves.toBeNull()
+    expect(verifyFn).not.toHaveBeenCalled()
+  })
+
+  it('returns null when Meta returns no verified name', async () => {
+    const verifyFn = vi.fn().mockResolvedValue({ verified_name: '' })
+    const { encrypt } = await import('@/lib/whatsapp/encryption')
+    const db = stubDb({
+      phone_number_id: '12345',
+      access_token: encrypt('test-token'),
+      status: 'connected',
+    })
+    await expect(getBusinessName(db, 'acct-1', verifyFn)).resolves.toBeNull()
+  })
+
+  it('returns null when Meta lookup fails — never guesses a name', async () => {
+    const verifyFn = vi.fn().mockRejectedValue(new Error('Meta 500'))
+    const { encrypt } = await import('@/lib/whatsapp/encryption')
+    const db = stubDb({
+      phone_number_id: '12345',
+      access_token: encrypt('test-token'),
+      status: 'connected',
+    })
+    await expect(getBusinessName(db, 'acct-1', verifyFn)).resolves.toBeNull()
   })
 })

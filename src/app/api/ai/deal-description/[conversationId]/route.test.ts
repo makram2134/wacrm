@@ -7,6 +7,7 @@ const h = vi.hoisted(() => ({
   generateDealDescription: vi.fn(),
   logAiUsage: vi.fn(),
   getStorePrices: vi.fn(),
+  getBusinessPhone: vi.fn(),
   /** Row the conversation lookup resolves to (null = not found). */
   conversationRow: { id: 'conv-1', contact_id: 'contact-1' } as {
     id: string
@@ -14,7 +15,8 @@ const h = vi.hoisted(() => ({
   } | null,
   /** Error the conversation lookup resolves with. */
   conversationError: null as { message: string } | null,
-  contactPhone: '03123456789' as string | null,
+  /** Business WhatsApp number the footer resolves to (null = unresolvable). */
+  businessPhone: '03123456789' as string | null,
 }))
 
 vi.mock('next/server', () => ({
@@ -46,21 +48,6 @@ vi.mock('@/lib/auth/account', () => ({
             }),
           }
         }
-        if (table === 'contacts') {
-          return {
-            select: () => ({
-              eq: () => ({
-                maybeSingle: () =>
-                  Promise.resolve({
-                    data: h.contactPhone
-                      ? { phone: h.contactPhone }
-                      : null,
-                    error: null,
-                  }),
-              }),
-            }),
-          }
-        }
         // deal_descriptions history insert — fail-open path.
         return {
           insert: () => Promise.resolve({ error: null }),
@@ -76,6 +63,9 @@ vi.mock('@/lib/auth/account', () => ({
 }))
 
 vi.mock('@/lib/ai/config', () => ({ loadAiConfig: h.loadAiConfig }))
+vi.mock('@/lib/marketing/chat-links', () => ({
+  getBusinessPhone: h.getBusinessPhone,
+}))
 vi.mock('@/lib/ai/context', () => ({
   buildConversationContext: h.buildConversationContext,
 }))
@@ -149,7 +139,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   h.conversationRow = { id: 'conv-1', contact_id: 'contact-1' }
   h.conversationError = null
-  h.contactPhone = '03123456789'
+  h.businessPhone = '03123456789'
+  h.getBusinessPhone.mockResolvedValue('03123456789')
   h.loadAiConfig.mockResolvedValue(aiConfig())
   h.buildConversationContext.mockResolvedValue(MESSAGES)
   h.generateDealDescription.mockResolvedValue({
@@ -162,13 +153,14 @@ beforeEach(() => {
 })
 
 describe('POST /api/ai/deal-description/[conversationId]', () => {
-  it('returns a valid copy-ready description with the contact number', async () => {
+  it('returns a valid copy-ready description with the business number', async () => {
     const res = await post('conv-1', { messageId: 'msg-1' })
     expect(res.status).toBe(200)
     expect(res.body.description).toBe(DESCRIPTION)
     expect(res.body.valid).toBe(true)
     expect(res.body.problems).toEqual([])
-    expect(res.body.contactPhone).toBe('03123456789')
+    expect(res.body.businessPhone).toBe('03123456789')
+    expect(res.body.contactPhone).toBeUndefined()
     expect(res.body.saved).toBe(true)
     expect(h.generateDealDescription).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -176,8 +168,19 @@ describe('POST /api/ai/deal-description/[conversationId]', () => {
           model: 'gemini-3.5-flash-lite',
         }),
         messages: MESSAGES,
-        contactPhone: '03123456789',
+        businessPhone: '03123456789',
       }),
+    )
+  })
+
+  it('still returns the description when the business number cannot be resolved', async () => {
+    h.getBusinessPhone.mockResolvedValue(null)
+    const res = await post('conv-1', { messageId: 'msg-1' })
+    expect(res.status).toBe(200)
+    expect(res.body.description).toBe(DESCRIPTION)
+    expect(res.body.businessPhone).toBeNull()
+    expect(h.generateDealDescription).toHaveBeenCalledWith(
+      expect.objectContaining({ businessPhone: null }),
     )
   })
 

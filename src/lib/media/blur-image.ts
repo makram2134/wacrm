@@ -7,14 +7,17 @@
  * the browser with a plain `<canvas>` — no new server dependency.
  *
  * Flow: `downloadBlurredPaymentScreenshot` asks the server to locate
- * the phone numbers on the image (`POST /api/payments/blur-locate`),
- * blurs those regions, then re-reads the blurred bytes
- * (`POST /api/payments/blur-verify`). The download only happens when
- * the re-read finds no readable number — the honest bar: never hand
- * the user a file claimed "blurred" when a number is still readable.
- * When locate finds nothing (or verification fails), nothing is
- * downloaded and the caller is told to use manual region selection
- * in the image viewer instead.
+ * the phone numbers AND the sender/customer person name on the image
+ * (`POST /api/payments/blur-locate`), blurs those regions, then
+ * re-reads the blurred bytes (`POST /api/payments/blur-verify`). The
+ * download only happens when the re-read finds no readable number
+ * and no readable sender name — the honest bar: never hand the user
+ * a file claimed "blurred" when a number or a name is still
+ * readable. The recipient/business name is never blurred: it stays
+ * visible as proof the payment reached the business. When locate
+ * finds nothing (or verification fails), nothing is downloaded and
+ * the caller is told to use manual region selection in the image
+ * viewer instead.
  *
  * The pure geometry helpers (`normalizeBoxes`, `mergeBoxes`) are
  * exported for tests; the canvas work needs a browser and is not
@@ -185,7 +188,9 @@ export async function blurImageBlob(
 export interface BlurLocateResult {
   boxes: NormalizedBox[];
   numbers: string[];
-  /** Lowest confidence among the located numbers, or null. */
+  /** Sender/customer person names whose boxes are in `boxes`. */
+  names: string[];
+  /** Lowest confidence among the located numbers and names, or null. */
   minConfidence: number | null;
   noneFound: boolean;
 }
@@ -194,13 +199,22 @@ export interface BlurLocateResult {
 export interface BlurVerifyResult {
   verified: boolean;
   numbersFound: string[];
+  namesFound: string[];
 }
 
 export type BlurDownloadOutcome =
-  | { status: 'downloaded'; numbersBlurred: number }
+  | {
+      status: 'downloaded';
+      numbersBlurred: number;
+      namesBlurred: number;
+    }
   | { status: 'no_number_found' }
   | { status: 'locate_failed' }
-  | { status: 'not_verified'; numbersFound: string[] }
+  | {
+      status: 'not_verified';
+      numbersFound: string[];
+      namesFound: string[];
+    }
   | { status: 'failed'; error: string };
 
 async function locateBoxes(messageId: string): Promise<BlurLocateResult> {
@@ -212,6 +226,7 @@ async function locateBoxes(messageId: string): Promise<BlurLocateResult> {
   const json = (await res.json().catch(() => ({}))) as {
     boxes?: NormalizedBox[];
     numbers?: string[];
+    names?: string[];
     minConfidence?: number | null;
     noneFound?: boolean;
     error?: string;
@@ -222,12 +237,16 @@ async function locateBoxes(messageId: string): Promise<BlurLocateResult> {
   return {
     boxes: json.boxes ?? [],
     numbers: json.numbers ?? [],
+    names: json.names ?? [],
     minConfidence: json.minConfidence ?? null,
     noneFound: json.noneFound ?? false,
   };
 }
 
-async function verifyBlurredImage(blob: Blob): Promise<BlurVerifyResult> {
+async function verifyBlurredImage(
+  blob: Blob,
+  blurredNames: string[] = [],
+): Promise<BlurVerifyResult> {
   const base64 = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
@@ -240,11 +259,16 @@ async function verifyBlurredImage(blob: Blob): Promise<BlurVerifyResult> {
   const res = await fetch('/api/payments/blur-verify', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ imageBase64: base64, mimeType: 'image/jpeg' }),
+    body: JSON.stringify({
+      imageBase64: base64,
+      mimeType: 'image/jpeg',
+      blurredNames,
+    }),
   });
   const json = (await res.json().catch(() => ({}))) as {
     verified?: boolean;
     numbersFound?: string[];
+    namesFound?: string[];
     error?: string;
   };
   if (!res.ok) {
@@ -253,36 +277,58 @@ async function verifyBlurredImage(blob: Blob): Promise<BlurVerifyResult> {
   return {
     verified: json.verified === true,
     numbersFound: json.numbersFound ?? [],
+    namesFound: json.namesFound ?? [],
   };
 }
 
 /**
  * Blur `boxes` on `blob` and re-read the result. The shared core of
  * both download paths (auto-located and manual regions): the file
- * only counts as blurred when the re-read finds no readable number.
+ * only counts as blurred when the re-read finds no readable number
+ * and no readable sender name. `blurredNames` is the list of names
+ * that were blurred (auto path); the verify route uses it to tell a
+ * still-readable blurred name apart from the recipient name, which
+ * stays visible on purpose. `blurFn` is injectable for tests — the
+ * canvas blur itself needs a browser.
  */
 export async function blurAndVerify(
   blob: Blob,
   boxes: NormalizedBox[],
-  verify: (blob: Blob) => Promise<BlurVerifyResult> = verifyBlurredImage,
+  verify: (
+    blob: Blob,
+    blurredNames?: string[],
+  ) => Promise<BlurVerifyResult> = verifyBlurredImage,
+  blurredNames: string[] = [],
+  blurFn: (blob: Blob, boxes: NormalizedBox[]) => Promise<Blob> = blurImageBlob,
 ): Promise<
   | { ok: true; blob: Blob }
-  | { ok: false; reason: 'not_verified'; numbersFound: string[] }
+  | {
+      ok: false;
+      reason: 'not_verified';
+      numbersFound: string[];
+      namesFound: string[];
+    }
   | { ok: false; reason: 'failed'; error: string }
 > {
   try {
-    const blurred = await blurImageBlob(blob, boxes);
+    const blurred = await blurFn(blob, boxes);
     let check: BlurVerifyResult;
     try {
-      check = await verify(blurred);
+      check = await verify(blurred, blurredNames);
     } catch {
-      return { ok: false, reason: 'not_verified', numbersFound: [] };
+      return {
+        ok: false,
+        reason: 'not_verified',
+        numbersFound: [],
+        namesFound: [],
+      };
     }
     if (!check.verified) {
       return {
         ok: false,
         reason: 'not_verified',
         numbersFound: check.numbersFound,
+        namesFound: check.namesFound,
       };
     }
     return { ok: true, blob: blurred };
@@ -315,7 +361,13 @@ export function blurOutcomeToast(outcome: BlurDownloadOutcome): {
 } {
   switch (outcome.status) {
     case 'downloaded':
-      return { kind: 'success', key: 'blurDownloaded' };
+      return {
+        kind: 'success',
+        key:
+          outcome.namesBlurred > 0
+            ? 'blurDownloadedWithName'
+            : 'blurDownloaded',
+      };
     case 'no_number_found':
       return { kind: 'error', key: 'blurNoNumberFound' };
     case 'locate_failed':
@@ -328,17 +380,18 @@ export function blurOutcomeToast(outcome: BlurDownloadOutcome): {
 }
 
 /**
- * Download a payment screenshot with the customer's number blurred.
- * Browser-only (uses the blob cache + canvas). Returns an outcome —
- * never throws for the expected cases, so the caller can toast the
- * right message:
+ * Download a payment screenshot with the customer's number and
+ * sender name blurred. Browser-only (uses the blob cache + canvas).
+ * Returns an outcome — never throws for the expected cases, so the
+ * caller can toast the right message:
  *
  * - `downloaded` — boxes found, blurred, re-read clean, file saved.
- * - `no_number_found` — locate found no number: nothing downloaded;
- *   the caller should point at manual region selection.
+ * - `no_number_found` — locate found no number and no name: nothing
+ *   downloaded; the caller should point at manual region selection.
  * - `locate_failed` — the locate call errored: nothing downloaded.
  * - `not_verified` — the blurred image still shows a readable
- *   number: nothing downloaded; manual selection is the fallback.
+ *   number or sender name: nothing downloaded; manual selection is
+ *   the fallback.
  * - `failed` — the bytes themselves could not be fetched/encoded.
  */
 export async function downloadBlurredPaymentScreenshot(
@@ -346,7 +399,11 @@ export async function downloadBlurredPaymentScreenshot(
   deps: {
     loadBlob?: (url: string) => Promise<Blob>;
     locate?: (messageId: string) => Promise<BlurLocateResult>;
-    verify?: (blob: Blob) => Promise<BlurVerifyResult>;
+    verify?: (
+      blob: Blob,
+      blurredNames?: string[],
+    ) => Promise<BlurVerifyResult>;
+    blur?: (blob: Blob, boxes: NormalizedBox[]) => Promise<Blob>;
     saveBlob?: (blob: Blob, filename: string) => void;
   } = {},
 ): Promise<BlurDownloadOutcome> {
@@ -373,12 +430,15 @@ export async function downloadBlurredPaymentScreenshot(
       blob,
       located.boxes,
       deps.verify,
+      located.names,
+      deps.blur,
     );
     if (!blurredResult.ok) {
       if (blurredResult.reason === 'not_verified') {
         return {
           status: 'not_verified',
           numbersFound: blurredResult.numbersFound,
+          namesFound: blurredResult.namesFound,
         };
       }
       return { status: 'failed', error: blurredResult.error };
@@ -396,7 +456,11 @@ export async function downloadBlurredPaymentScreenshot(
         '-blurred$1',
       ),
     );
-    return { status: 'downloaded', numbersBlurred: located.numbers.length };
+    return {
+      status: 'downloaded',
+      numbersBlurred: located.numbers.length,
+      namesBlurred: located.names.length,
+    };
   } catch (err) {
     return {
       status: 'failed',
