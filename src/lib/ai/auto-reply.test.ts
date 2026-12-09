@@ -8,12 +8,16 @@ const h = vi.hoisted(() => ({
   retrieveKnowledge: vi.fn(),
   generateReply: vi.fn(),
   engineSendText: vi.fn(),
+  engineSendMedia: vi.fn(),
   loadAccountMetaCredentials: vi.fn(),
   sendTypingIndicator: vi.fn(),
   isSupportConversation: vi.fn(),
   latestInboundMessage: vi.fn(),
   transcribeVoiceNote: vi.fn(),
   getStorePrices: vi.fn(),
+  loadChatVoiceMode: vi.fn(),
+  resolveVoiceForReply: vi.fn(),
+  synthesizeVoiceWithFallback: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
@@ -36,6 +40,9 @@ const h = vi.hoisted(() => ({
     memory: null as Record<string, unknown> | null,
     pastOrders: [] as Record<string, unknown>[],
     savedMemory: null as Record<string, unknown> | null,
+    // Voice-reply mode for the conversation under test (default
+    // 'automatic', mirroring the real loader's default).
+    voiceMode: 'automatic' as string,
   },
 }))
 
@@ -63,7 +70,24 @@ vi.mock('./knowledge', () => ({ retrieveKnowledge: h.retrieveKnowledge }))
 vi.mock('./generate', () => ({ generateReply: h.generateReply }))
 vi.mock('@/lib/flows/meta-send', () => ({
   engineSendText: h.engineSendText,
+  engineSendMedia: h.engineSendMedia,
   loadAccountMetaCredentials: h.loadAccountMetaCredentials,
+}))
+// Voice-reply mode + TTS synthesis (2026-12-09 outage repro): the
+// mode loader and the voice resolver are mocked with the real
+// decision matrix (see `decideVoiceReply` in `./voice-mode`), and
+// the synthesis helper is a mock so a test can make it THROW — the
+// production failure the outage exposed. Default synthesis result
+// is `{ ok: false }` (TTS unavailable), i.e. today's text fallback.
+vi.mock('./voice-mode', () => ({
+  loadChatVoiceMode: h.loadChatVoiceMode,
+  resolveVoiceForReply: h.resolveVoiceForReply,
+}))
+vi.mock('@/lib/experience/tts', () => ({
+  resolveTtsVoice: () => 'Fenrir',
+  synthesizeVoiceWithFallback: h.synthesizeVoiceWithFallback,
+  TTS_AI_UNAVAILABLE_CODE: 'tts_ai_unavailable',
+  TTS_AI_UNAVAILABLE_MESSAGE: 'The AI key is not available.',
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
   sendTypingIndicator: h.sendTypingIndicator,
@@ -221,6 +245,42 @@ beforeEach(() => {
   h.state.memory = null
   h.state.pastOrders = []
   h.state.savedMemory = null
+  h.state.voiceMode = 'automatic'
+  h.loadChatVoiceMode.mockImplementation(async () => h.state.voiceMode)
+  // Mirrors the real `decideVoiceReply` matrix (see `./voice-mode`).
+  h.resolveVoiceForReply.mockImplementation(
+    async (
+      _db: unknown,
+      _accountId: string,
+      _conversationId: string,
+      args: { mode: string; inboundIsVoice: boolean },
+    ) => {
+      switch (args.mode) {
+        case 'text_only':
+          return { sendVoice: false, voiceName: null }
+        case 'voice_only':
+          return { sendVoice: true, voiceName: 'Fenrir' }
+        case 'male':
+          return { sendVoice: true, voiceName: 'Fenrir' }
+        case 'female':
+        case 'random':
+          return { sendVoice: true, voiceName: 'Aoede' }
+        case 'automatic':
+        default:
+          return args.inboundIsVoice
+            ? { sendVoice: true, voiceName: 'Fenrir' }
+            : { sendVoice: false, voiceName: null }
+      }
+    },
+  )
+  // Default: synthesis unavailable → the text fallback path, i.e.
+  // today's behaviour for the voice-note tests.
+  h.synthesizeVoiceWithFallback.mockResolvedValue({
+    ok: false,
+    code: 'tts_ai_unavailable',
+    message: 'The AI key is not available.',
+  })
+  h.engineSendMedia.mockResolvedValue({ whatsapp_message_id: 'm-voice' })
   h.loadAiConfig.mockResolvedValue(aiConfig())
   h.buildConversationContext.mockResolvedValue([{ role: 'user', content: 'hi' }])
   h.retrieveKnowledge.mockResolvedValue([])
@@ -1007,5 +1067,113 @@ describe('dispatchInboundToAiReply — 24h memory + deal memory (Parts 1 + 5)', 
     expect(systemPromptOfFirstCall()).not.toContain(
       'Conversation memory (last 24h)',
     )
+  })
+})
+
+describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)', () => {
+  // Outage evidence (live DB, 2026-12-09): the Ali chat's voice mode
+  // was 'female' (always voice, Aoede) from 09:38 PKT; the model ran
+  // for four inbounds (12:29:46 75 tok, 12:33:41 4 tok, 12:33:51
+  // 81 tok, 13:10:02 4 tok) but NO reply went out; at 13:19:23 the
+  // mode was switched to 'text_only' and text replies resumed at
+  // once (13:19:56, 13:20:42). The failure therefore sat inside the
+  // voice block — the one step text_only skips. The voice block's
+  // contract is "synthesis failure falls back to text, except in
+  // voice_only mode", but it only held for `{ ok: false }` results:
+  // a THROWING synthesis (e.g. the chat-media storage upload's
+  // fetch throwing — `resolveTtsSynthesis` wraps its Gemini fetch
+  // but NOT `storage.uploadOgg`, and neither
+  // `synthesizeVoiceWithFallback` nor the dispatcher catches it)
+  // escaped to the outer catch and the reply vanished with only a
+  // generic 'dispatch failed' line. These tests pin the contract
+  // for the throwing case too.
+  it('female mode + throwing TTS synthesis still sends the text reply', async () => {
+    h.state.voiceMode = 'female'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockRejectedValue(
+      new Error('chat-media upload failed: fetch failed'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    // The reply goes out as text — the synthesis throw must never
+    // cost the customer their reply in a non-voice_only mode.
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+    expect(err).toHaveBeenCalledWith(
+      expect.stringContaining('voice synthesis threw'),
+      expect.any(Error),
+    )
+    err.mockRestore()
+  })
+
+  it('female mode + ok:false synthesis still sends the text reply', async () => {
+    h.state.voiceMode = 'female'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: false,
+      code: 'tts_provider_error',
+      message: 'Gemini TTS failed (HTTP 429).',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('female mode + working TTS sends the voice note, not text', async () => {
+    h.state.voiceMode = 'female'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: true,
+      audioUrl: 'https://example.supabase.co/chat-media/tts-voice.ogg',
+      storagePath: 'acct/tts-voice.ogg',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        kind: 'audio',
+        caption: 'Hello!',
+      }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('voice_only mode + throwing TTS synthesis keeps the reply unsent', async () => {
+    h.state.voiceMode = 'voice_only'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockRejectedValue(
+      new Error('chat-media upload failed: fetch failed'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    err.mockRestore()
+  })
+
+  it('a newer-inbound drop is logged, never silent', async () => {
+    h.state.latestInbound = [{ message_id: 'wamid.inbound-2' }]
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('newer inbound'),
+      expect.objectContaining({ conversationId: 'conv-1' }),
+    )
+    warn.mockRestore()
+  })
+
+  it('a refused counter bump is logged, never silent', async () => {
+    h.state.claim = false
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('bump_ai_reply_count'),
+      expect.objectContaining({ conversationId: 'conv-1' }),
+    )
+    warn.mockRestore()
   })
 })

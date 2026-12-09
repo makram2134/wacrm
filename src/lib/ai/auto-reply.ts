@@ -615,6 +615,16 @@ export async function dispatchInboundToAiReply(
       inboundMessageId &&
       (await hasNewerInbound(db, conversationId, inboundMessageId))
     ) {
+      // A newer inbound arrived while the reply was being generated —
+      // the newer run owns the reply. Logged, never silent: without
+      // this line a burst of customer messages looks exactly like
+      // "the bot stopped replying" (2026-12-09 outage: this fired
+      // for the 12:33:24 "btao yar" run, whose model call finished
+      // after the 12:33:37 message had already landed).
+      console.warn(
+        '[ai auto-reply] skipping send — a newer inbound arrived while the reply was being generated; leaving it to the newer run.',
+        { conversationId, inboundMessageId },
+      )
       return
     }
 
@@ -645,6 +655,14 @@ export async function dispatchInboundToAiReply(
         bumpErr,
       )
     } else if (bumped !== true) {
+      // The guard refused the send (bot paused or thread taken over
+      // between the eligibility check and the send). Logged, never
+      // silent: without this line a refused bump looks exactly like
+      // "the bot stopped replying" after a successful model call.
+      console.warn(
+        '[ai auto-reply] bump_ai_reply_count refused the send (bot paused or thread taken over between check and send); reply not sent.',
+        { conversationId },
+      )
       return
     }
 
@@ -705,16 +723,36 @@ export async function dispatchInboundToAiReply(
     )
     let sentAsVoice = false
     if (decision.sendVoice && decision.voiceName && !voiceFallback) {
-      const audio = await synthesizeAiVoiceReply({
-        db,
-        accountId,
-        config,
-        poolKeys,
-        settings: voiceSettings,
-        voiceName: decision.voiceName,
-        text: replyText,
-      })
-      if (audio.ok) {
+      // A THROWING synthesis falls back to text exactly like an
+      // `{ ok: false }` synthesis does. Before this catch, a throw
+      // (e.g. the chat-media storage upload's fetch throwing —
+      // `resolveTtsSynthesis` wraps its Gemini fetch but NOT
+      // `storage.uploadOgg`, and neither
+      // `synthesizeVoiceWithFallback` nor this dispatcher caught it)
+      // escaped to the outer catch and the reply vanished after a
+      // successful model call — the 2026-12-09 outage, where voice
+      // replies stopped while the chat's mode was female and resumed
+      // the moment the mode went text_only. Only voice_only keeps
+      // the reply unsent.
+      let audio: TtsSynthesisResult | null = null
+      try {
+        audio = await synthesizeAiVoiceReply({
+          db,
+          accountId,
+          config,
+          poolKeys,
+          settings: voiceSettings,
+          voiceName: decision.voiceName,
+          text: replyText,
+        })
+      } catch (synthErr) {
+        console.error(
+          '[ai auto-reply] voice synthesis threw (falling back to text):',
+          synthErr,
+        )
+        if (voiceMode === 'voice_only') return
+      }
+      if (audio?.ok) {
         try {
           await engineSendMedia({
             accountId,
@@ -732,7 +770,7 @@ export async function dispatchInboundToAiReply(
         } catch (sendErr) {
           console.error('[ai auto-reply] voice-note send failed:', sendErr)
         }
-      } else {
+      } else if (audio) {
         console.error(
           '[ai auto-reply] voice synthesis failed:',
           audio.code,
