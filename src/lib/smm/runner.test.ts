@@ -261,4 +261,44 @@ describe('runSmmStatusChecks', () => {
       expect.objectContaining({ text: SMM_PROGRESS_UPDATE_TEXT }),
     )
   })
+
+  it('picks up a manually created entry exactly like an auto-queued one', async () => {
+    // The shape POST /api/smm/manual-orders inserts for the user's
+    // case: link sent before payment, panel order placed by hand
+    // (panel Order ID 1785119), status `placed`. The runner only
+    // reads placed/pending/in_progress/processing rows with a panel
+    // Order ID (listActiveManualOrders), so a manual row is
+    // indistinguishable from an auto-queued one once saved.
+    SENDER.mockClear()
+    const manualRow = makeRow({
+      id: 'manual-manual-add',
+      order_id: 'order-manual',
+      service_link: 'https://vt.tiktok.com/ZSG1WXQKD/',
+      service_type: 'tiktok_video',
+      service_name: 'Cheapest TikTok 1000 View',
+      status: 'placed',
+      panel_order_id: '1785119',
+    })
+    const db = makeDb([manualRow])
+    const summary = await runSmmStatusChecks(
+      db,
+      SENDER,
+      () => clientFor('In progress'),
+      NOW,
+    )
+    expect(summary.checked).toBe(1)
+    expect(summary.sent).toBe(1)
+    expect(SENDER).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: expect.stringContaining('In Progress hai'),
+      }),
+    )
+    const updates = (db as unknown as { _updates: Array<{ id: string; patch: { status: string } }> })._updates
+    expect(updates[0].id).toBe('manual-manual-add')
+    expect(updates[0].patch.status).toBe('in_progress')
+    const checks = (db as unknown as { _checks: Array<{ manual_order_id: string; panel_order_id: string }> })._checks
+    expect(checks[0].manual_order_id).toBe('manual-manual-add')
+    expect(checks[0].panel_order_id).toBe('1785119')
+  })
 })
