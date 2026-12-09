@@ -13,7 +13,7 @@ describe('matchServices', () => {
     )
     expect(matches.length).toBeGreaterThan(0)
     expect(matches[0].entry.name).toBe('TikTok 1000 Likes')
-    expect(matches[0].entry.prices).toEqual([150])
+    expect(matches[0].entry.prices).toEqual([950])
   })
 
   it('matches scale words (1k) and ranks the exact service first', () => {

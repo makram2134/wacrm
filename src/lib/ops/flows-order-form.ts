@@ -127,7 +127,7 @@ function truncate(value: string, max: number): string {
   return value.length <= max ? value : `${value.slice(0, max - 1)}…`;
 }
 
-/** "Rs 150" / "Rs 459 / Rs 589 / Rs 659" — from the verified list. */
+/** "Rs 950" / "Rs 459 / Rs 589 / Rs 659" — from the verified list. */
 export function formatServicePrice(entry: StorePriceEntry): string {
   return `Rs ${entry.prices.join(' / Rs ')}`;
 }

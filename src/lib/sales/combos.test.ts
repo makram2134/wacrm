@@ -40,6 +40,21 @@ describe('relatedCombos', () => {
     }
   })
 
+  it('never suggests another tier of the same service as a combo', () => {
+    // 2026-12-09: the Lifetime Guarantee tier of TikTok 1000 Likes must
+    // not be offered as an add-on to TikTok 1000 Likes itself — it is
+    // the same service, not a related one.
+    const combos = relatedCombos(entry('TikTok 1000 Likes'), FALLBACK_PRICES)
+    expect(combos.map((c) => c.entry.name)).not.toContain(
+      'TikTok 1000 Likes (Lifetime Guarantee)',
+    )
+    const flipped = relatedCombos(
+      entry('TikTok 1000 Likes (Lifetime Guarantee)'),
+      FALLBACK_PRICES,
+    )
+    expect(flipped.map((c) => c.entry.name)).not.toContain('TikTok 1000 Likes')
+  })
+
   it('returns [] when nothing is related', () => {
     const lonely = { category: 'Netflix', name: 'Netflix Premium', prices: [999] }
     expect(relatedCombos(lonely, [lonely])).toEqual([])

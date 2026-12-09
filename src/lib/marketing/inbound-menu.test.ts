@@ -125,7 +125,7 @@ describe('handleMarketingMenu — menu rows', () => {
     })
     expect(await handleMarketingMenu(deps)).toEqual({ consumed: true })
     expect(sent).toHaveLength(1)
-    expect(sent[0].args.text).toContain('TikTok 1000 Likes — Rs 150')
+    expect(sent[0].args.text).toContain('TikTok 1000 Likes — Rs 950')
     expect(sent[0].args.text).toContain('pricing.html')
   })
 
@@ -251,7 +251,7 @@ describe('handleMarketingMenu — catalog search (last, confident only)', () => 
     })
     expect(await handleMarketingMenu(deps)).toEqual({ consumed: true })
     expect(sent).toHaveLength(1)
-    expect(sent[0].args.text).toContain('TikTok 1000 Likes — Rs 150')
+    expect(sent[0].args.text).toContain('TikTok 1000 Likes — Rs 950')
     expect(sent[0].args.text).toContain("Order karne ke liye 'order' likhein")
   })
 

@@ -35,11 +35,43 @@ export const STORE_PRICES_TTL_MS = 60 * 60 * 1000
  * FALLBACK prices — verified by the owner on 2026-12-08 against the
  * live seed file. Used ONLY when the live fetch fails; keep this in
  * sync with the store when a price changes. Never invent a price here.
+ *
+ * 2026-12-09 additions (Worker B, outage investigation): the live
+ * seed URL now 404s (the store was replaced by a single uploaded
+ * HTML file), so this fallback IS the effective price list until the
+ * store publishes a price feed again. Three rows added, verified
+ * against the live store file itself
+ * (https://ah-vision-store.vercel.app/, fetched 2026-12-09, service
+ * array `S`: `t` = title, `g` = lifetime guarantee, `pr` = PKR/1k).
+ *
+ * 2026-12-09 ~13:42 PKT correction (user's own words, supersedes
+ * the Worker B reading of that store file): TikTok 1000 Likes ARE
+ * Rs 950 — the Rs 150 in the store file got there by mistake. So
+ * BOTH the plain 'TikTok 1000 Likes' row and the
+ * 'TikTok 1000 Likes (Lifetime Guarantee)' row are Rs 950. The
+ * AI's 12:29 PKT quote — "Guarantee wale 1,000 Likes Rs 950" — was
+ * CORRECT, and so was its Rs 142,500 for 150k likes (150 x 950).
+ * 'USA Real 1k Likes (Lifetime Guarantee)' stays Rs 950 as its own
+ * separate service — do NOT collapse the tiers; USA Real and plain
+ * TikTok 1000 Likes are different services that happen to share a
+ * price. 'TikTok 1000 Views' stays Rs 50.
+ *
+ * Going-forward only: the Dental Clinic receipt (Rs 150 for TikTok
+ * 1000 Likes, 2026-12-08) is a REAL historical transaction — the
+ * customer actually paid Rs 150 then — and is untouched by this
+ * change. Nothing here rewrites history; it corrects the price the
+ * AI quotes from now on.
  */
 export const FALLBACK_PRICES: StorePriceEntry[] = [
   { category: 'TikTok', name: 'TikTok 1000 Views', prices: [50] },
   { category: 'TikTok', name: 'TikTok 10000 Views', prices: [500] },
-  { category: 'TikTok', name: 'TikTok 1000 Likes', prices: [150] },
+  { category: 'TikTok', name: 'TikTok 1000 Likes', prices: [950] },
+  {
+    category: 'TikTok',
+    name: 'TikTok 1000 Likes (Lifetime Guarantee)',
+    prices: [950],
+  },
+  { category: 'TikTok', name: 'USA Real 1k Likes (Lifetime Guarantee)', prices: [950] },
   { category: 'TikTok', name: 'TikTok 1000 Followers', prices: [459, 589, 659] },
   { category: 'Instagram', name: 'Instagram 1000 Followers', prices: [919] },
   { category: 'Instagram', name: 'Instagram 1000 Likes', prices: [789] },
@@ -61,10 +93,41 @@ function cleanName(raw: string): string {
 }
 
 /**
+ * Label appended to a service name when its seed row carries
+ * `lifetimeWarranty: true` (see `parseStorePrices`). Kept as a
+ * constant so identity comparisons (e.g. combo suggestions) can strip
+ * it back off — a guarantee tier is the SAME service, not a related
+ * one to suggest alongside it.
+ */
+export const LIFETIME_GUARANTEE_LABEL = ' (Lifetime Guarantee)'
+
+/**
+ * Base service name without the guarantee-tier label. Two entries
+ * with the same base name are tiers of one service, not two
+ * services — e.g. 'TikTok 1000 Likes' and
+ * 'TikTok 1000 Likes (Lifetime Guarantee)'.
+ */
+export function baseServiceName(name: string): string {
+  return name.endsWith(LIFETIME_GUARANTEE_LABEL)
+    ? name.slice(0, -LIFETIME_GUARANTEE_LABEL.length)
+    : name
+}
+
+/**
  * Parse the seed-services.json shape into deduped entries. Entries
  * sharing a category + cleaned name collapse into one entry with all
  * their distinct prices (the store lists the same service at several
  * tiers). Malformed rows are skipped, never thrown on.
+ *
+ * Guarantee tiers stay separate: a row with `lifetimeWarranty: true`
+ * gets ` (Lifetime Guarantee)` appended to its name BEFORE merging,
+ * so the guarantee variant never collapses into the plain entry and
+ * the model can see which price belongs to the guarantee tier.
+ * (2026-12-09: the AI quoted Rs 950 for "Guarantee wale 1,000
+ * Likes". Worker B first called that an invention, but the user
+ * corrected it himself ~13:42 PKT the same day: TikTok 1000 Likes
+ * ARE Rs 950 — the Rs 150 in the store file was a mistake — so the
+ * quote was correct. The guarantee-tier price is Rs 950.)
  */
 export function parseStorePrices(data: unknown): StorePriceEntry[] {
   if (!data || typeof data !== 'object') return []
@@ -74,16 +137,24 @@ export function parseStorePrices(data: unknown): StorePriceEntry[] {
   const byKey = new Map<string, StorePriceEntry>()
   for (const row of services) {
     if (!row || typeof row !== 'object') continue
-    const { category, name, price } = row as {
+    const { category, name, price, lifetimeWarranty } = row as {
       category?: unknown
       name?: unknown
       price?: unknown
+      lifetimeWarranty?: unknown
     }
     if (typeof category !== 'string' || typeof name !== 'string') continue
     if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) continue
     const clean = cleanName(name)
     if (!clean) continue
-    const key = `${category.trim()}::${clean}`
+    // Keep the guarantee variant visibly distinct from the plain one.
+    // The label uses "Guarantee" (not "Guaranteed") so it matches the
+    // customer's own word ("guarantee wale") in lookupStorePrice.
+    const labelled =
+      lifetimeWarranty === true
+        ? `${clean}${LIFETIME_GUARANTEE_LABEL}`
+        : clean
+    const key = `${category.trim()}::${labelled}`
     const existing = byKey.get(key)
     if (existing) {
       if (!existing.prices.includes(price)) {
@@ -91,7 +162,7 @@ export function parseStorePrices(data: unknown): StorePriceEntry[] {
         existing.prices.sort((a, b) => a - b)
       }
     } else {
-      byKey.set(key, { category: category.trim(), name: clean, prices: [price] })
+      byKey.set(key, { category: category.trim(), name: labelled, prices: [price] })
     }
   }
   return [...byKey.values()]
@@ -136,7 +207,7 @@ export async function getStorePrices(
 
 /**
  * Compact one-line-per-category list, suitable for a system prompt.
- * Example: `TikTok: 1000 Views — Rs 50; 1000 Likes — Rs 150`.
+ * Example: `TikTok: 1000 Views — Rs 50; 1000 Likes — Rs 950`.
  */
 export function formatPriceList(entries: StorePriceEntry[]): string {
   const byCategory = new Map<string, StorePriceEntry[]>()

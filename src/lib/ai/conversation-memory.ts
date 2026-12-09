@@ -171,7 +171,7 @@ export function buildMemorySection(
 // Rule-based summary extraction (no LLM call)
 // ------------------------------------------------------------
 
-/** A price the customer or the bot wrote, e.g. "Rs 150" / "150 rs". */
+/** A price the customer or the bot wrote, e.g. "Rs 950" / "950 rs". */
 const PRICE_RE = /(?:rs\.?|pkr|rupees?)\s*([\d,]+)|([\d,]+)\s*(?:rs\.?|pkr|rupees?)/i
 /** A quantity tied to a service kind, e.g. "1000 likes". */
 const QUANTITY_RE = /\b(\d+)\s*(likes|followers|views|subscribers|members)\b/i

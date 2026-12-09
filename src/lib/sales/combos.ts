@@ -11,6 +11,7 @@
  * CapCut ↔ Canva. Returns [] when nothing is related.
  */
 import type { StorePriceEntry } from '../store-prices'
+import { baseServiceName } from '../store-prices'
 
 export interface RelatedCombo {
   entry: StorePriceEntry
@@ -46,7 +47,13 @@ export function relatedCombos(
   const scored: { entry: StorePriceEntry; score: number }[] = []
 
   for (const other of entries) {
-    if (other.name === entry.name && other.category === entry.category) {
+    // Same service, different tier (e.g. the plain TikTok 1000 Likes
+    // vs its Lifetime Guarantee variant) is not a "related service"
+    // to suggest alongside it — compare base names, not labels.
+    if (
+      baseServiceName(other.name) === baseServiceName(entry.name) &&
+      other.category === entry.category
+    ) {
       continue
     }
     const otherTokens = tokenize(other.name)

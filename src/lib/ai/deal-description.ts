@@ -36,7 +36,7 @@ export const DEAL_DESCRIPTION_SYSTEM_PROMPT =
   'Line 1: the title in a FANCY alphabet from the style pack below (pick Bold, Bold Script, Sans Bold, or Double-Struck — copy its characters EXACTLY from the pack, never invent look-alike letters), plus 1-2 emojis (e.g. "🔥 𝐓𝐢𝐤𝐓𝐨𝐤 1000 𝐋𝐢𝐤𝐞𝐬 — 𝐃𝐄𝐋𝐈𝐕𝐄𝐑𝐄𝐃 ✅"). Use a fancy alphabet ONLY for this title line — never for the body, prices, or phone numbers.\n' +
   'Line 2: one divider from the symbols pack (e.g. "━━ ✦ ━━━━━━━━").\n' +
   'Then 3-6 short lines with the complete deal details: service, quantity, price in Rs, and delivery/start time when stated. ' +
-  'Put the service name and the price in WhatsApp bold with *asterisks* (e.g. "*TikTok Likes*" and "*Rs 150*"), and use _underscores_ for italic emphasis where it helps. Start detail lines with a bullet from the symbols pack.\n' +
+  'Put the service name and the price in WhatsApp bold with *asterisks* (e.g. "*TikTok Likes*" and "*Rs 950*"), and use _underscores_ for italic emphasis where it helps. Start detail lines with a bullet from the symbols pack.\n' +
   'Last line: "📱 Order on WhatsApp: " followed by the business WhatsApp number given below — use ONLY that number; never invent or guess a number, and never put the customer\'s number here.\n' +
   'Rules: base everything ONLY on the conversation and the verified price list below. Never invent a service, a quantity, a price, or a delivery time. ' +
   'If the conversation does not state a price, write "Price: inbox for details" instead of a number. ' +

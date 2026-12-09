@@ -6,7 +6,7 @@ describe('validateBundleItems', () => {
   it('accepts items that match verified services and tiers', () => {
     const result = validateBundleItems(
       [
-        { service_name: 'TikTok 1000 Likes', quantity: 2, unit_price_rs: 150 },
+        { service_name: 'TikTok 1000 Likes', quantity: 2, unit_price_rs: 950 },
         { service_name: 'TikTok 1000 Followers', quantity: 1, unit_price_rs: 589 },
       ],
       FALLBACK_PRICES,
@@ -17,7 +17,7 @@ describe('validateBundleItems', () => {
       expect(result.items[0]).toEqual({
         service_name: 'TikTok 1000 Likes',
         quantity: 2,
-        unit_price_rs: 150,
+        unit_price_rs: 950,
       })
     }
   })
@@ -57,7 +57,7 @@ describe('validateBundleItems', () => {
 
   it('normalizes the service name to the verified spelling', () => {
     const result = validateBundleItems(
-      [{ service_name: '  tiktok 1000 likes ', quantity: 1, unit_price_rs: 150 }],
+      [{ service_name: '  tiktok 1000 likes ', quantity: 1, unit_price_rs: 950 }],
       FALLBACK_PRICES,
     )
     expect(result.ok).toBe(true)

@@ -17,9 +17,9 @@ describe('detectVoiceOrder', () => {
     expect(result.isOrder).toBe(true)
     expect(result.reason).toBe('matched')
     expect(result.items[0].service_name).toBe('TikTok 1000 Likes')
-    // Verified price only — Rs 150, never invented.
-    expect(result.items[0].unit_price_rs).toBe(150)
-    expect(result.items[0].total_rs).toBe(150)
+    // Verified price only — Rs 950, never invented.
+    expect(result.items[0].unit_price_rs).toBe(950)
+    expect(result.items[0].total_rs).toBe(950)
     expect(result.items[0].quantity).toBe(1)
   })
 

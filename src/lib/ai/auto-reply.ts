@@ -409,7 +409,7 @@ export async function dispatchInboundToAiReply(
     //   - knowledge: best-effort excerpts for this question.
     //   - priceEntries: verified store prices only — the model must
     //     never invent a price (it once quoted TikTok Likes 1K at PKR
-    //     120; the real price is Rs 150). The same list drives the
+    //     120; the real price is Rs 950). The same list drives the
     //     combo suggestions below.
     //   - salesRaw: discounts, bundles, objections, FAQs, combos
     //     from the account's own sales data. Combos are derived for

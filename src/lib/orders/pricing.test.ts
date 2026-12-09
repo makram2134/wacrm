@@ -11,7 +11,7 @@ describe('findVerifiedService', () => {
   it('matches a service name case-insensitively', () => {
     const entry = findVerifiedService(FALLBACK_PRICES, 'tiktok 1000 likes')
     expect(entry?.name).toBe('TikTok 1000 Likes')
-    expect(entry?.prices).toEqual([150])
+    expect(entry?.prices).toEqual([950])
   })
 
   it('returns null for an unknown service', () => {
@@ -37,9 +37,9 @@ describe('resolveOrderPricing', () => {
     ).toEqual({
       serviceName: 'TikTok 1000 Likes',
       serviceCategory: 'TikTok',
-      unitPriceRs: 150,
+      unitPriceRs: 950,
       quantity: 2,
-      totalRs: 300,
+      totalRs: 1900,
     })
   })
 
@@ -104,12 +104,12 @@ describe('resolveDiscountedPricing', () => {
       { service_name: 'TikTok 1000 Likes', quantity: 2 },
       { promo: { type: 'percent', value: 10 }, loyaltyPct: 5 },
     )
-    // 300 -> 270 (promo) -> 256.5 (loyalty)
+    // 1900 -> 1710 (promo) -> 1624.5 (loyalty)
     expect(resolved).toMatchObject({
       serviceName: 'TikTok 1000 Likes',
-      totalRs: 300,
-      discountRs: 43.5,
-      totalAfterDiscountRs: 256.5,
+      totalRs: 1900,
+      discountRs: 275.5,
+      totalAfterDiscountRs: 1624.5,
     })
     if (!('error' in resolved)) {
       expect(resolved.discountReason).toContain('Promo')

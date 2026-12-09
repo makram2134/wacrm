@@ -19,8 +19,8 @@ function makeOrder(overrides: Partial<Order> = {}): Order {
     service_name: 'TikTok 1000 Likes',
     service_category: 'TikTok',
     quantity: 1,
-    unit_price_rs: 150,
-    total_rs: 150,
+    unit_price_rs: 950,
+    total_rs: 950,
     status: 'order_placed',
     discount_rs: 0,
     discount_reason: null,
@@ -149,8 +149,8 @@ describe('handleOrderConfirmIntent', () => {
       service_name: 'TikTok 1000 Likes',
       service_category: 'TikTok',
       quantity: 1,
-      unit_price_rs: 150,
-      total_rs: 150,
+      unit_price_rs: 950,
+      total_rs: 950,
       status: 'order_placed',
     })
     expect(store.created).toHaveLength(1)
@@ -162,7 +162,7 @@ describe('handleOrderConfirmIntent', () => {
       ...base,
       text: 'bhej do, 2 pcs',
     })
-    expect(order).toMatchObject({ quantity: 2, total_rs: 300 })
+    expect(order).toMatchObject({ quantity: 2, total_rs: 1900 })
   })
 
   it('creates nothing when the text has no confirm intent', async () => {
@@ -233,8 +233,8 @@ describe('handleOrderConfirmIntent', () => {
     // The negotiated 10% is within the default 10% floor, so it is
     // persisted on the stored row; the unknown promo code is ignored.
     expect(store.created[0]).toMatchObject({
-      discount_rs: 15,
-      discount_reason: 'Negotiated 10%: -Rs 15',
+      discount_rs: 95,
+      discount_reason: 'Negotiated 10%: -Rs 95',
       promo_code: null,
     })
     expect(store.created[0]).not.toHaveProperty('negotiatedPct')
@@ -269,8 +269,8 @@ describe('handleOrderConfirmIntent', () => {
     })
     expect(order).not.toBeNull()
     expect(store.created[0]).toMatchObject({
-      discount_rs: 15,
-      discount_reason: 'Negotiated 10%: -Rs 15',
+      discount_rs: 95,
+      discount_reason: 'Negotiated 10%: -Rs 95',
       promo_code: null,
     })
   })
