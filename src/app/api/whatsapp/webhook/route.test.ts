@@ -742,6 +742,13 @@ describe('inbound webhook: after() awaits automations (#368)', () => {
 })
 
 describe('inbound webhook: owner push never gates the AI reply', () => {
+  it('pins the owner-push wait bound at 8 seconds (speed audit, Worker C)', () => {
+    // A hung Firebase call has no client-side timeout; the Promise.race
+    // in the webhook is the only bound. If this number moves, the
+    // hung-FCM test below must still pass with the new value.
+    expect(INBOUND_PUSH_WAIT_MS).toBe(8000)
+  })
+
   it('a hung FCM send is abandoned after INBOUND_PUSH_WAIT_MS and the AI reply still dispatches', async () => {
     // The push goes to the owner's phone; the customer's reply must
     // never wait on it. A send that never settles (hung Firebase

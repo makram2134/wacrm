@@ -1406,10 +1406,15 @@ export function MessageThread({
       setReplyTo(null);
 
       // Combined send (owner-composer Send-as-voice): the TTS route
-      // already delivered this media and returned its message id —
-      // confirm the optimistic bubble straight away. Posting to
-      // /api/whatsapp/send again would send the voice note TWICE.
-      if (payload.alreadySent?.messageId) {
+      // already delivered this media — confirm the optimistic bubble
+      // straight away. Posting to /api/whatsapp/send again would
+      // send the voice note TWICE. The gate is `alreadySent` being
+      // present, NOT `messageId` being non-empty: Worker C
+      // fire-and-forget can deliver with `messageId: null` (Meta
+      // got it, the row persist failed) — that is still delivered,
+      // and `confirmedSendUpdate` keeps the temp id with status
+      // 'sent' when there is no row id yet.
+      if (payload.alreadySent) {
         onUpdateMessage(
           tempId,
           confirmedSendUpdate({ message_id: payload.alreadySent.messageId }),

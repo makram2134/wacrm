@@ -201,6 +201,7 @@ vi.mock('@/lib/whatsapp/message-status-sync', () => ({
 interface CapturedWrites {
   message?: Record<string, unknown>;
   conversation?: Record<string, unknown>;
+  messageInsertAttempts?: number;
 }
 
 /**
@@ -212,7 +213,8 @@ interface CapturedWrites {
 function sendPathDb(
   templateRows: unknown[],
   captured: CapturedWrites,
-  contact: Record<string, unknown> = { id: 'ct-1', phone: '+15551234567' }
+  contact: Record<string, unknown> = { id: 'ct-1', phone: '+15551234567' },
+  opts: { failMessageInsert?: 'always' | 'once' } = {}
 ): SupabaseClient {
   const conversation = {
     id: 'cv-1',
@@ -223,6 +225,7 @@ function sendPathDb(
     phone_number_id: 'pn-1',
     access_token: 'token',
   };
+  let messageInsertAttempts = 0;
 
   return {
     from(table: string) {
@@ -230,7 +233,11 @@ function sendPathDb(
         select: () => builder,
         eq: () => builder,
         insert: (row: Record<string, unknown>) => {
-          if (table === 'messages') captured.message = row;
+          if (table === 'messages') {
+            captured.message = row;
+            messageInsertAttempts += 1;
+            captured.messageInsertAttempts = messageInsertAttempts;
+          }
           return builder;
         },
         update: (row: Record<string, unknown>) => {
@@ -244,6 +251,13 @@ function sendPathDb(
           }
           if (table === 'whatsapp_config') return { data: config, error: null };
           if (table === 'messages') {
+            if (
+              opts.failMessageInsert === 'always' ||
+              (opts.failMessageInsert === 'once' &&
+                messageInsertAttempts <= 1)
+            ) {
+              return { data: null, error: { message: 'db down' } };
+            }
             return { data: { id: 'msg-1' }, error: null };
           }
           return { data: null, error: null };
@@ -528,5 +542,123 @@ describe('sendMessageToConversation — statuses that beat the insert', () => {
       'acct-1',
       'wamid.text'
     );
+  });
+});
+
+// ============================================================
+// Speed audit (Worker C, 2026-12-09) — post-Meta fire-and-forget.
+//
+// Post-Meta bookkeeping (pending statuses, conversation preview,
+// flow pause, phone auto-correct) used to be awaited serially after
+// Meta delivered, and a failed `messages` insert threw a 500 for a
+// message the customer already received. Now only the insert stays
+// on the critical path, a failed insert returns success with
+// `persisted: false` + a background retry, and the bookkeeping runs
+// fire-and-forget. These tests pin that contract.
+// ============================================================
+
+const flushPostSend = async () => {
+  await new Promise((r) => setTimeout(r, 20));
+};
+
+describe('sendMessageToConversation — post-Meta fire-and-forget (speed audit)', () => {
+  it('never 500s when the messages insert fails after Meta delivered', async () => {
+    const errorSpy = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    try {
+      const captured: CapturedWrites = {};
+      const result = await sendMessageToConversation(
+        sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { failMessageInsert: 'always' }),
+        'acct-1',
+        { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+      );
+
+      // The customer already has the message: success, not a 500.
+      expect(result.whatsappMessageId).toBe('wamid.text');
+      expect(result.messageId).toBeNull();
+      expect(result.persisted).toBe(false);
+      // …but the loss is never silent: the wamid is logged so the row
+      // can be reconciled, and the background retry ran (2 attempts).
+      await flushPostSend();
+      expect(captured.messageInsertAttempts).toBe(2);
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('[send-message] message sent to Meta'),
+        expect.stringContaining('wamid.text'),
+        expect.anything()
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+
+  it('recovers the row on retry when only the first insert fails', async () => {
+    const errorSpy = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation(() => {});
+    try {
+      const captured: CapturedWrites = {};
+      const result = await sendMessageToConversation(
+        sendPathDb([], captured, { id: 'ct-1', phone: '+15551234567' }, { failMessageInsert: 'once' }),
+        'acct-1',
+        { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+      );
+
+      // The response already went out as persisted:false (the retry
+      // lands after the return) — but the row is eventually persisted.
+      expect(result.persisted).toBe(false);
+      expect(result.messageId).toBeNull();
+      await flushPostSend();
+      expect(captured.messageInsertAttempts).toBe(2);
+      expect(infoSpy).toHaveBeenCalledWith(
+        expect.stringContaining('late persist recovered on retry')
+      );
+    } finally {
+      errorSpy.mockRestore();
+      infoSpy.mockRestore();
+    }
+  });
+
+  it('returns before the post-Meta bookkeeping finishes, and the bookkeeping still runs', async () => {
+    // A pending-status lookup that never resolves until the test says
+    // so: the old code awaited it, so the send could not return first.
+    let resolvePending!: (v: never[]) => void;
+    const pendingGate = new Promise<never[]>((r) => {
+      resolvePending = r;
+    });
+    applyPendingMessageStatuses.mockImplementationOnce(() => pendingGate);
+
+    const captured: CapturedWrites = {};
+    const result = await sendMessageToConversation(
+      sendPathDb([], captured),
+      'acct-1',
+      { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+    );
+
+    expect(result.persisted).toBe(true);
+    expect(result.messageId).toBe('msg-1');
+    // The status sync was STARTED (called) but is still gated…
+    expect(applyPendingMessageStatuses).toHaveBeenCalledTimes(1);
+    // …and the conversation preview update was issued too.
+    await flushPostSend();
+    expect(captured.conversation?.last_message_text).toBe('hi');
+
+    // Release the gate: the fire-and-forget work settles on its own.
+    resolvePending([]);
+    await flushPostSend();
+  });
+
+  it('still returns the persisted row id on the happy path', async () => {
+    const result = await sendMessageToConversation(
+      sendPathDb([], {}),
+      'acct-1',
+      { conversationId: 'cv-1', messageType: 'text', contentText: 'hi' }
+    );
+    expect(result).toEqual({
+      messageId: 'msg-1',
+      whatsappMessageId: 'wamid.text',
+      persisted: true,
+    });
   });
 });

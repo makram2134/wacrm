@@ -143,6 +143,10 @@ export async function POST(request: Request) {
       {
         message_id: result.messageId,
         whatsapp_message_id: result.whatsappMessageId,
+        // False only when Meta delivered but the `messages` row could
+        // not be persisted (a background retry runs): the send still
+        // counts as delivered, so this stays a 201, not a 500.
+        persisted: result.persisted,
         conversation_id: resolved.conversationId,
         contact_id: resolved.contactId,
         contact_created: resolved.contactCreated,

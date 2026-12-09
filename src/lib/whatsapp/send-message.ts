@@ -93,10 +93,20 @@ export interface SendMessageParams {
 }
 
 export interface SendMessageResult {
-  /** Our `messages.id` (the persisted row). */
-  messageId: string;
+  /**
+   * Our `messages.id` (the persisted row).
+   *
+   * `null` when Meta already delivered the message but the row could
+   * not be persisted (see `persisted`): the send still counts as a
+   * success — the customer has the message — and the failure is
+   * logged with the `wamid` plus one background retry, never a 500.
+   * Callers must not treat a null id as a failed send.
+   */
+  messageId: string | null;
   /** Meta's `wamid` for the delivered message. */
   whatsappMessageId: string;
+  /** False only when the `messages` insert (plus its retry) failed. */
+  persisted: boolean;
 }
 
 /**
@@ -456,10 +466,6 @@ export async function sendMessageToConversation(
     console.log(
       `[send-message] Auto-corrected contact phone: ${sanitizedPhone} → ${workingPhone}`
     );
-    await db
-      .from('contacts')
-      .update({ phone: workingPhone })
-      .eq('id', contact.id);
   }
 
   // Persist the sent message. Field names MUST match the messages
@@ -483,75 +489,159 @@ export async function sendMessageToConversation(
           )
         : (contentText ?? null);
 
-  const { data: messageRecord, error: msgError } = await db
-    .from('messages')
-    .insert({
-      conversation_id: conversationId,
-      sender_type: 'agent',
-      sender_id: senderId ?? null,
-      content_type: messageType,
-      content_text: persistedText,
-      media_url:
-        messageType === 'template'
-          ? templateHeaderMediaUrl(templateRow, templateMessageParams)
-          : mediaUrl || null,
-      template_name: templateName || null,
-      interactive_payload:
-        messageType === 'interactive' ? interactivePayload : null,
-      message_id: waMessageId,
-      status: 'sent',
-      reply_to_message_id: replyToMessageId || null,
-    })
-    .select()
-    .single();
+  const messageRow = {
+    conversation_id: conversationId,
+    sender_type: 'agent',
+    sender_id: senderId ?? null,
+    content_type: messageType,
+    content_text: persistedText,
+    media_url:
+      messageType === 'template'
+        ? templateHeaderMediaUrl(templateRow, templateMessageParams)
+        : mediaUrl || null,
+    template_name: templateName || null,
+    interactive_payload:
+      messageType === 'interactive' ? interactivePayload : null,
+    message_id: waMessageId,
+    status: 'sent',
+    reply_to_message_id: replyToMessageId || null,
+  };
 
-  if (msgError) {
-    console.error('[send-message] error inserting sent message:', msgError);
-    throw new SendMessageError(
-      'db_error',
-      `Message sent to Meta but failed to save to DB: ${msgError.message}`,
-      500
+  // The insert is the one post-Meta step that stays on the critical
+  // path: the API contract returns the row id. Everything after it
+  // (below) is fire-and-forget.
+  //
+  // A failed insert used to throw a 500 AFTER Meta had already
+  // delivered the message — the owner saw "failed", retried, and the
+  // customer got the message twice, while the first delivery had no
+  // row at all. Now a failed insert returns success with
+  // `persisted: false` and `messageId: null`: the customer already
+  // has the message, so the send is not a failure. The failure is
+  // logged with the wamid (never silent) and retried once in the
+  // background, so the row is still eventually persisted when the
+  // outage is transient.
+  let messageRecord: { id: string } | null = null;
+  let persisted = true;
+  const insertOnce = async () => {
+    const { data, error } = await db
+      .from('messages')
+      .insert(messageRow)
+      .select()
+      .single();
+    if (error) throw error;
+    return data as { id: string };
+  };
+  try {
+    messageRecord = await insertOnce();
+  } catch (insertError) {
+    persisted = false;
+    console.error(
+      '[send-message] message sent to Meta but failed to save to DB:',
+      `wamid=${waMessageId} conversation=${conversationId}`,
+      insertError instanceof Error ? insertError.message : insertError
+    );
+    void insertOnce().then(
+      (retried) => {
+        console.info(
+          `[send-message] late persist recovered on retry: wamid=${waMessageId} message=${retried.id}`
+        );
+      },
+      (retryError) => {
+        console.error(
+          '[send-message] late persist retry failed, row still missing:',
+          `wamid=${waMessageId} conversation=${conversationId}`,
+          retryError instanceof Error ? retryError.message : retryError
+        );
+      }
     );
   }
 
-  await applyPendingMessageStatuses(supabaseAdmin(), accountId, waMessageId);
-
+  // Post-Meta bookkeeping — fire-and-forget. None of these gates the
+  // response: the message is already delivered and (when `persisted`)
+  // already recorded, so waiting on them only made the owner watch a
+  // spinner for work the customer never sees. They run in parallel
+  // and each logs its own failure:
+  //   - phone auto-correct: next send goes straight through;
+  //   - pending statuses: a status Meta delivered before the row
+  //     existed is applied now (a later status webhook re-applies
+  //     anything this misses, via `pending_message_statuses`);
+  //   - conversation preview: the next message overwrites it anyway;
+  //   - flow pause: best-effort "human stepped in" signal.
+  // Same `void` precedent as the legacy token GCM upgrade above: this
+  // lib is request-agnostic, so `next/server` `after()` is not used.
   const lastMessageText =
     messageType === 'interactive'
       ? interactivePayloadPreviewText(interactivePayload!)
       : persistedText || `[${messageType}]`;
-
-  await db
-    .from('conversations')
-    .update({
-      last_message_text: lastMessageText,
-      last_message_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', conversationId);
-
-  // Pause any active Flow run for this contact — the agent stepping in
-  // is the strongest "yield, human is here" signal. Best-effort.
-  try {
-    const { error: pauseErr } = await supabaseAdmin()
-      .from('flow_runs')
-      .update({
-        status: 'paused_by_agent',
-        ended_at: new Date().toISOString(),
-        end_reason: 'agent_replied',
-      })
-      .eq('account_id', accountId)
-      .eq('contact_id', contact.id)
-      .eq('status', 'active');
-    if (pauseErr) {
-      console.error('[flows] pause-on-agent-send failed:', pauseErr.message);
+  void (async () => {
+    const steps = await Promise.allSettled([
+      (async () => {
+        if (hasValidPhone && workingPhone !== sanitizedPhone) {
+          const { error } = await db
+            .from('contacts')
+            .update({ phone: workingPhone })
+            .eq('id', contact.id);
+          if (error) {
+            console.error(
+              '[send-message] contact phone auto-correct failed:',
+              error.message
+            );
+          }
+        }
+      })(),
+      applyPendingMessageStatuses(supabaseAdmin(), accountId, waMessageId),
+      (async () => {
+        const { error } = await db
+          .from('conversations')
+          .update({
+            last_message_text: lastMessageText,
+            last_message_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', conversationId);
+        if (error) {
+          console.error(
+            '[send-message] conversation preview update failed:',
+            error.message
+          );
+        }
+      })(),
+      (async () => {
+        try {
+          const { error: pauseErr } = await supabaseAdmin()
+            .from('flow_runs')
+            .update({
+              status: 'paused_by_agent',
+              ended_at: new Date().toISOString(),
+              end_reason: 'agent_replied',
+            })
+            .eq('account_id', accountId)
+            .eq('contact_id', contact.id)
+            .eq('status', 'active');
+          if (pauseErr) {
+            console.error(
+              '[flows] pause-on-agent-send failed:',
+              pauseErr.message
+            );
+          }
+        } catch (err) {
+          console.error(
+            '[flows] pause-on-agent-send threw:',
+            err instanceof Error ? err.message : err
+          );
+        }
+      })(),
+    ]);
+    for (const step of steps) {
+      if (step.status === 'rejected') {
+        console.error('[send-message] post-send step failed:', step.reason);
+      }
     }
-  } catch (err) {
-    console.error(
-      '[flows] pause-on-agent-send threw:',
-      err instanceof Error ? err.message : err
-    );
-  }
+  })();
 
-  return { messageId: messageRecord.id, whatsappMessageId: waMessageId };
+  return {
+    messageId: messageRecord?.id ?? null,
+    whatsappMessageId: waMessageId,
+    persisted,
+  };
 }

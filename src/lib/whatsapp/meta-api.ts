@@ -116,6 +116,40 @@ async function throwMetaError(response: Response, fallback: string): Promise<nev
   throw await readMetaError(response, fallback)
 }
 
+/**
+ * Bounded timeout for Meta message sends. Without it a hung Graph API
+ * call stalls a send unboundedly — the composer spins, the AI
+ * dispatcher stalls, and the owner retries a message Meta may already
+ * have delivered. 30 s is far above a healthy send (~0.1–2 s) and
+ * bounds the worst case to a fast, clear failure instead.
+ *
+ * Only the five message-send functions use this (text / media /
+ * template / interactive buttons / interactive list). Reads (phone
+ * verification, health, template lookups) and the resumable media
+ * upload keep their own behaviour — a large-file upload must not be
+ * cut off by a send timeout.
+ */
+export const META_SEND_TIMEOUT_MS = 30_000
+
+async function metaSendFetch(url: string, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(META_SEND_TIMEOUT_MS),
+    })
+  } catch (err) {
+    if (
+      (err as { name?: unknown })?.name === 'TimeoutError' ||
+      (err as { name?: unknown })?.name === 'AbortError'
+    ) {
+      throw new Error(
+        `Meta API request timed out after ${META_SEND_TIMEOUT_MS / 1000}s — try again.`,
+      )
+    }
+    throw err
+  }
+}
+
 // ============================================================
 // Phone number / account
 // ============================================================
@@ -405,7 +439,7 @@ export async function sendTextMessage(
   if (contextMessageId) {
     body.context = { message_id: contextMessageId }
   }
-  const response = await fetch(url, {
+  const response = await metaSendFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -484,7 +518,7 @@ export async function sendMediaMessage(
   }
   if (contextMessageId) body.context = { message_id: contextMessageId }
 
-  const response = await fetch(url, {
+  const response = await metaSendFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -601,7 +635,7 @@ export async function sendTemplateMessage(
     body.context = { message_id: contextMessageId }
   }
 
-  const response = await fetch(url, {
+  const response = await metaSendFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1132,7 +1166,7 @@ export async function sendInteractiveButtons(
   if (contextMessageId) body.context = { message_id: contextMessageId }
 
   const url = `${META_API_BASE}/${phoneNumberId}/messages`
-  const response = await fetch(url, {
+  const response = await metaSendFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -1278,7 +1312,7 @@ export async function sendInteractiveList(
   if (contextMessageId) body.context = { message_id: contextMessageId }
 
   const url = `${META_API_BASE}/${phoneNumberId}/messages`
-  const response = await fetch(url, {
+  const response = await metaSendFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',

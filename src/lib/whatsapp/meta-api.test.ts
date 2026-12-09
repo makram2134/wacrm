@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   INTERACTIVE_LIMITS,
+  META_SEND_TIMEOUT_MS,
   blockUsers,
   sendInteractiveButtons,
   sendInteractiveList,
+  sendTextMessage,
   unblockUsers,
 } from "./meta-api";
 
@@ -407,5 +409,61 @@ describe("blockUsers / unblockUsers — Block Users API", () => {
     await expect(blockUsers({ ...BLOCK_ARGS, users: [] })).rejects.toThrow(
       /No users/,
     );
+  });
+});
+
+describe("Meta send timeout (metaSendFetch)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const TEXT_ARGS = {
+    phoneNumberId: "test-phone",
+    accessToken: "test-token",
+    to: "1234567890",
+    text: "Hello",
+  } as const;
+
+  it("converts a hung Meta call into a clear timeout error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      }),
+    );
+    await expect(sendTextMessage({ ...TEXT_ARGS })).rejects.toThrow(
+      /Meta API request timed out after 30s/,
+    );
+  });
+
+  it("passes an AbortSignal and still sends on a fast Meta response", async () => {
+    let captured: RequestInit | null = null;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        captured = init;
+        return new Response(
+          JSON.stringify({ messages: [{ id: "wamid.test123" }] }),
+          { status: 200 },
+        );
+      }),
+    );
+    const result = await sendTextMessage({ ...TEXT_ARGS });
+    expect(result).toEqual({ messageId: "wamid.test123" });
+    expect(captured!.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("propagates a non-timeout fetch failure unchanged", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("boom");
+      }),
+    );
+    await expect(sendTextMessage({ ...TEXT_ARGS })).rejects.toThrow("boom");
+  });
+
+  it("exposes the 30s send timeout", () => {
+    expect(META_SEND_TIMEOUT_MS).toBe(30_000);
   });
 });

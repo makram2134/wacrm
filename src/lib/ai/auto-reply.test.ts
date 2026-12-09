@@ -20,14 +20,16 @@ const h = vi.hoisted(() => ({
   latestInboundMessage: vi.fn(),
   transcribeVoiceNote: vi.fn(),
   getStorePrices: vi.fn(),
-  loadChatVoiceMode: vi.fn(),
+  loadChatVoiceSettings: vi.fn(),
   resolveVoiceForReply: vi.fn(),
   synthesizeVoiceWithFallback: vi.fn(),
   loadElevenLabsConfig: vi.fn(),
   listElevenLabsVoices: vi.fn(),
   resolveRegistryVoiceId: vi.fn(),
   createElevenLabsClient: vi.fn(),
-  synthesizeElevenLabsVoice: vi.fn(),
+  synthesizeElevenLabsVoiceAsync: vi.fn(),
+  waitForElevenLabsTts: vi.fn(),
+  convertElevenLabsMp3ToVoiceNote: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
@@ -53,6 +55,9 @@ const h = vi.hoisted(() => ({
     // Voice-reply mode for the conversation under test (default
     // 'automatic', mirroring the real loader's default).
     voiceMode: 'automatic' as string,
+    // Locked resolved voice for the conversation under test
+    // (default null = no lock yet).
+    lockedVoice: null as string | null,
     // voice_settings row for the account under test (default null =
     // no row, i.e. TTS not configured). ElevenLabs tests set an
     // enabled row.
@@ -96,7 +101,7 @@ vi.mock('@/lib/flows/meta-send', () => ({
 // production failure the outage exposed. Default synthesis result
 // is `{ ok: false }` (TTS unavailable), i.e. today's text fallback.
 vi.mock('./voice-mode', () => ({
-  loadChatVoiceMode: h.loadChatVoiceMode,
+  loadChatVoiceSettings: h.loadChatVoiceSettings,
   resolveVoiceForReply: h.resolveVoiceForReply,
   // Mirror of the real `resolveElevenLabsGenderForMode` (see
   // `./voice-mode`): a known Gemini voice name decides, then an
@@ -138,7 +143,9 @@ vi.mock('@/lib/elevenlabs/client', () => ({
   createElevenLabsClient: h.createElevenLabsClient,
 }))
 vi.mock('@/lib/elevenlabs/tts', () => ({
-  synthesizeElevenLabsVoice: h.synthesizeElevenLabsVoice,
+  synthesizeElevenLabsVoiceAsync: h.synthesizeElevenLabsVoiceAsync,
+  waitForElevenLabsTts: h.waitForElevenLabsTts,
+  convertElevenLabsMp3ToVoiceNote: h.convertElevenLabsMp3ToVoiceNote,
 }))
 vi.mock('@/lib/experience/tts', () => ({
   resolveTtsVoice: () => 'Fenrir',
@@ -338,6 +345,7 @@ beforeEach(() => {
   h.state.pastOrders = []
   h.state.savedMemory = null
   h.state.voiceMode = 'automatic'
+  h.state.lockedVoice = null
   h.state.voiceSettings = null
   h.state.registryVoices = []
   h.loadElevenLabsConfig.mockResolvedValue(null)
@@ -345,12 +353,24 @@ beforeEach(() => {
     async () => h.state.registryVoices,
   )
   h.createElevenLabsClient.mockReturnValue({})
-  h.synthesizeElevenLabsVoice.mockResolvedValue({
+  h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
     ok: false,
     code: 'elevenlabs_not_configured',
     message: 'ElevenLabs is not configured.',
   })
-  h.loadChatVoiceMode.mockImplementation(async () => h.state.voiceMode)
+  h.waitForElevenLabsTts.mockResolvedValue({
+    status: 'completed',
+    audioUrl: 'https://elevenlabsofficial.com/audio.mp3',
+  })
+  h.convertElevenLabsMp3ToVoiceNote.mockResolvedValue({
+    ok: true,
+    audioUrl: 'https://example.supabase.co/chat-media/el-voice.ogg',
+    storagePath: 'acct/el-voice.ogg',
+  })
+  h.loadChatVoiceSettings.mockImplementation(async () => ({
+    mode: h.state.voiceMode,
+    lockedVoice: h.state.lockedVoice,
+  }))
   // Mirrors the real `decideVoiceReply` matrix (see `./voice-mode`),
   // including the short-vs-explanatory rule (2026-12-09): in
   // `automatic` mode an explicit request wins, else the reply text
@@ -1334,6 +1354,7 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ replyText: 'Hello!', explicitPreference: null }),
+      { lockedVoice: null },
     )
     expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendMedia).not.toHaveBeenCalled()
@@ -1386,6 +1407,7 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ explicitPreference: 'voice' }),
+      { lockedVoice: null },
     )
     expect(h.engineSendMedia).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'audio', caption: 'Hello!' }),
@@ -1404,6 +1426,7 @@ describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-
       expect.anything(),
       expect.anything(),
       expect.objectContaining({ explicitPreference: 'text' }),
+      { lockedVoice: null },
     )
     expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
@@ -1437,7 +1460,10 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
   // (key + registry voice for the gender). The branch lives inside
   // `synthesizeAiVoiceReply`, so the dispatcher's outage contract
   // (throw / { ok: false } → text fallback, except voice_only)
-  // must hold for ElevenLabs exactly as it does for Gemini.
+  // must hold for ElevenLabs exactly as it does for Gemini — and
+  // the ASYNC path (Worker B speed audit) must hold it at every
+  // step: queue failure, job failure, poll-deadline expiry, and a
+  // throwing MP3→Ogg convert all fall back to text.
   function enableElevenLabs() {
     h.state.voiceSettings = {
       tts_enabled: true,
@@ -1480,14 +1506,29 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
   it('female mode + ElevenLabs configured sends the voice note via ElevenLabs, not Gemini', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
-    h.synthesizeElevenLabsVoice.mockResolvedValue({
+    h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
       ok: true,
-      audioUrl: 'https://example.supabase.co/chat-media/el-voice.ogg',
-      storagePath: 'acct/el-voice.ogg',
+      taskId: 'task-1',
     })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.synthesizeElevenLabsVoice).toHaveBeenCalledWith(
-      expect.objectContaining({ voiceId: 'el-voice-f', engine: 'el' }),
+    // Queued (not sync-synthesised) with the registry voice, then
+    // polled, then converted — the async path end to end.
+    expect(h.synthesizeElevenLabsVoiceAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voiceId: 'el-voice-f',
+        engine: 'el',
+        accountId: 'acct-1',
+      }),
+    )
+    expect(h.waitForElevenLabsTts).toHaveBeenCalledWith(
+      expect.anything(),
+      'task-1',
+      expect.objectContaining({ deadlineMs: expect.any(Number) }),
+    )
+    expect(h.convertElevenLabsMp3ToVoiceNote).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mp3Url: 'https://elevenlabsofficial.com/audio.mp3',
+      }),
     )
     expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
     expect(h.engineSendMedia).toHaveBeenCalledWith(
@@ -1501,10 +1542,10 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     expect(h.engineSendText).not.toHaveBeenCalled()
   })
 
-  it('female mode + throwing ElevenLabs synthesis still sends the text reply', async () => {
+  it('female mode + throwing ElevenLabs queue still sends the text reply', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
-    h.synthesizeElevenLabsVoice.mockRejectedValue(
+    h.synthesizeElevenLabsVoiceAsync.mockRejectedValue(
       new Error('ElevenLabs request timed out.'),
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1519,24 +1560,86 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
     err.mockRestore()
   })
 
-  it('female mode + ok:false ElevenLabs synthesis still sends the text reply', async () => {
+  it('female mode + ok:false ElevenLabs queue still sends the text reply', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'female'
-    h.synthesizeElevenLabsVoice.mockResolvedValue({
+    h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
       ok: false,
       code: 'elevenlabs_credits_exhausted',
       message: 'Not enough ElevenLabs credits for this generation.',
     })
     await dispatchInboundToAiReply(ARGS)
+    expect(h.waitForElevenLabsTts).not.toHaveBeenCalled()
+    expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
     expect(h.engineSendText).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
     )
   })
 
-  it('voice_only mode + throwing ElevenLabs synthesis keeps the reply unsent', async () => {
+  it('female mode + failed ElevenLabs job still sends the text reply', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
+      ok: true,
+      taskId: 'task-1',
+    })
+    h.waitForElevenLabsTts.mockResolvedValue({
+      status: 'failed',
+      error: 'ElevenLabs generation failed.',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('female mode + poll deadline expiry still sends the text reply', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
+      ok: true,
+      taskId: 'task-1',
+    })
+    // The job may still be processing — the dispatch must not
+    // outlive the webhook route, so it falls back to text.
+    h.waitForElevenLabsTts.mockResolvedValue({ status: 'unknown' })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.convertElevenLabsMp3ToVoiceNote).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('female mode + throwing MP3→Ogg convert still sends the text reply', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
+      ok: true,
+      taskId: 'task-1',
+    })
+    // The 2026-12-09 outage shape: the chat-media upload throws
+    // inside the convert step. The dispatcher's catch must turn it
+    // into the text fallback, never a lost reply.
+    h.convertElevenLabsMp3ToVoiceNote.mockRejectedValue(
+      new Error('storage upload threw'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+    expect(err).toHaveBeenCalledWith(
+      expect.stringContaining('voice synthesis threw'),
+      expect.any(Error),
+    )
+    err.mockRestore()
+  })
+
+  it('voice_only mode + throwing ElevenLabs queue keeps the reply unsent', async () => {
     enableElevenLabs()
     h.state.voiceMode = 'voice_only'
-    h.synthesizeElevenLabsVoice.mockRejectedValue(
+    h.synthesizeElevenLabsVoiceAsync.mockRejectedValue(
       new Error('ElevenLabs request timed out.'),
     )
     const err = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -1556,7 +1659,7 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       storagePath: 'acct/tts-voice.ogg',
     })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.synthesizeElevenLabsVoice).not.toHaveBeenCalled()
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
     expect(h.synthesizeVoiceWithFallback).toHaveBeenCalled()
     expect(h.engineSendMedia).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
@@ -1579,10 +1682,50 @@ describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
       storagePath: 'acct/tts-voice.ogg',
     })
     await dispatchInboundToAiReply(ARGS)
-    expect(h.synthesizeElevenLabsVoice).not.toHaveBeenCalled()
+    expect(h.synthesizeElevenLabsVoiceAsync).not.toHaveBeenCalled()
     expect(h.synthesizeVoiceWithFallback).toHaveBeenCalled()
     expect(h.engineSendMedia).toHaveBeenCalledWith(
       expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
     )
+  })
+
+  it('passes the loaded voice lock through to the resolver (one query, no re-load)', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.state.lockedVoice = 'Aoede'
+    h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
+      ok: true,
+      taskId: 'task-1',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
+      expect.anything(),
+      'acct-1',
+      'conv-1',
+      expect.objectContaining({ mode: 'female' }),
+      { lockedVoice: 'Aoede' },
+    )
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
+    )
+  })
+
+  it('poll deadline is bounded by the webhook route budget', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.synthesizeElevenLabsVoiceAsync.mockResolvedValue({
+      ok: true,
+      taskId: 'task-1',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    const opts = h.waitForElevenLabsTts.mock.calls[0][2] as {
+      deadlineMs: number
+    }
+    // Never the 60 s waitFor default (the route's maxDuration is
+    // 60 s total), never unbounded, never zero — a bounded wait
+    // that always leaves room for the convert + send (or the text
+    // fallback) inside the route budget.
+    expect(opts.deadlineMs).toBeGreaterThanOrEqual(10_000)
+    expect(opts.deadlineMs).toBeLessThanOrEqual(40_000)
   })
 })

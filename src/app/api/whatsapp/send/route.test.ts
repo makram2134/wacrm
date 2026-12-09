@@ -182,13 +182,14 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
   isLegacyFormat: vi.fn(() => false),
 }))
 
-const { sendTemplateMessage } = vi.hoisted(() => ({
+const { sendTemplateMessage, sendMediaMessage } = vi.hoisted(() => ({
   sendTemplateMessage: vi.fn(async () => ({ messageId: 'wamid-1' })),
+  sendMediaMessage: vi.fn(async () => ({ messageId: 'wamid-media' })),
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
   sendTemplateMessage,
   sendTextMessage: vi.fn(),
-  sendMediaMessage: vi.fn(),
+  sendMediaMessage,
 }))
 
 import { POST } from './route'
@@ -235,6 +236,8 @@ describe('POST /api/whatsapp/send — contact_id template path', () => {
     expect(res.status).toBe(200)
     expect(json.success).toBe(true)
     expect(json.whatsapp_message_id).toBe('wamid-1')
+    // Speed audit (Worker C): a Meta-delivered send reports persisted.
+    expect(json.persisted).toBe(true)
 
     // A conversation was created for this contact.
     expect(conversationInserts).toHaveLength(1)
@@ -444,6 +447,10 @@ describe('POST /api/whatsapp/send — owner lockout while AI is ON (Part 3)', ()
     })
     expect(res.status).toBe(409)
     expect(messageInserts).toHaveLength(0)
+    // Guard-before-work (speed audit, Worker C): the 409 fires before
+    // any Meta call or upload — a blocked owner send does no work.
+    expect(sendMediaMessage).not.toHaveBeenCalled()
+    expect(sendTemplateMessage).not.toHaveBeenCalled()
   })
 
   it('refuses a template send with 409 while AI is ON', async () => {

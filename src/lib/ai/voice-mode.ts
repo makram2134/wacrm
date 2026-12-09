@@ -466,16 +466,37 @@ export async function saveLockedVoice(
  * `decideVoiceReply` stays the pure sendVoice matrix; only the voice
  * NAME comes from the lock.
  */
+export interface ResolveVoiceForReplyOptions {
+  /**
+   * Lock already loaded by the caller (Worker B speed audit) —
+   * e.g. `loadChatVoiceSettings`, which reads the mode AND the lock
+   * in one query. `undefined` (the default) loads the lock fresh
+   * here, exactly as before; a value (voice name or null) is used
+   * as-is, so the voice path costs no second round trip to
+   * `conversation_voice_settings`. An implausible name reads as
+   * "no lock", exactly like `loadLockedVoice` treats one. The
+   * stale-opposite-gender check below still applies to a passed
+   * lock, and the store on first voice reply still happens here.
+   */
+  lockedVoice?: string | null
+}
+
 export async function resolveVoiceForReply(
   db: SupabaseClient,
   accountId: string,
   conversationId: string,
   args: DecideVoiceReplyArgs,
+  opts: ResolveVoiceForReplyOptions = {},
 ): Promise<VoiceReplyDecision> {
   const decision = decideVoiceReply(args)
   if (!decision.sendVoice || !decision.voiceName) return decision
 
-  const locked = await loadLockedVoice(db, conversationId)
+  const locked =
+    opts.lockedVoice !== undefined
+      ? isPlausibleVoiceName(opts.lockedVoice)
+        ? opts.lockedVoice
+        : null
+      : await loadLockedVoice(db, conversationId)
   if (locked) {
     const staleOppositeGender =
       (args.mode === 'male' &&

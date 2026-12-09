@@ -225,6 +225,10 @@ export async function POST(request: Request) {
         success: true,
         message_id: result.messageId,
         whatsapp_message_id: result.whatsappMessageId,
+        // False only when Meta delivered but the `messages` row could
+        // not be persisted (a background retry runs): the send still
+        // counts as delivered, so this stays a 200, not a 500.
+        persisted: result.persisted,
       })
     } catch (err) {
       if (err instanceof SendMessageError) {

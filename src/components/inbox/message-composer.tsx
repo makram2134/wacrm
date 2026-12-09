@@ -89,9 +89,15 @@ export interface SendMediaPayload {
    * Send-as-voice combined send): the thread confirms the optimistic
    * bubble with these ids instead of posting to /api/whatsapp/send
    * again — a second POST would send the voice note TWICE.
+   *
+   * `messageId` is null when Meta delivered but the messages row
+   * failed to persist (Worker C fire-and-forget): the note is still
+   * delivered, and `whatsappMessageId` is the proof — the thread
+   * confirms on `alreadySent` being present, never on `messageId`
+   * being non-empty.
    */
   alreadySent?: {
-    messageId: string;
+    messageId: string | null;
     whatsappMessageId?: string;
   };
 }
@@ -322,6 +328,69 @@ export function MessageComposer({
     el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
   }, []);
 
+  /**
+   * Poll GET /api/elevenlabs/tts/[taskId] until an async generation
+   * completes (Worker A speed audit, 2026-12-09). Each poll waits up
+   * to 25 s server-side; 'unknown' means still processing — never
+   * failed — so the loop just polls again. Returns the finished
+   * audio (URL + storage path) or null on failure, cancel or
+   * timeout; the caller keeps the text, so a retry reuses the same
+   * taskId server-side instead of starting a second generation.
+   * The 150 s cap covers a ~90 s cold first generation plus the
+   * poll budget and the MP3→Ogg conversion.
+   */
+  const pollElevenLabsTask = useCallback(async (
+    taskId: string,
+  ): Promise<{ audioUrl: string; storagePath: string } | null> => {
+    const startedAt = Date.now();
+    for (;;) {
+      if (cancelledRef.current) return null;
+      if (Date.now() - startedAt > 150_000) {
+        toast.error(t("ttsFailed"));
+        return null;
+      }
+      let res: Response;
+      try {
+        res = await fetch(
+          `/api/elevenlabs/tts/${encodeURIComponent(taskId)}`,
+        );
+      } catch {
+        toast.error(t("ttsFailed"));
+        return null;
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error ?? t("ttsFailed"));
+        return null;
+      }
+      if (data.status === "completed") {
+        const audioUrl =
+          typeof data.audioUrl === "string" ? data.audioUrl : "";
+        let storagePath =
+          typeof data.storage_path === "string" ? data.storage_path : "";
+        if (!storagePath && audioUrl) {
+          // Older deployment: derive the path from the chat-media URL.
+          const marker = "/chat-media/";
+          const idx = audioUrl.indexOf(marker);
+          if (idx >= 0) storagePath = audioUrl.slice(idx + marker.length);
+        }
+        if (!audioUrl || !storagePath) {
+          toast.error(t("ttsFailed"));
+          return null;
+        }
+        return { audioUrl, storagePath };
+      }
+      if (data.status === "failed") {
+        toast.error(data.error ?? t("ttsFailed"));
+        return null;
+      }
+      // 'unknown' (or anything else): still processing — wait a beat
+      // and poll again. The server already waited up to 25 s, so a
+      // short gap is enough.
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+  }, [t]);
+
   const handleSendAsVoice = useCallback(async () => {
     const trimmed = text.trim();
     if (!trimmed || ttsSending || sessionExpired || aiLocked) return;
@@ -359,10 +428,42 @@ export function MessageComposer({
         }
         return;
       }
-      const audioUrl =
+      // 202 (Worker A speed audit, 2026-12-09): the generation is
+      // still running — a cold Explore-voice first generation can
+      // take longer than the route's 40 s in-request wait. Poll
+      // GET /api/elevenlabs/tts/[taskId] (each poll waits up to
+      // 25 s server-side) until it completes, then send the
+      // finished note with the normal two-hop path below. A retry
+      // of the same text reuses this taskId server-side, so
+      // polling — and retrying — never makes a second generation.
+      let audioUrl =
         typeof data.audio_url === "string" ? data.audio_url : "";
-      const storagePath =
+      let storagePath =
         typeof data.storage_path === "string" ? data.storage_path : "";
+      let deliveredMessageId: string | null =
+        typeof data.message_id === "string" ? data.message_id : null;
+      let deliveredWhatsappId: string | undefined =
+        typeof data.whatsapp_message_id === "string"
+          ? data.whatsapp_message_id
+          : undefined;
+      if (res.status === 202) {
+        const taskId =
+          typeof data.task_id === "string"
+            ? data.task_id
+            : typeof data.taskId === "string"
+              ? data.taskId
+              : "";
+        if (!taskId) {
+          toast.error(t("ttsFailed"));
+          return;
+        }
+        const polled = await pollElevenLabsTask(taskId);
+        if (!polled) return; // Error already toasted; text kept.
+        audioUrl = polled.audioUrl;
+        storagePath = polled.storagePath;
+        deliveredMessageId = null;
+        deliveredWhatsappId = undefined;
+      }
       if (!audioUrl || !storagePath) {
         toast.error(t("ttsFailed"));
         return;
@@ -371,13 +472,11 @@ export function MessageComposer({
       // message_id — the thread confirms the optimistic bubble with
       // it instead of posting to /api/whatsapp/send again (a second
       // POST would send the note twice). Without message_id (older
-      // deployment) fall back to the two-hop send below.
-      const messageId =
-        typeof data.message_id === "string" ? data.message_id : "";
-      const whatsappMessageId =
-        typeof data.whatsapp_message_id === "string"
-          ? data.whatsapp_message_id
-          : undefined;
+      // deployment) fall back to the two-hop send below. A null
+      // message_id WITH a whatsapp_message_id is still delivered
+      // (Worker C fire-and-forget: Meta got it, the row persist
+      // failed) — confirm from the whatsapp id, never re-post.
+      const delivered = Boolean(deliveredWhatsappId || deliveredMessageId);
       // Sent through the existing voice:true media send, so the
       // recipient gets a real voice note (waveform + play button).
       onSendMedia({
@@ -387,8 +486,11 @@ export function MessageComposer({
         caption: undefined,
         filename: undefined,
         replyToId: replyTo?.id,
-        alreadySent: messageId
-          ? { messageId, whatsappMessageId }
+        alreadySent: delivered
+          ? {
+              messageId: deliveredMessageId,
+              whatsappMessageId: deliveredWhatsappId,
+            }
           : undefined,
       });
       setText("");
@@ -401,7 +503,7 @@ export function MessageComposer({
     } finally {
       setTtsSending(false);
     }
-  }, [text, ttsSending, sessionExpired, aiLocked, conversationId, onSendMedia, replyTo?.id, onClearReply, t]);
+  }, [text, ttsSending, sessionExpired, aiLocked, conversationId, onSendMedia, replyTo?.id, onClearReply, t, pollElevenLabsTask]);
 
   const handleSend = useCallback(async () => {
     if (sendAsVoice) {

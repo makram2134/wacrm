@@ -6,7 +6,7 @@ import { retrieveKnowledge } from './knowledge'
 import { runHeadTask } from './hierarchy'
 import { loadKeyPool, geminiPoolKeys } from './key-pool'
 import {
-  loadChatVoiceMode,
+  loadChatVoiceSettings,
   resolveElevenLabsGenderForMode,
   resolveVoiceForReply,
 } from './voice-mode'
@@ -16,7 +16,11 @@ import {
   type ElevenLabsConfig,
 } from '@/lib/elevenlabs/client'
 import { loadElevenLabsConfig } from '@/lib/elevenlabs/config'
-import { synthesizeElevenLabsVoice } from '@/lib/elevenlabs/tts'
+import {
+  convertElevenLabsMp3ToVoiceNote,
+  synthesizeElevenLabsVoiceAsync,
+  waitForElevenLabsTts,
+} from '@/lib/elevenlabs/tts'
 import {
   listElevenLabsVoices,
   resolveRegistryVoiceId,
@@ -29,6 +33,8 @@ import {
   synthesizeVoiceWithFallback,
   TTS_AI_UNAVAILABLE_CODE,
   TTS_AI_UNAVAILABLE_MESSAGE,
+  TTS_PROVIDER_ERROR_CODE,
+  TTS_PROVIDER_TIMEOUT_CODE,
   type TtsStorage,
   type TtsSynthesisResult,
   type VoiceSettingsRow,
@@ -230,15 +236,43 @@ export async function dispatchInboundToAiReply(
 
   try {
     const db = supabaseAdmin()
+    // Dispatch clock (Worker B speed audit): the ElevenLabs wait
+    // budget below is computed from the time already spent in this
+    // dispatch, so a slow model call leaves a shorter TTS wait and
+    // the reply (voice or text fallback) still fits inside the
+    // webhook route's 60 s maxDuration.
+    const dispatchStartedAtMs = Date.now()
 
-    const config = await loadAiConfig(db, accountId)
+    // Eligibility gates, loaded in ONE parallel batch (Worker B
+    // speed audit, 2026-12-09): all five legs are independent
+    // reads — config, conversation row, support lookup, per-chat
+    // override, active auto-responders — and awaiting them one
+    // after another was five serial DB round trips before any
+    // reply work started. The checks below run in the same order,
+    // on the same values, so the gates behave exactly as before.
+    // (One cost: when AI is off, the other four reads still run —
+    // read-only, and the hot path is the AI-on dispatch.)
+    const [config, convResult, supportMode, aiOverride, autoRespondersResult] =
+      await Promise.all([
+        loadAiConfig(db, accountId),
+        db
+          .from('conversations')
+          .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
+          .eq('id', conversationId)
+          .maybeSingle(),
+        isSupportConversation(db, accountId, contactId),
+        isAiOverrideEnabled(db, conversationId),
+        db
+          .from('automations')
+          .select('id')
+          .eq('account_id', accountId)
+          .eq('is_active', true)
+          .in('trigger_type', ['new_message_received', 'keyword_match'])
+          .limit(1),
+      ])
     if (!config || !config.autoReplyEnabled) return
 
-    const { data: conv, error: convErr } = await db
-      .from('conversations')
-      .select('assigned_agent_id, ai_autoreply_disabled, ai_reply_count')
-      .eq('id', conversationId)
-      .maybeSingle()
+    const { data: conv, error: convErr } = convResult
     if (convErr || !conv) return
 
     // Support mode: a contact tagged "Support" is in an AI support chat
@@ -249,12 +283,9 @@ export async function dispatchInboundToAiReply(
     // every thread to a human). Fail-open: a failed lookup means "not
     // support", i.e. today's behaviour. A human can still take over
     // mid-chat via `ai_autoreply_disabled`.
-    const supportMode = await isSupportConversation(db, accountId, contactId)
-
     // Per-chat toggle: the user pinned AI ON for this conversation
     // (inbox header switch / Resume AI). Lifts the same two gates as
     // support mode. Fail-open like the support lookup above.
-    const aiOverride = await isAiOverrideEnabled(db, conversationId)
     const gateLifted = supportMode || aiOverride
 
     // Deterministic, user-configured responders win over the LLM — the
@@ -267,13 +298,7 @@ export async function dispatchInboundToAiReply(
     // those automations and the bot is the responder. (Relationship
     // triggers like `first_inbound_message` don't count — they're not
     // per-message auto-responders.)
-    const { data: autoResponders } = await db
-      .from('automations')
-      .select('id')
-      .eq('account_id', accountId)
-      .eq('is_active', true)
-      .in('trigger_type', ['new_message_received', 'keyword_match'])
-      .limit(1)
+    const { data: autoResponders } = autoRespondersResult
     if (!gateLifted && autoResponders && autoResponders.length > 0) return
 
     if (conv.assigned_agent_id && !gateLifted) return // a human owns this thread
@@ -283,9 +308,14 @@ export async function dispatchInboundToAiReply(
     // recent-turn context, by conversation_id only — never another
     // conversation's data. Fail-open (null): a missing table or a
     // failed lookup means "no memory", i.e. today's behaviour.
-    const [messages, memory] = await Promise.all([
+    // The latest inbound rides in the same batch (Worker B speed
+    // audit): it only needs conversation_id / inboundMessageId,
+    // and awaiting it AFTER the batch was one more serial round
+    // trip before the voice-note check below.
+    const [messages, memory, latestInbound] = await Promise.all([
       buildConversationContext(db, conversationId),
       loadConversationMemory(db, conversationId),
+      latestInboundMessage(db, conversationId, inboundMessageId),
     ])
 
     // A voice note carries no text, so the context builder excluded it
@@ -303,12 +333,13 @@ export async function dispatchInboundToAiReply(
     const isGemini =
       config.provider === 'openai_compatible' &&
       (config.baseUrl ?? '').includes('generativelanguage.googleapis.com')
-    // The latest inbound, looked up for every provider: only it tells
-    // us the message we're answering is a voice note (audio + media,
-    // no text). A row that already carries text is a persisted
-    // transcript from an earlier dispatch (see `persistVoiceTranscript`)
-    // — the transcript is already in `messages` via the context
-    // builder, so there is nothing to transcribe again.
+    // The latest inbound, already loaded in the batch above: only
+    // it tells us the message we're answering is a voice note
+    // (audio + media, no text). A row that already carries text is
+    // a persisted transcript from an earlier dispatch (see
+    // `persistVoiceTranscript`) — the transcript is already in
+    // `messages` via the context builder, so there is nothing to
+    // transcribe again.
     let pendingVoice: {
       messageId: string | null
       mediaUrl: string
@@ -318,11 +349,6 @@ export async function dispatchInboundToAiReply(
     // cannot transcribe it (non-Gemini provider): there is no
     // transcript to answer from.
     let voiceNotTranscribable = false
-    const latestInbound = await latestInboundMessage(
-      db,
-      conversationId,
-      inboundMessageId,
-    )
     if (
       latestInbound?.content_type === 'audio' &&
       latestInbound.media_url &&
@@ -443,7 +469,12 @@ export async function dispatchInboundToAiReply(
     // it. Both loaders are fail-open and never reject, so floating
     // them across the early returns below is safe.
     const latestUserTurn = latestUserMessage(messages)
-    const voiceModePromise = loadChatVoiceMode(db, conversationId)
+    // Mode + locked voice in ONE query (`loadChatVoiceSettings`,
+    // Worker B speed audit): the old code floated the mode load,
+    // then `resolveVoiceForReply` loaded the lock in a SECOND query
+    // to the same table after the model call. The lock is passed
+    // through to the resolver below instead of re-loaded.
+    const chatVoiceSettingsPromise = loadChatVoiceSettings(db, conversationId)
     const voiceSettingsPromise = loadVoiceSettingsForDispatch(db, accountId)
     // ElevenLabs (primary voice provider when configured): the key
     // + registry voices load in parallel with the batch below — the
@@ -754,7 +785,8 @@ export async function dispatchInboundToAiReply(
     // Part 4): once a voice is chosen for this conversation it stays
     // for the whole conversation — `random` rolls once, `automatic`
     // locks after its first voice reply.
-    const voiceMode = await voiceModePromise
+    const chatVoiceSettings = await chatVoiceSettingsPromise
+    const voiceMode = chatVoiceSettings.mode
     const voiceSettings = await voiceSettingsPromise
     const elevenLabs = await elevenLabsPromise
     const decision = await resolveVoiceForReply(
@@ -773,6 +805,11 @@ export async function dispatchInboundToAiReply(
         replyText,
         explicitPreference: detectExplicitVoicePreference(latestUserTurn),
       },
+      // Lock already loaded with the mode above (one query) — the
+      // resolver uses it as-is instead of a second round trip to
+      // the same table. Null here means "no lock", exactly what a
+      // fresh `loadLockedVoice` would have returned.
+      { lockedVoice: chatVoiceSettings.lockedVoice },
     )
     let sentAsVoice = false
     if (decision.sendVoice && decision.voiceName && !voiceFallback) {
@@ -799,6 +836,7 @@ export async function dispatchInboundToAiReply(
           text: replyText,
           elevenLabsConfig: elevenLabs.config,
           elevenLabsVoices: elevenLabs.voices,
+          dispatchStartedAtMs,
         })
       } catch (synthErr) {
         console.error(
@@ -1054,14 +1092,48 @@ async function loadVoiceSettingsForDispatch(
 }
 
 /**
+ * Budget for the AI voice path's ElevenLabs wait (Worker B speed
+ * audit, 2026-12-09).
+ *
+ * The webhook route runs this whole dispatch inside `after()` under
+ * a 60 s `maxDuration`, and the SYNC ElevenLabs POST aborts at its
+ * own 30 s timeout (`ELEVENLABS_DEFAULT_TIMEOUT_MS`) — so a cold
+ * first generation past 30 s lost the voice note to the text
+ * fallback even when the route still had budget left. The async
+ * path (queue + poll) has no 30 s generation ceiling, but the wait
+ * still has to fit inside the route budget with room left to
+ * convert the MP3 and send the reply (or fall back to text):
+ *   wait = 60 s route − 10 s pre-dispatch allowance (webhook work
+ *   before dispatch: persist, push ≤ 8 s, flows, automations)
+ *          − elapsed dispatch time − 6 s convert + send reserve,
+ *   clamped to [0, 40 s]. A zero budget skips synthesis outright
+ *   and returns the timeout failure, so the dispatcher still sends
+ *   the text reply instead of the function being killed mid-wait
+ *   with no reply at all.
+ */
+export const AI_VOICE_ROUTE_BUDGET_MS = 60_000
+export const AI_VOICE_PRE_DISPATCH_ALLOWANCE_MS = 10_000
+export const AI_VOICE_SEND_RESERVE_MS = 6_000
+export const AI_VOICE_WAIT_MAX_MS = 40_000
+
+/**
  * Synthesise the auto-reply's voice note (Feature 3, batch 8).
  *
  * ElevenLabs is the PRIMARY provider when it is configured
  * (`resolveTtsProvider`): the resolved Gemini voice name maps to a
  * registry gender (Aoede → female, Fenrir → male) and the registry
- * voice_id synthesises via `synthesizeElevenLabsVoice`, with the
- * result returned unchanged. Otherwise the Gemini path below runs
- * exactly as before.
+ * voice_id synthesises via the ASYNC ElevenLabs path — queue with
+ * `synthesizeElevenLabsVoiceAsync`, poll with
+ * `waitForElevenLabsTts`, convert with
+ * `convertElevenLabsMp3ToVoiceNote` — with the result returned
+ * unchanged. The async path replaces the old sync
+ * `synthesizeElevenLabsVoice` call (Worker B speed audit): a sync
+ * POST holds the connection until the audio is ready and aborts at
+ * 30 s, so a cold first generation past 30 s lost the voice note
+ * to the text fallback; the queued job keeps generating
+ * server-side and the poll waits for it inside the remaining
+ * webhook route budget (see the constants above). Otherwise the
+ * Gemini path below runs exactly as before.
  *
  * TTS is Gemini-native, so only Gemini-capable keys can do it: the
  * account's primary key when it is a Gemini key, then the pool's
@@ -1087,6 +1159,8 @@ async function synthesizeAiVoiceReply(args: {
   elevenLabsConfig?: ElevenLabsConfig | null
   /** Registry rows for the account (empty when unconfigured). */
   elevenLabsVoices?: ElevenLabsVoiceRow[]
+  /** `Date.now()` at dispatch entry — drives the TTS wait budget. */
+  dispatchStartedAtMs?: number
 }): Promise<TtsSynthesisResult> {
   const { db, accountId, config, poolKeys, settings, voiceName, text } = args
   const storage: TtsStorage = {
@@ -1113,18 +1187,75 @@ async function synthesizeAiVoiceReply(args: {
   })
   if (provider === 'elevenlabs' && args.elevenLabsConfig && elevenLabsVoiceId) {
     const client = createElevenLabsClient(args.elevenLabsConfig)
-    return synthesizeElevenLabsVoice({
+    const engine = resolveElevenLabsEngine(
+      args.elevenLabsVoices ?? [],
+      elevenLabsVoiceId,
+    )
+    // Async, not sync (Worker B speed audit): queue the generation
+    // and poll for it, so a slow/cold first generation is not cut
+    // off by the sync POST's 30 s timeout — the old path turned
+    // exactly that case into a text fallback (voice lost). The
+    // queue POST itself returns fast, so the 30 s per-attempt
+    // timeout still covers it; only the GENERATION waits, inside
+    // the remaining webhook route budget. On expiry the job may
+    // still be processing, but this dispatch must not outlive the
+    // route — return the timeout failure and let the dispatcher
+    // fall back to text, exactly like a sync timeout did.
+    const elapsedMs = Date.now() - (args.dispatchStartedAtMs ?? Date.now())
+    const waitBudgetMs = Math.min(
+      AI_VOICE_WAIT_MAX_MS,
+      Math.max(
+        0,
+        AI_VOICE_ROUTE_BUDGET_MS -
+          AI_VOICE_PRE_DISPATCH_ALLOWANCE_MS -
+          elapsedMs -
+          AI_VOICE_SEND_RESERVE_MS,
+      ),
+    )
+    if (waitBudgetMs <= 0) {
+      return {
+        ok: false,
+        code: TTS_PROVIDER_TIMEOUT_CODE,
+        message:
+          'ElevenLabs TTS timed out while generating the voice note — try again.',
+      }
+    }
+    const queued = await synthesizeElevenLabsVoiceAsync({
       config: args.elevenLabsConfig,
       text,
       voiceId: elevenLabsVoiceId,
-      engine: resolveElevenLabsEngine(
-        args.elevenLabsVoices ?? [],
-        elevenLabsVoiceId,
-      ),
-      storage,
+      engine,
       accountId,
       client,
     })
+    if (!queued.ok) return queued
+    const waited = await waitForElevenLabsTts(client, queued.taskId, {
+      deadlineMs: waitBudgetMs,
+    })
+    if (waited.status === 'completed' && waited.audioUrl) {
+      return convertElevenLabsMp3ToVoiceNote({
+        mp3Url: waited.audioUrl,
+        storage,
+        accountId,
+      })
+    }
+    if (waited.status === 'failed') {
+      return {
+        ok: false,
+        code: TTS_PROVIDER_ERROR_CODE,
+        message: waited.error ?? 'ElevenLabs generation failed.',
+      }
+    }
+    // Deadline expired ('unknown'): the job may still be
+    // processing, but this dispatch is out of route budget — fall
+    // back to text rather than wait past the webhook's maxDuration
+    // and lose the reply entirely.
+    return {
+      ok: false,
+      code: TTS_PROVIDER_TIMEOUT_CODE,
+      message:
+        'ElevenLabs TTS timed out while generating the voice note — try again.',
+    }
   }
   const isGemini =
     config.provider === 'openai_compatible' &&

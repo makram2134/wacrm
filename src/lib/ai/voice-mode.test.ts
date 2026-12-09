@@ -613,3 +613,76 @@ describe('resolveElevenLabsGenderForMode', () => {
     ).toBe('male')
   })
 })
+
+describe('resolveVoiceForReply — preloaded lock passthrough (Worker B speed audit)', () => {
+  it('a passed lock wins without touching the database at all', async () => {
+    // A db that throws on any access: with a passed lock the
+    // resolver must neither load nor store anything.
+    const throwingDb = new Proxy(
+      {},
+      {
+        get: () => {
+          throw new Error('db must not be touched')
+        },
+      },
+    ) as unknown as SupabaseClient
+    await expect(
+      resolveVoiceForReply(throwingDb, 'acct', 'conv', {
+        mode: 'random',
+        inboundIsVoice: true,
+        random: () => 0.9, // would roll Aoede — the lock still wins
+      }, { lockedVoice: 'Fenrir' }),
+    ).resolves.toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+  })
+
+  it('a passed null lock resolves fresh and stores the result', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    const first = await resolveVoiceForReply(
+      db,
+      'acct',
+      'conv',
+      { mode: 'random', inboundIsVoice: true, random: () => 0.1 },
+      { lockedVoice: null },
+    )
+    expect(first).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Fenrir')
+  })
+
+  it('a passed lock of the opposite gender to an explicit mode is stale and re-resolves', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    const decision = await resolveVoiceForReply(
+      db,
+      'acct',
+      'conv',
+      { mode: 'male', inboundIsVoice: true },
+      { lockedVoice: 'Aoede' },
+    )
+    expect(decision).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Fenrir')
+  })
+
+  it('an implausible passed lock reads as no lock', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    const decision = await resolveVoiceForReply(
+      db,
+      'acct',
+      'conv',
+      { mode: 'female', inboundIsVoice: true },
+      { lockedVoice: 'not a voice!!!' },
+    )
+    expect(decision).toEqual({ sendVoice: true, voiceName: 'Aoede' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Aoede')
+  })
+
+  it('undefined opts still load the lock fresh (old behaviour)', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    rows.set('conv', { voice_mode: 'female', resolved_voice: 'Aoede' })
+    await expect(
+      resolveVoiceForReply(db, 'acct', 'conv', {
+        mode: 'random',
+        inboundIsVoice: true,
+        random: () => 0.1, // would roll Fenrir — the stored lock wins
+      }),
+    ).resolves.toEqual({ sendVoice: true, voiceName: 'Aoede' })
+  })
+})
