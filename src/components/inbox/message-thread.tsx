@@ -86,6 +86,7 @@ import {
   type AiAccountStatus,
 } from "@/lib/ai/account-status-cache";
 import { VoiceModeSelect } from "./voice-mode-select";
+import type { ChatVoiceMode } from "@/lib/ai/voice-mode";
 import { SUPPORT_TAG_NAME } from "@/lib/ai/support";
 import { buildReplyPreview } from "./reply-quote";
 import {
@@ -607,6 +608,19 @@ export function MessageThread({
   });
 
   const conversationId = conversation?.id;
+  // Per-chat AI voice reply mode (Option E, male-voice race fix
+  // 2026-12-09): owned HERE, not inside the header select, so the
+  // composer reads the same value the header shows when it sends.
+  // A voice note sent right after changing the mode carries the NEW
+  // selection in its POST body instead of whatever the DB still
+  // holds. Resets to the default when the active conversation
+  // changes (this thread is NOT keyed by conversation in the inbox
+  // page) — the select's fetch-on-mount then lifts the stored mode
+  // for the new chat back up via onChange.
+  const [voiceMode, setVoiceMode] = useState<ChatVoiceMode>("automatic");
+  useEffect(() => {
+    setVoiceMode("automatic");
+  }, [conversationId]);
   const hasUnread = (conversation?.unread_count ?? 0) > 0;
   const hasOlderMessages =
     !!olderPages && olderPages.conversationId === conversationId && olderPages.hasOlder;
@@ -2068,7 +2082,11 @@ export function MessageThread({
           {/* Per-chat AI voice reply mode (Feature 3, batch 8):
               Automatic (follow the customer's message type), Male /
               Female / Random / Voice Only / Text Only. */}
-          <VoiceModeSelect conversationId={conversation.id} />
+          <VoiceModeSelect
+            conversationId={conversation.id}
+            value={voiceMode}
+            onChange={setVoiceMode}
+          />
 
           {/* Contact-panel toggle — desktop only. The contact sidebar
               eats a chunk of horizontal width that crowds the thread on
@@ -2480,6 +2498,7 @@ export function MessageThread({
         conversationId={conversation.id}
         sessionExpired={sessionInfo.expired}
         aiLocked={aiLocked}
+        voiceMode={voiceMode}
         fillText={composerFill}
         onSend={handleSend}
         onSendMedia={handleSendMedia}

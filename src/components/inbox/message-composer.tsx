@@ -58,6 +58,7 @@ import {
 } from "@/components/interactive/interactive-builder";
 import { validateInteractivePayload } from "@/lib/whatsapp/interactive";
 import type { InteractiveMessagePayload, QuickReply } from "@/types";
+import type { ChatVoiceMode } from "@/lib/ai/voice-mode";
 import { QuickReplyPicker } from "./quick-reply-picker";
 
 /** Media content types an agent can send from the composer. */
@@ -155,6 +156,16 @@ interface MessageComposerProps {
    * filling never sends, the agent still presses send.
    */
   fillText?: { text: string; nonce: number } | null;
+  /**
+   * The thread header's current per-chat voice mode, owned by the
+   * thread (Option E, male-voice race fix 2026-12-09). Send-as-voice
+   * carries it in the TTS POST body as `voice_mode`, so a note sent
+   * right after changing the mode is synthesised under the NEW
+   * selection instead of whatever the DB still holds. Undefined
+   * (other callers) → the key is omitted and the route reads the
+   * stored mode, exactly as before.
+   */
+  voiceMode?: ChatVoiceMode;
 }
 
 function formatDuration(seconds: number): string {
@@ -179,6 +190,7 @@ export function MessageComposer({
   replyTo,
   onClearReply,
   fillText,
+  voiceMode,
 }: MessageComposerProps) {
   const t = useTranslations("Inbox.composer");
   const tGate = useTranslations("GatedButton");
@@ -402,6 +414,11 @@ export function MessageComposer({
       // for one round trip instead of two (no second auth, no second
       // conversation/guard load). The reply-to rides along so the
       // voice note quotes the same message a text send would.
+      // `voice_mode` is the thread header's current selection
+      // (Option E, male-voice race fix): the header saves the mode
+      // asynchronously, so the send carries the selection itself —
+      // a note sent right after picking male is synthesised as
+      // Fenrir even though the DB still reads female.
       const res = await fetch("/api/experience/tts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -410,6 +427,7 @@ export function MessageComposer({
           conversation_id: conversationId,
           send: true,
           reply_to_message_id: replyTo?.id,
+          voice_mode: voiceMode,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -503,7 +521,7 @@ export function MessageComposer({
     } finally {
       setTtsSending(false);
     }
-  }, [text, ttsSending, sessionExpired, aiLocked, conversationId, onSendMedia, replyTo?.id, onClearReply, t, pollElevenLabsTask]);
+  }, [text, ttsSending, sessionExpired, aiLocked, conversationId, voiceMode, onSendMedia, replyTo?.id, onClearReply, t, pollElevenLabsTask]);
 
   const handleSend = useCallback(async () => {
     if (sendAsVoice) {

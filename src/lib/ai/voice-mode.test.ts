@@ -661,6 +661,19 @@ describe('resolveVoiceForReply — preloaded lock passthrough (Worker B speed au
     expect(rows.get('conv')?.resolved_voice).toBe('Fenrir')
   })
 
+  it('the mirror case: female mode + a stale Fenrir lock re-resolves to Aoede', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    const decision = await resolveVoiceForReply(
+      db,
+      'acct',
+      'conv',
+      { mode: 'female', inboundIsVoice: true },
+      { lockedVoice: 'Fenrir' },
+    )
+    expect(decision).toEqual({ sendVoice: true, voiceName: 'Aoede' })
+    expect(rows.get('conv')?.resolved_voice).toBe('Aoede')
+  })
+
   it('an implausible passed lock reads as no lock', async () => {
     const { db, rows } = fakeVoiceSettingsDb()
     const decision = await resolveVoiceForReply(

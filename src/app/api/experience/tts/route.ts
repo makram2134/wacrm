@@ -6,13 +6,29 @@ import { loadAiConfig } from '@/lib/ai/config';
 import { loadKeyPool, geminiPoolKeys } from '@/lib/ai/key-pool';
 import {
   decideVoiceReply,
+  isChatVoiceMode,
   loadChatVoiceSettings,
   resolveElevenLabsGenderForMode,
+  saveChatVoiceMode,
+  type ChatVoiceMode,
 } from '@/lib/ai/voice-mode';
 import { isOwnerSendBlockedByAi } from '@/lib/ai/owner-send-guard';
 import { createElevenLabsClient } from '@/lib/elevenlabs/client';
 import { loadElevenLabsConfig } from '@/lib/elevenlabs/config';
-import { synthesizeElevenLabsVoice } from '@/lib/elevenlabs/tts';
+import {
+  convertElevenLabsMp3ToVoiceNote,
+  synthesizeElevenLabsVoiceAsync,
+  waitForElevenLabsTts,
+} from '@/lib/elevenlabs/tts';
+import {
+  ELEVENLABS_TTS_DEDUP_WINDOW_MS,
+  findElevenLabsTtsJob,
+  findRecentProcessingJob,
+  hashElevenLabsTtsInput,
+  insertElevenLabsTtsJob,
+  stringifyCreditsLeft,
+  updateElevenLabsTtsJob,
+} from '../../elevenlabs/helpers';
 import {
   listElevenLabsVoices,
   resolveRegistryVoiceId,
@@ -34,6 +50,8 @@ import {
   resolveTtsVoice,
   synthesizeVoiceWithFallback,
   validateTtsText,
+  GEMINI_FEMALE_VOICES,
+  GEMINI_MALE_VOICES,
   GEMINI_TTS_MODEL,
   GEMINI_TTS_MODEL_FAST,
   TTS_AI_UNAVAILABLE_CODE,
@@ -64,15 +82,23 @@ export const maxDuration = 60;
  * note with the Gemini voice the chat has selected (per-chat voice
  * mode: female → Aoede, male → Fenrir; otherwise the saved
  * `voice_settings.voice`, else Fenrir). Body: { text,
- * conversation_id?, send?, reply_to_message_id? }.
+ * conversation_id?, send?, reply_to_message_id?, voice_mode? } —
+ * `voice_mode` is the thread header's current selection, carried by
+ * the composer so a note sent right after changing the mode uses
+ * the NEW mode (and persists it best-effort); absent/invalid →
+ * the stored mode, exactly as before.
  *
  * ElevenLabs is the PRIMARY provider when it is configured
  * (`resolveTtsProvider`): the per-chat voice maps to a registry
- * gender, the registry voice_id synthesises via
- * `synthesizeElevenLabsVoice`, and the response carries
- * `provider: 'elevenlabs'` + the voice_id actually used. Without
- * a key or a registry voice for the gender, the Gemini path below
- * runs exactly as before (`provider: 'gemini'`).
+ * gender, the registry voice_id synthesises via the async
+ * `synthesizeElevenLabsVoiceAsync` + in-request poll
+ * (`waitForElevenLabsTts`, 40 s budget) — the old sync call
+ * aborted at the client's 30 s timeout on cold first generations —
+ * and the response carries `provider: 'elevenlabs'` + the voice_id
+ * actually used. A job still running at the 40 s deadline answers
+ * 202 with its taskId for the composer to poll; without a key or a
+ * registry voice for the gender, the Gemini path below runs
+ * exactly as before (`provider: 'gemini'`).
  *
  * Speed (measured 2026-12-09, exact owner test text, Aoede):
  * synthesis uses `gemini-3.1-flash-tts-preview` (~4–5 s) instead of
@@ -108,6 +134,36 @@ const VOICE_SETTINGS_COLUMNS =
   'tts_enabled, tts_provider, voice_clone_status, clone_sample_url, voice';
 const VOICE_SETTINGS_COLUMNS_LEGACY =
   'tts_enabled, tts_provider, voice_clone_status, clone_sample_url';
+
+/**
+ * In-request wait budget for an async ElevenLabs generation
+ * (Worker A speed audit, 2026-12-09). The sync POST aborts at the
+ * client's 30 s timeout, so a cold Explore-voice first generation
+ * (>30 s) always failed even though this route allows 60 s. The
+ * async submit acks in ~10 ms (mocked) and the job is polled here
+ * for up to 40 s — leaving room inside maxDuration 60 for the
+ * pre-synthesis loads (~2–3 s), the MP3→Ogg conversion (~0.3–1.5 s
+ * for a short note) and the combined Meta send (~1–2 s). A job
+ * still running at the deadline is NOT a failure: the route
+ * answers 202 with its taskId and the composer polls
+ * GET /api/elevenlabs/tts/[taskId] until it lands.
+ */
+const ELEVENLABS_EXPERIENCE_WAIT_MS = 40_000;
+
+/**
+ * Storage object path for a chat-media public URL
+ * (`…/storage/v1/object/public/chat-media/<path>`), or null when
+ * the URL is not a chat-media URL. Lets a reused completed job
+ * (row has only the public URL) answer with the same
+ * `storage_path` shape as a fresh conversion — the composer needs
+ * it to GC the object if the send fails.
+ */
+function storagePathFromChatMediaUrl(audioUrl: string | null): string | null {
+  if (!audioUrl) return null;
+  const marker = '/chat-media/';
+  const idx = audioUrl.indexOf(marker);
+  return idx >= 0 ? audioUrl.slice(idx + marker.length) : null;
+}
 
 /** PostgREST "column not in schema cache" — the voice column (migration
  *  079) is not applied yet. */
@@ -172,16 +228,58 @@ async function loadVoiceSettings(
  * Before this fix the composer path ignored the per-chat mode
  * entirely: with the mode on female and `voice_settings.voice`
  * still Fenrir, Send-as-voice synthesised a MALE voice note.
+ *
+ * `opts.requestedMode` (Option E, male-voice race fix 2026-12-09)
+ * is the mode the thread header currently shows, carried in the
+ * POST body by the composer. The header saves the mode
+ * asynchronously, so a note sent right after changing it must not
+ * be synthesised under the mode the DB still holds: the requested
+ * mode wins for THIS send, and it is persisted best-effort via
+ * `saveChatVoiceMode` so the DB and the send agree (the save
+ * clears a stale lock on mode change, as designed; the persist is
+ * skipped when the mode already matches the stored one, and a
+ * failed persist never fails the send). When the persist fails, a
+ * stored lock naming the opposite gender to an explicit male /
+ * female request is still dropped — the same belt-and-braces rule
+ * as `resolveVoiceForReply`. With no requested mode the behaviour
+ * is exactly as before (the stored lock wins).
  */
 async function resolveOwnerVoiceOverride(
   supabase: SupabaseClient,
   conversationId: string,
   settings: VoiceSettingsRow | null,
+  opts: { accountId?: string; requestedMode?: ChatVoiceMode | null } = {},
 ): Promise<string | null> {
-  const { mode, lockedVoice } = await loadChatVoiceSettings(
-    supabase,
-    conversationId
-  );
+  const { mode: storedMode, lockedVoice: storedLock } =
+    await loadChatVoiceSettings(supabase, conversationId);
+  let mode = storedMode;
+  let lockedVoice = storedLock;
+  const requestedMode = opts.requestedMode ?? null;
+  if (requestedMode && requestedMode !== storedMode) {
+    mode = requestedMode;
+    if (opts.accountId) {
+      const saved = await saveChatVoiceMode(
+        supabase,
+        opts.accountId,
+        conversationId,
+        requestedMode,
+      ).catch(() => false);
+      // The save clears a stale lock on mode change, so a saved
+      // mode means the lock is gone; an unsaved one keeps the lock
+      // below, where the stale-opposite-gender check still applies.
+      if (saved) lockedVoice = null;
+    }
+    if (lockedVoice) {
+      const staleOppositeGender =
+        (mode === 'male' &&
+          (GEMINI_FEMALE_VOICES as readonly string[]).includes(
+            lockedVoice,
+          )) ||
+        (mode === 'female' &&
+          (GEMINI_MALE_VOICES as readonly string[]).includes(lockedVoice));
+      if (staleOppositeGender) lockedVoice = null;
+    }
+  }
   if (lockedVoice) return lockedVoice;
   const decision = decideVoiceReply({
     mode,
@@ -286,6 +384,17 @@ export async function POST(request: Request) {
       body.reply_to_message_id.trim()
         ? body.reply_to_message_id.trim()
         : undefined;
+    // The thread header's current selection, carried by the composer
+    // (Option E, male-voice race fix 2026-12-09): the header saves
+    // the mode asynchronously, so a voice note sent right after
+    // changing it must not be synthesised under the mode the DB
+    // still holds. Absent or invalid → exactly today's DB-read
+    // behaviour below.
+    const requestedMode: ChatVoiceMode | null =
+      typeof body.voice_mode === 'string' &&
+      isChatVoiceMode(body.voice_mode)
+        ? body.voice_mode
+        : null;
 
     // The independent loads run together instead of serially — each
     // is ~0.6 s from the serverless runtime, so the old serial
@@ -369,7 +478,10 @@ export async function POST(request: Request) {
     // both must settle before synthesis starts.
     const [voiceOverride, guardBlocked] = await Promise.all([
       conversationId
-        ? resolveOwnerVoiceOverride(supabase, conversationId, settings)
+        ? resolveOwnerVoiceOverride(supabase, conversationId, settings, {
+            accountId,
+            requestedMode,
+          })
         : Promise.resolve(null),
       sendRequested
         ? (async (): Promise<boolean> => {
@@ -452,25 +564,170 @@ export async function POST(request: Request) {
       elevenLabs.config &&
       elevenLabsVoiceId
     ) {
-      // ElevenLabs synthesis (same { text, storage, accountId }
-      // deps as the Gemini path; the registry row's engine, else
-      // 'el'). A failure here is reported as a 503 — it does NOT
-      // fall back to Gemini: the key/voice is configured, so a
-      // Gemini retry would hide a real ElevenLabs problem.
+      // ElevenLabs, async-first (Worker A speed audit, 2026-12-09).
+      // The old sync POST aborted at the client's 30 s timeout, so
+      // a cold Explore-voice first generation (>30 s) always failed
+      // with 'ElevenLabs TTS timed out…' even though this route
+      // allows 60 s. The async submit acks in ~10 ms (mocked) and
+      // the job is polled in-request for up to 40 s; a job still
+      // running at the deadline answers 202 with its taskId and the
+      // composer polls GET /api/elevenlabs/tts/[taskId] until it
+      // lands — no second POST, no second charge. A failure here is
+      // reported as a 503 — it does NOT fall back to Gemini: the
+      // key/voice is configured, so a Gemini retry would hide a
+      // real ElevenLabs problem.
       const client = createElevenLabsClient(elevenLabs.config);
-      result = await synthesizeElevenLabsVoice({
-        config: elevenLabs.config,
-        text: validated.text,
-        voiceId: elevenLabsVoiceId,
-        engine: resolveElevenLabsEngine(
-          elevenLabs.voices,
-          elevenLabsVoiceId,
-        ),
-        storage,
-        accountId,
-        client,
-      });
+      const engine = resolveElevenLabsEngine(
+        elevenLabs.voices,
+        elevenLabsVoiceId,
+      );
       voiceUsed = elevenLabsVoiceId;
+      // Duplicate-submit protection: an identical job already
+      // processing for this user (same text + voice + engine,
+      // last 5 min) reuses its taskId — a retry after a 202, or a
+      // double submit, never makes a second upstream POST.
+      const inputHash = hashElevenLabsTtsInput(validated.text);
+      const duplicate = await findRecentProcessingJob(supabase, {
+        accountId,
+        userId,
+        voiceId: elevenLabsVoiceId,
+        engine,
+        inputHash,
+        windowMs: ELEVENLABS_TTS_DEDUP_WINDOW_MS,
+      });
+      let taskId: string | null = duplicate?.task_id ?? null;
+      let jobPersisted = duplicate !== null;
+      if (!taskId) {
+        const queued = await synthesizeElevenLabsVoiceAsync({
+          config: elevenLabs.config,
+          text: validated.text,
+          voiceId: elevenLabsVoiceId,
+          engine,
+          accountId,
+          client,
+        });
+        if (!queued.ok) {
+          return NextResponse.json(
+            { error: queued.message, code: queued.code },
+            { status: 503 },
+          );
+        }
+        taskId = queued.taskId;
+        // Persist BEFORE waiting: the composer polls this row, so
+        // a taskId without a row would be a dead end. A missing
+        // jobs table (migration 085 not applied) does not block
+        // the in-request wait — it only blocks the 202/poll path,
+        // which then answers 503 honestly instead of handing out
+        // an unpollable taskId.
+        const { error: insertError } = await insertElevenLabsTtsJob(
+          supabase,
+          {
+            account_id: accountId,
+            user_id: userId,
+            task_id: taskId,
+            conversation_id: conversationId,
+            status: 'processing',
+            audio_url: null,
+            credits_left: null,
+            input_chars: validated.text.length,
+            input_hash: inputHash,
+            error: null,
+            voice_id: elevenLabsVoiceId,
+            engine,
+          },
+        );
+        if (insertError) {
+          console.error(
+            '[experience/tts] elevenlabs job persist failed:',
+            insertError.message,
+          );
+        } else {
+          jobPersisted = true;
+        }
+      }
+      const waited = await waitForElevenLabsTts(client, taskId, {
+        deadlineMs: ELEVENLABS_EXPERIENCE_WAIT_MS,
+      });
+      if (waited.status === 'failed') {
+        const message = waited.error ?? 'ElevenLabs generation failed.';
+        if (jobPersisted) {
+          await updateElevenLabsTtsJob(supabase, {
+            accountId,
+            taskId,
+            patch: { status: 'failed', error: message },
+          }).catch(() => {});
+        }
+        return NextResponse.json(
+          { error: message, code: TTS_PROVIDER_ERROR_CODE },
+          { status: 503 },
+        );
+      }
+      if (waited.status === 'unknown') {
+        // Still generating — NOT a failure, and the row is never
+        // marked failed. The composer polls the same taskId; a
+        // retry reuses it via the duplicate check above.
+        if (!jobPersisted) {
+          return NextResponse.json(
+            {
+              error:
+                'The generation was queued but could not be tracked — try again.',
+              code: TTS_PROVIDER_ERROR_CODE,
+            },
+            { status: 503 },
+          );
+        }
+        return NextResponse.json(
+          {
+            status: 'processing',
+            task_id: taskId,
+            provider: 'elevenlabs',
+            voice: voiceUsed,
+          },
+          { status: 202 },
+        );
+      }
+      // Completed in-request. A reused duplicate may already have
+      // been converted by the request that owns it — reuse its
+      // stored audio instead of converting + uploading again.
+      const existingRow = duplicate
+        ? await findElevenLabsTtsJob(supabase, accountId, taskId)
+        : null;
+      const existingPath =
+        existingRow?.status === 'completed'
+          ? storagePathFromChatMediaUrl(existingRow.audio_url)
+          : null;
+      if (existingRow?.status === 'completed' && existingRow.audio_url && existingPath) {
+        result = {
+          ok: true,
+          audioUrl: existingRow.audio_url,
+          storagePath: existingPath,
+        };
+      } else {
+        result = await convertElevenLabsMp3ToVoiceNote({
+          mp3Url: waited.audioUrl ?? '',
+          storage,
+          accountId,
+        });
+        if (jobPersisted) {
+          if (result.ok) {
+            await updateElevenLabsTtsJob(supabase, {
+              accountId,
+              taskId,
+              patch: {
+                status: 'completed',
+                audio_url: result.audioUrl,
+                credits_left: stringifyCreditsLeft(waited.creditsLeft),
+              },
+            }).catch(() => {});
+          } else {
+            await updateElevenLabsTtsJob(supabase, {
+              accountId,
+              taskId,
+              patch: { status: 'failed', error: result.message },
+            }).catch(() => {});
+          }
+        }
+      }
     } else {
       // Key-pool fallback (Feature 2, batch 8): the primary key is
       // tried first, then the account's Gemini pool keys — but only
@@ -566,6 +823,13 @@ export async function POST(request: Request) {
           provider,
           message_id: sent.messageId,
           whatsapp_message_id: sent.whatsappMessageId,
+          // Worker C fire-and-forget (2026-12-09): Meta may have
+          // delivered while the messages row failed to persist, so
+          // message_id can be null with persisted false — that is
+          // still a delivered note, never a failure, and the
+          // composer confirms it from whatsapp_message_id instead
+          // of posting again (a second POST would send it twice).
+          persisted: sent.persisted,
         });
       } catch (err) {
         await supabase.storage

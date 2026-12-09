@@ -47,9 +47,29 @@ const MODES: ChatVoiceMode[] = [
   "text_only",
 ];
 
-export function VoiceModeSelect({ conversationId }: { conversationId: string }) {
+export function VoiceModeSelect({
+  conversationId,
+  value,
+  onChange,
+}: {
+  conversationId: string;
+  /**
+   * The thread owns this state (Option E, male-voice race fix
+   * 2026-12-09): the composer reads the same value when it sends,
+   * so a voice note sent right after changing the mode carries the
+   * NEW selection instead of whatever the DB still holds. The
+   * select stays in charge of loading + saving: fetch-on-mount lifts
+   * the stored mode up via `onChange`, and a user change sets the
+   * new value optimistically (via `onChange`) before POSTing it —
+   * on failure the previous value is restored the same way.
+   * The fetched mode is validated against MODES locally (not via
+   * `isChatVoiceMode`): that module transitively imports server-only
+   * code through `@/lib/experience/tts`.
+   */
+  value: ChatVoiceMode;
+  onChange: (mode: ChatVoiceMode) => void;
+}) {
   const t = useTranslations("Inbox.messageThread");
-  const [mode, setMode] = useState<ChatVoiceMode>("automatic");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -57,7 +77,13 @@ export function VoiceModeSelect({ conversationId }: { conversationId: string }) 
     fetch(`/api/ai/voice-mode/${conversationId}`)
       .then((r) => r.json())
       .then((j) => {
-        if (alive && typeof j?.mode === "string") setMode(j.mode);
+        if (
+          alive &&
+          typeof j?.mode === "string" &&
+          (MODES as readonly string[]).includes(j.mode)
+        ) {
+          onChange(j.mode as ChatVoiceMode);
+        }
       })
       .catch(() => {
         // Fail-open: the select keeps showing Automatic.
@@ -65,11 +91,11 @@ export function VoiceModeSelect({ conversationId }: { conversationId: string }) 
     return () => {
       alive = false;
     };
-  }, [conversationId]);
+  }, [conversationId, onChange]);
 
   const change = async (next: ChatVoiceMode) => {
-    const prev = mode;
-    setMode(next);
+    const prev = value;
+    onChange(next);
     setBusy(true);
     try {
       const res = await fetch(`/api/ai/voice-mode/${conversationId}`, {
@@ -80,25 +106,25 @@ export function VoiceModeSelect({ conversationId }: { conversationId: string }) 
       if (!res.ok) {
         const j = await res.json().catch(() => ({}));
         toast.error(j?.error ?? t("voiceModeUpdateError"));
-        setMode(prev);
+        onChange(prev);
       }
     } catch {
       toast.error(t("voiceModeUpdateError"));
-      setMode(prev);
+      onChange(prev);
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Select value={mode} onValueChange={(v) => void change(v as ChatVoiceMode)} disabled={busy}>
+    <Select value={value} onValueChange={(v) => void change(v as ChatVoiceMode)} disabled={busy}>
       <SelectTrigger
         className="h-7 w-auto gap-1.5 border-[#E9EDEF] text-xs text-[#667781] [&>svg:last-child]:hidden"
         aria-label={t("voiceModeLabel")}
         title={t("voiceModeLabel")}
       >
-        {MODE_ICONS[mode]}
-        <span className="hidden sm:inline">{t(`voiceMode_${mode}`)}</span>
+        {MODE_ICONS[value]}
+        <span className="hidden sm:inline">{t(`voiceMode_${value}`)}</span>
       </SelectTrigger>
       <SelectContent>
         {MODES.map((m) => (
