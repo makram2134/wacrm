@@ -116,6 +116,50 @@ export function decideVoiceReply(args: DecideVoiceReplyArgs): VoiceReplyDecision
   }
 }
 
+/**
+ * Which ElevenLabs registry gender a reply needs, from the voice
+ * already resolved for it (a Gemini voice name from
+ * `resolveVoiceForReply` / `resolveOwnerVoiceOverride`) or the
+ * per-chat mode. Pure — no DB, no network.
+ *
+ *   - A known Gemini voice name decides: Aoede / Kore / Sulafat →
+ *     female, Fenrir / Charon → male. This is the authoritative
+ *     source for `random` (the roll already happened) and for
+ *     `automatic` / `voice_only` (the resolved voice is the account
+ *     default).
+ *   - An unknown name falls through to an explicit male / female
+ *     mode, then to the account default voice's gender, then to
+ *     'male' (the account default voice is Fenrir).
+ */
+export function resolveElevenLabsGenderForMode(args: {
+  voiceName?: string | null
+  mode?: ChatVoiceMode | null
+  defaultVoice?: string | null
+}): 'male' | 'female' {
+  const genderOfName = (
+    name: string | null | undefined,
+  ): 'male' | 'female' | null => {
+    if (!name) return null
+    if ((GEMINI_FEMALE_VOICES as readonly string[]).includes(name)) {
+      return 'female'
+    }
+    if ((GEMINI_MALE_VOICES as readonly string[]).includes(name)) {
+      return 'male'
+    }
+    return null
+  }
+  return (
+    genderOfName(args.voiceName) ??
+    (args.mode === 'female'
+      ? 'female'
+      : args.mode === 'male'
+        ? 'male'
+        : null) ??
+    genderOfName(args.defaultVoice) ??
+    'male'
+  )
+}
+
 // ============================================================
 // Per-chat storage (fail-open: missing table → default 'automatic')
 // ============================================================
@@ -141,6 +185,45 @@ export async function loadChatVoiceMode(
       : DEFAULT_CHAT_VOICE_MODE
   } catch {
     return DEFAULT_CHAT_VOICE_MODE
+  }
+}
+
+/**
+ * Load the chat's voice mode AND its locked resolved voice in one
+ * query (same row, same table). Used by the owner-composer TTS route
+ * so resolving the reply voice costs one round trip, not two.
+ * Fail-open: a missing table/row reads as the default mode with no
+ * lock, and a missing `resolved_voice` column (migration 084 not
+ * applied yet) falls back to a mode-only read — the caller then
+ * resolves fresh, i.e. today's behaviour. Never throws.
+ */
+export async function loadChatVoiceSettings(
+  db: SupabaseClient,
+  conversationId: string,
+): Promise<{ mode: ChatVoiceMode; lockedVoice: string | null }> {
+  try {
+    const { data, error } = await db
+      .from('conversation_voice_settings')
+      .select('voice_mode, resolved_voice')
+      .eq('conversation_id', conversationId)
+      .maybeSingle()
+    if (!error && data) {
+      return {
+        mode: isChatVoiceMode(data.voice_mode)
+          ? data.voice_mode
+          : DEFAULT_CHAT_VOICE_MODE,
+        lockedVoice: isPlausibleVoiceName(data.resolved_voice)
+          ? data.resolved_voice
+          : null,
+      }
+    }
+    if (error && isMissingResolvedVoiceColumnError(error)) {
+      const mode = await loadChatVoiceMode(db, conversationId)
+      return { mode, lockedVoice: null }
+    }
+    return { mode: DEFAULT_CHAT_VOICE_MODE, lockedVoice: null }
+  } catch {
+    return { mode: DEFAULT_CHAT_VOICE_MODE, lockedVoice: null }
   }
 }
 

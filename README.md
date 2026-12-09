@@ -67,6 +67,8 @@ the better pick: [wacrm vs Kommo](https://wacrm.tech/blog/wacrm-vs-kommo) ·
   Add a **knowledge base** (FAQs, policies, product docs) and it
   answers from your own content — hybrid retrieval (Postgres full-text,
   or semantic pgvector when an embeddings key is set).
+  Voice replies can use ElevenLabsOfficial TTS instead of Gemini —
+  see [docs/elevenlabs-tts.md](./docs/elevenlabs-tts.md).
 - **Real-time dashboard** — response times, daily volume, pipeline
   value, cross-module activity feed.
 - **Team accounts** — invite teammates by link, role-based access
@@ -189,6 +191,9 @@ Key pages:
   trace id to quote to Meta support
 - [Several WABAs on one deployment](./docs/multi-waba.md) — one Meta
   App or several; how `META_APP_SECRET` takes a comma-separated list
+- [ElevenLabsOfficial TTS](./docs/elevenlabs-tts.md) — voice replies
+  with ElevenLabsOfficial instead of Gemini: key setup (Vercel env
+  vs Settings), voice registry, key rotation
 - [Auth emails](./docs/auth-emails.md) — what Supabase must allow so
   confirmation and password-reset links come back to *your* domain
   instead of `localhost:3000`, and how `/auth/callback` handles them

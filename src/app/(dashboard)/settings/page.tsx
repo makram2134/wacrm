@@ -41,6 +41,7 @@ import { InboxSettings } from '@/components/settings/inbox-settings';
 import { MembersTab } from '@/components/settings/members-tab';
 import { OpsSettingsSection } from '@/components/settings/ops-settings-section';
 import { ApiKeysSettings } from '@/components/settings/api-keys-settings';
+import { ElevenLabsSettings } from '@/components/settings/elevenlabs-settings';
 import {
   resolveSection,
   type SettingsSection,
@@ -393,7 +394,14 @@ function SettingsPageInner() {
     ),
     members: <MembersTab />,
     ops: <OpsSettingsSection />,
-    api: <ApiKeysSettings />,
+    api: (
+      <>
+        <ApiKeysSettings />
+        <div className="mt-6">
+          <ElevenLabsSettings />
+        </div>
+      </>
+    ),
   };
 
   return (

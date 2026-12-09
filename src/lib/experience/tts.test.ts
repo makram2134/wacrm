@@ -1,17 +1,25 @@
 import { describe, it, expect, vi } from 'vitest'
+import type { ElevenLabsConfig } from '@/lib/elevenlabs/client'
+import type { ElevenLabsVoiceRow } from '@/lib/elevenlabs/voices'
 import {
   getTtsStatus,
+  resolveElevenLabsEngine,
+  resolveTtsProvider,
   resolveTtsSynthesis,
   resolveTtsVoice,
   synthesizeVoiceWithFallback,
   validateTtsText,
+  isFetchTimeout,
   DEFAULT_TTS_VOICE,
   GEMINI_FEMALE_VOICE,
+  GEMINI_TTS_MODEL,
+  GEMINI_TTS_MODEL_FAST,
   TTS_MAX_CHARS,
   TTS_NOT_CONFIGURED_CODE,
   TTS_PROVIDER_NOT_SUPPORTED_CODE,
   TTS_AI_UNAVAILABLE_CODE,
   TTS_PROVIDER_ERROR_CODE,
+  TTS_PROVIDER_TIMEOUT_CODE,
   TTS_EMPTY_AUDIO_CODE,
   TTS_UPLOAD_FAILED_CODE,
   type TtsStorage,
@@ -139,12 +147,25 @@ describe('getTtsStatus', () => {
   it('reports provider-not-supported for a named but unwired provider', () => {
     const status = getTtsStatus({
       tts_enabled: true,
-      tts_provider: 'elevenlabs',
+      tts_provider: 'acme',
       voice_clone_status: 'none',
       clone_sample_url: null,
     })
     expect(status.configured).toBe(false)
     expect(status.code).toBe(TTS_PROVIDER_NOT_SUPPORTED_CODE)
+  })
+
+  it('reports configured for elevenlabs now that it is wired', () => {
+    const status = getTtsStatus({
+      tts_enabled: true,
+      tts_provider: 'elevenlabs',
+      voice_clone_status: 'none',
+      clone_sample_url: null,
+    })
+    expect(status.configured).toBe(true)
+    expect(status.provider).toBe('elevenlabs')
+    expect(status.code).toBeNull()
+    expect(status.message).toContain('ElevenLabs')
   })
 
   it('reports configured for gemini with the male default voice', () => {
@@ -195,7 +216,7 @@ describe('resolveTtsSynthesis', () => {
     const result = await resolveTtsSynthesis({
       settings: {
         tts_enabled: true,
-        tts_provider: 'elevenlabs',
+        tts_provider: 'acme',
         voice_clone_status: 'none',
         clone_sample_url: null,
       },
@@ -358,6 +379,103 @@ describe('resolveTtsSynthesis', () => {
     expect(result.ok).toBe(false)
     if (!result.ok) expect(result.code).toBe(TTS_UPLOAD_FAILED_CODE)
   })
+
+  it('uses the passed model in the endpoint URL (fast model)', async () => {
+    let seenUrl = ''
+    const captureFetch = vi.fn(async (url: string) => {
+      seenUrl = url
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ inlineData: { data: pcmBase64() } }] } },
+          ],
+        }),
+      } as unknown as Response
+    })
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+      model: GEMINI_TTS_MODEL_FAST,
+      fetchImpl: captureFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    expect(seenUrl).toContain(`models/${GEMINI_TTS_MODEL_FAST}:generateContent`)
+    expect(seenUrl).not.toContain(GEMINI_TTS_MODEL)
+  })
+
+  it('defaults to the 2.5 model when no model is passed (auto-reply unchanged)', async () => {
+    let seenUrl = ''
+    const captureFetch = vi.fn(async (url: string) => {
+      seenUrl = url
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ inlineData: { data: pcmBase64() } }] } },
+          ],
+        }),
+      } as unknown as Response
+    })
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+      fetchImpl: captureFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    expect(seenUrl).toContain(`models/${GEMINI_TTS_MODEL}:generateContent`)
+  })
+
+  it('returns tts_provider_timeout when the Gemini call times out', async () => {
+    const timeoutError = new DOMException(
+      'The operation timed out.',
+      'TimeoutError',
+    )
+    const timingOutFetch = vi.fn(async () => {
+      throw timeoutError
+    })
+    const result = await resolveTtsSynthesis({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      aiConfig,
+      storage: fakeStorage().storage,
+      accountId,
+      fetchImpl: timingOutFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) {
+      expect(result.code).toBe(TTS_PROVIDER_TIMEOUT_CODE)
+      expect(result.message).toMatch(/timed out/i)
+    }
+  })
+})
+
+describe('isFetchTimeout', () => {
+  it('recognises TimeoutError and AbortError by name', () => {
+    expect(
+      isFetchTimeout(new DOMException('x', 'TimeoutError')),
+    ).toBe(true)
+    expect(isFetchTimeout(new DOMException('x', 'AbortError'))).toBe(true)
+  })
+
+  it('recognises timeout wording in the message', () => {
+    expect(
+      isFetchTimeout(new Error('The operation was aborted due to timeout')),
+    ).toBe(true)
+  })
+
+  it('rejects plain connection errors', () => {
+    expect(isFetchTimeout(new Error('fetch failed'))).toBe(false)
+    expect(isFetchTimeout(null)).toBe(false)
+  })
 })
 
 describe('synthesizeVoiceWithFallback (Feature 2)', () => {
@@ -425,6 +543,69 @@ describe('synthesizeVoiceWithFallback (Feature 2)', () => {
     expect(emptyFetch).toHaveBeenCalledTimes(1)
   })
 
+  it('does NOT cascade through the pool on a timeout (model is slow, not the key)', async () => {
+    const timingOutFetch = vi.fn(async () => {
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    })
+    const result = await synthesizeVoiceWithFallback({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      candidates: [
+        { apiKey: 'key-1', baseUrl: null },
+        { apiKey: 'key-2', baseUrl: null },
+        { apiKey: 'key-3', baseUrl: null },
+      ],
+      storage: fakeStorage().storage,
+      accountId,
+      fetchImpl: timingOutFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(false)
+    if (!result.ok) expect(result.code).toBe(TTS_PROVIDER_TIMEOUT_CODE)
+    // One attempt only — retrying the pool would burn 30 s per key.
+    expect(timingOutFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('passes the model override through to every fallback attempt', async () => {
+    const seenUrls: string[] = []
+    const flakyFetch = vi.fn(async (url: string, init: { headers?: Record<string, string> }) => {
+      seenUrls.push(url)
+      const key = init.headers?.['x-goog-api-key'] ?? ''
+      if (key === 'key-1') {
+        return {
+          ok: false,
+          status: 429,
+          text: async () => 'quota exceeded',
+        } as unknown as Response
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          candidates: [
+            { content: { parts: [{ inlineData: { data: pcmBase64() } }] } },
+          ],
+        }),
+      } as unknown as Response
+    })
+    const result = await synthesizeVoiceWithFallback({
+      settings: GEMINI_SETTINGS,
+      text: 'Hello',
+      candidates: [
+        { apiKey: 'key-1', baseUrl: null },
+        { apiKey: 'key-2', baseUrl: null },
+      ],
+      storage: fakeStorage().storage,
+      accountId,
+      model: GEMINI_TTS_MODEL_FAST,
+      fetchImpl: flakyFetch as unknown as typeof fetch,
+    })
+    expect(result.ok).toBe(true)
+    expect(seenUrls).toHaveLength(2)
+    for (const url of seenUrls) {
+      expect(url).toContain(`models/${GEMINI_TTS_MODEL_FAST}:generateContent`)
+    }
+  })
+
   it('returns tts_ai_unavailable with no candidates', async () => {
     const result = await synthesizeVoiceWithFallback({
       settings: GEMINI_SETTINGS,
@@ -460,5 +641,118 @@ describe('synthesizeVoiceWithFallback (Feature 2)', () => {
       body.generationConfig?.speechConfig?.voiceConfig?.prebuiltVoiceConfig
         ?.voiceName,
     ).toBe('Aoede')
+  })
+})
+
+describe('resolveTtsProvider', () => {
+  const elevenLabsConfig: ElevenLabsConfig = {
+    apiKey: 'el-test-key',
+    baseUrl: 'https://elevenlabsofficial.com',
+  }
+
+  it("returns 'elevenlabs' when the toggle is on, a key exists, and a registry voice is available", () => {
+    expect(
+      resolveTtsProvider({
+        elevenLabsConfig,
+        elevenLabsVoiceId: 'voice-f-1',
+        settings: GEMINI_SETTINGS,
+      }),
+    ).toBe('elevenlabs')
+  })
+
+  it("returns 'gemini' when no ElevenLabs key is configured", () => {
+    expect(
+      resolveTtsProvider({
+        elevenLabsConfig: null,
+        elevenLabsVoiceId: 'voice-f-1',
+        settings: GEMINI_SETTINGS,
+      }),
+    ).toBe('gemini')
+  })
+
+  it("returns 'gemini' when the registry has no voice for the gender", () => {
+    expect(
+      resolveTtsProvider({
+        elevenLabsConfig,
+        elevenLabsVoiceId: null,
+        settings: GEMINI_SETTINGS,
+      }),
+    ).toBe('gemini')
+    expect(
+      resolveTtsProvider({
+        elevenLabsConfig,
+        elevenLabsVoiceId: '',
+        settings: GEMINI_SETTINGS,
+      }),
+    ).toBe('gemini')
+  })
+
+  it("returns 'gemini' when the TTS toggle is off, even with a key and a voice", () => {
+    expect(
+      resolveTtsProvider({
+        elevenLabsConfig,
+        elevenLabsVoiceId: 'voice-f-1',
+        settings: { ...GEMINI_SETTINGS, tts_enabled: false },
+      }),
+    ).toBe('gemini')
+  })
+
+  it("returns 'gemini' with no voice_settings row at all", () => {
+    expect(
+      resolveTtsProvider({
+        elevenLabsConfig,
+        elevenLabsVoiceId: 'voice-f-1',
+        settings: null,
+      }),
+    ).toBe('gemini')
+  })
+
+  it("returns 'elevenlabs' even when the saved provider still says gemini (the key + voice are the switch)", () => {
+    expect(
+      resolveTtsProvider({
+        elevenLabsConfig,
+        elevenLabsVoiceId: 'voice-m-1',
+        settings: { ...GEMINI_SETTINGS, tts_provider: 'gemini' },
+      }),
+    ).toBe('elevenlabs')
+  })
+})
+
+describe('resolveElevenLabsEngine', () => {
+  function row(overrides: Partial<ElevenLabsVoiceRow>): ElevenLabsVoiceRow {
+    return {
+      id: 'row-1',
+      account_id: 'acc-1',
+      gender: 'female',
+      voice_id: 'voice-f-1',
+      engine: 'el',
+      label: null,
+      is_default: true,
+      created_at: '2026-12-09T00:00:00.000Z',
+      updated_at: '2026-12-09T00:00:00.000Z',
+      ...overrides,
+    }
+  }
+
+  it("returns the engine the voice was registered with", () => {
+    expect(
+      resolveElevenLabsEngine(
+        [row({ voice_id: 'voice-f-1', engine: 'cartesia' })],
+        'voice-f-1',
+      ),
+    ).toBe('cartesia')
+  })
+
+  it("falls back to 'el' when the voice is not in the registry", () => {
+    expect(resolveElevenLabsEngine([row({})], 'voice-unknown')).toBe('el')
+  })
+
+  it("falls back to 'el' when the stored engine is not a known engine", () => {
+    expect(
+      resolveElevenLabsEngine(
+        [row({ voice_id: 'voice-f-1', engine: 'mystery' })],
+        'voice-f-1',
+      ),
+    ).toBe('el')
   })
 })

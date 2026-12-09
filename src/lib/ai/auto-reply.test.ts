@@ -18,6 +18,11 @@ const h = vi.hoisted(() => ({
   loadChatVoiceMode: vi.fn(),
   resolveVoiceForReply: vi.fn(),
   synthesizeVoiceWithFallback: vi.fn(),
+  loadElevenLabsConfig: vi.fn(),
+  listElevenLabsVoices: vi.fn(),
+  resolveRegistryVoiceId: vi.fn(),
+  createElevenLabsClient: vi.fn(),
+  synthesizeElevenLabsVoice: vi.fn(),
   state: {
     conv: null as Record<string, unknown> | null,
     autoResponders: [] as { id: string }[],
@@ -43,6 +48,12 @@ const h = vi.hoisted(() => ({
     // Voice-reply mode for the conversation under test (default
     // 'automatic', mirroring the real loader's default).
     voiceMode: 'automatic' as string,
+    // voice_settings row for the account under test (default null =
+    // no row, i.e. TTS not configured). ElevenLabs tests set an
+    // enabled row.
+    voiceSettings: null as Record<string, unknown> | null,
+    // ElevenLabs registry rows for the account under test.
+    registryVoices: [] as Record<string, unknown>[],
   },
 }))
 
@@ -82,12 +93,75 @@ vi.mock('@/lib/flows/meta-send', () => ({
 vi.mock('./voice-mode', () => ({
   loadChatVoiceMode: h.loadChatVoiceMode,
   resolveVoiceForReply: h.resolveVoiceForReply,
+  // Mirror of the real `resolveElevenLabsGenderForMode` (see
+  // `./voice-mode`): a known Gemini voice name decides, then an
+  // explicit mode, then the default voice, then male.
+  resolveElevenLabsGenderForMode: (args: {
+    voiceName?: string | null
+    mode?: string | null
+    defaultVoice?: string | null
+  }) => {
+    const female = ['Aoede', 'Kore', 'Sulafat']
+    const male = ['Fenrir', 'Charon']
+    if (args.voiceName && female.includes(args.voiceName)) return 'female'
+    if (args.voiceName && male.includes(args.voiceName)) return 'male'
+    if (args.mode === 'female') return 'female'
+    if (args.mode === 'male') return 'male'
+    if (args.defaultVoice && female.includes(args.defaultVoice)) {
+      return 'female'
+    }
+    return 'male'
+  },
+}))
+vi.mock('@/lib/elevenlabs/config', () => ({
+  loadElevenLabsConfig: h.loadElevenLabsConfig,
+}))
+vi.mock('@/lib/elevenlabs/voices', () => ({
+  listElevenLabsVoices: h.listElevenLabsVoices,
+  // Mirror of the real `resolveRegistryVoiceId`: the gender's
+  // default first, else its first row, else null.
+  resolveRegistryVoiceId: (
+    voices: { gender: string; voice_id: string; is_default: boolean }[],
+    gender: string,
+  ) => {
+    const forGender = voices.filter((v) => v.gender === gender)
+    if (forGender.length === 0) return null
+    return (forGender.find((v) => v.is_default) ?? forGender[0]).voice_id
+  },
+}))
+vi.mock('@/lib/elevenlabs/client', () => ({
+  createElevenLabsClient: h.createElevenLabsClient,
+}))
+vi.mock('@/lib/elevenlabs/tts', () => ({
+  synthesizeElevenLabsVoice: h.synthesizeElevenLabsVoice,
 }))
 vi.mock('@/lib/experience/tts', () => ({
   resolveTtsVoice: () => 'Fenrir',
   synthesizeVoiceWithFallback: h.synthesizeVoiceWithFallback,
   TTS_AI_UNAVAILABLE_CODE: 'tts_ai_unavailable',
   TTS_AI_UNAVAILABLE_MESSAGE: 'The AI key is not available.',
+  // Mirror of the real `resolveTtsProvider`: ElevenLabs only when
+  // the toggle is on AND a key is configured AND a registry voice
+  // exists for the gender.
+  resolveTtsProvider: (input: {
+    elevenLabsConfig: unknown
+    elevenLabsVoiceId: string | null
+    settings: { tts_enabled?: boolean | null } | null
+  }) =>
+    input.settings?.tts_enabled === true &&
+    input.elevenLabsConfig &&
+    input.elevenLabsVoiceId
+      ? 'elevenlabs'
+      : 'gemini',
+  resolveElevenLabsEngine: (
+    voices: { voice_id: string; engine: string }[],
+    voiceId: string,
+  ) => {
+    const row = voices.find((v) => v.voice_id === voiceId)
+    return row && ['el', 'elpro', 'hailuo', 'cartesia'].includes(row.engine)
+      ? row.engine
+      : 'el'
+  },
 }))
 vi.mock('@/lib/whatsapp/meta-api', () => ({
   sendTypingIndicator: h.sendTypingIndicator,
@@ -168,6 +242,19 @@ vi.mock('./admin-client', () => ({
         }
         return chain
       }
+      // voice_settings row for the dispatch (TTS toggle + saved
+      // provider + saved voice). The default branch below would
+      // return the conversation row instead — wrong shape.
+      if (table === 'voice_settings') {
+        return {
+          select: () => ({
+            eq: () => ({
+              maybeSingle: () =>
+                Promise.resolve({ data: h.state.voiceSettings, error: null }),
+            }),
+          }),
+        }
+      }
       // conversations
       return {
         select: () => ({
@@ -246,6 +333,18 @@ beforeEach(() => {
   h.state.pastOrders = []
   h.state.savedMemory = null
   h.state.voiceMode = 'automatic'
+  h.state.voiceSettings = null
+  h.state.registryVoices = []
+  h.loadElevenLabsConfig.mockResolvedValue(null)
+  h.listElevenLabsVoices.mockImplementation(
+    async () => h.state.registryVoices,
+  )
+  h.createElevenLabsClient.mockReturnValue({})
+  h.synthesizeElevenLabsVoice.mockResolvedValue({
+    ok: false,
+    code: 'elevenlabs_not_configured',
+    message: 'ElevenLabs is not configured.',
+  })
   h.loadChatVoiceMode.mockImplementation(async () => h.state.voiceMode)
   // Mirrors the real `decideVoiceReply` matrix (see `./voice-mode`).
   h.resolveVoiceForReply.mockImplementation(
@@ -1175,5 +1274,160 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
       expect.objectContaining({ conversationId: 'conv-1' }),
     )
     warn.mockRestore()
+  })
+})
+
+describe('dispatchInboundToAiReply — ElevenLabs voice replies', () => {
+  // ElevenLabs is the PRIMARY voice provider when it is configured
+  // (key + registry voice for the gender). The branch lives inside
+  // `synthesizeAiVoiceReply`, so the dispatcher's outage contract
+  // (throw / { ok: false } → text fallback, except voice_only)
+  // must hold for ElevenLabs exactly as it does for Gemini.
+  function enableElevenLabs() {
+    h.state.voiceSettings = {
+      tts_enabled: true,
+      tts_provider: 'gemini',
+      voice_clone_status: 'none',
+      clone_sample_url: null,
+      voice: 'Fenrir',
+    }
+    h.loadElevenLabsConfig.mockResolvedValue({
+      apiKey: 'el-test-key',
+      baseUrl: 'https://elevenlabsofficial.com',
+    })
+    h.state.registryVoices = [
+      {
+        id: 'row-f',
+        account_id: 'acct-1',
+        gender: 'female',
+        voice_id: 'el-voice-f',
+        engine: 'el',
+        label: null,
+        is_default: true,
+        created_at: '2026-12-09T00:00:00.000Z',
+        updated_at: '2026-12-09T00:00:00.000Z',
+      },
+      {
+        id: 'row-m',
+        account_id: 'acct-1',
+        gender: 'male',
+        voice_id: 'el-voice-m',
+        engine: 'el',
+        label: null,
+        is_default: true,
+        created_at: '2026-12-09T00:00:00.000Z',
+        updated_at: '2026-12-09T00:00:00.000Z',
+      },
+    ]
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+  }
+
+  it('female mode + ElevenLabs configured sends the voice note via ElevenLabs, not Gemini', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.synthesizeElevenLabsVoice.mockResolvedValue({
+      ok: true,
+      audioUrl: 'https://example.supabase.co/chat-media/el-voice.ogg',
+      storagePath: 'acct/el-voice.ogg',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.synthesizeElevenLabsVoice).toHaveBeenCalledWith(
+      expect.objectContaining({ voiceId: 'el-voice-f', engine: 'el' }),
+    )
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        kind: 'audio',
+        link: 'https://example.supabase.co/chat-media/el-voice.ogg',
+        caption: 'Hello!',
+      }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('female mode + throwing ElevenLabs synthesis still sends the text reply', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.synthesizeElevenLabsVoice.mockRejectedValue(
+      new Error('ElevenLabs request timed out.'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+    expect(err).toHaveBeenCalledWith(
+      expect.stringContaining('voice synthesis threw'),
+      expect.any(Error),
+    )
+    err.mockRestore()
+  })
+
+  it('female mode + ok:false ElevenLabs synthesis still sends the text reply', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'female'
+    h.synthesizeElevenLabsVoice.mockResolvedValue({
+      ok: false,
+      code: 'elevenlabs_credits_exhausted',
+      message: 'Not enough ElevenLabs credits for this generation.',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('voice_only mode + throwing ElevenLabs synthesis keeps the reply unsent', async () => {
+    enableElevenLabs()
+    h.state.voiceMode = 'voice_only'
+    h.synthesizeElevenLabsVoice.mockRejectedValue(
+      new Error('ElevenLabs request timed out.'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).not.toHaveBeenCalled()
+    err.mockRestore()
+  })
+
+  it('empty registry falls back to the Gemini path', async () => {
+    enableElevenLabs()
+    h.state.registryVoices = []
+    h.state.voiceMode = 'female'
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: true,
+      audioUrl: 'https://example.supabase.co/chat-media/tts-voice.ogg',
+      storagePath: 'acct/tts-voice.ogg',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.synthesizeElevenLabsVoice).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalled()
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
+    )
+  })
+
+  it('no ElevenLabs key falls back to the Gemini path', async () => {
+    h.state.voiceSettings = {
+      tts_enabled: true,
+      tts_provider: 'gemini',
+      voice_clone_status: 'none',
+      clone_sample_url: null,
+      voice: 'Fenrir',
+    }
+    h.state.voiceMode = 'female'
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: true,
+      audioUrl: 'https://example.supabase.co/chat-media/tts-voice.ogg',
+      storagePath: 'acct/tts-voice.ogg',
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.synthesizeElevenLabsVoice).not.toHaveBeenCalled()
+    expect(h.synthesizeVoiceWithFallback).toHaveBeenCalled()
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', kind: 'audio' }),
+    )
   })
 })

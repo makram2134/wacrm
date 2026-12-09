@@ -5,8 +5,25 @@ import { buildConversationContext } from './context'
 import { retrieveKnowledge } from './knowledge'
 import { runHeadTask } from './hierarchy'
 import { loadKeyPool, geminiPoolKeys } from './key-pool'
-import { loadChatVoiceMode, resolveVoiceForReply } from './voice-mode'
 import {
+  loadChatVoiceMode,
+  resolveElevenLabsGenderForMode,
+  resolveVoiceForReply,
+} from './voice-mode'
+import {
+  createElevenLabsClient,
+  type ElevenLabsConfig,
+} from '@/lib/elevenlabs/client'
+import { loadElevenLabsConfig } from '@/lib/elevenlabs/config'
+import { synthesizeElevenLabsVoice } from '@/lib/elevenlabs/tts'
+import {
+  listElevenLabsVoices,
+  resolveRegistryVoiceId,
+  type ElevenLabsVoiceRow,
+} from '@/lib/elevenlabs/voices'
+import {
+  resolveElevenLabsEngine,
+  resolveTtsProvider,
   resolveTtsVoice,
   synthesizeVoiceWithFallback,
   TTS_AI_UNAVAILABLE_CODE,
@@ -427,6 +444,25 @@ export async function dispatchInboundToAiReply(
     const latestUserTurn = latestUserMessage(messages)
     const voiceModePromise = loadChatVoiceMode(db, conversationId)
     const voiceSettingsPromise = loadVoiceSettingsForDispatch(db, accountId)
+    // ElevenLabs (primary voice provider when configured): the key
+    // + registry voices load in parallel with the batch below — the
+    // registry is only read when a key exists, and a failed load
+    // reads as "not configured" (Gemini path), never a lost reply.
+    // Awaited only in the voice-decision block, so it runs
+    // concurrently with the model call instead of serially after it.
+    const elevenLabsPromise = loadElevenLabsConfig(db, accountId)
+      .then(async (config) => ({
+        config,
+        voices: config
+          ? await listElevenLabsVoices(db, accountId).catch(
+              () => [] as ElevenLabsVoiceRow[],
+            )
+          : ([] as ElevenLabsVoiceRow[]),
+      }))
+      .catch(() => ({
+        config: null as ElevenLabsConfig | null,
+        voices: [] as ElevenLabsVoiceRow[],
+      }))
     const [knowledge, priceEntries, salesRaw, customerOrders, poolKeys] =
       await Promise.all([
         voiceFallback
@@ -711,6 +747,7 @@ export async function dispatchInboundToAiReply(
     // locks after its first voice reply.
     const voiceMode = await voiceModePromise
     const voiceSettings = await voiceSettingsPromise
+    const elevenLabs = await elevenLabsPromise
     const decision = await resolveVoiceForReply(
       db,
       accountId,
@@ -744,6 +781,8 @@ export async function dispatchInboundToAiReply(
           settings: voiceSettings,
           voiceName: decision.voiceName,
           text: replyText,
+          elevenLabsConfig: elevenLabs.config,
+          elevenLabsVoices: elevenLabs.voices,
         })
       } catch (synthErr) {
         console.error(
@@ -1001,6 +1040,13 @@ async function loadVoiceSettingsForDispatch(
 /**
  * Synthesise the auto-reply's voice note (Feature 3, batch 8).
  *
+ * ElevenLabs is the PRIMARY provider when it is configured
+ * (`resolveTtsProvider`): the resolved Gemini voice name maps to a
+ * registry gender (Aoede → female, Fenrir → male) and the registry
+ * voice_id synthesises via `synthesizeElevenLabsVoice`, with the
+ * result returned unchanged. Otherwise the Gemini path below runs
+ * exactly as before.
+ *
  * TTS is Gemini-native, so only Gemini-capable keys can do it: the
  * account's primary key when it is a Gemini key, then the pool's
  * Gemini keys, in rotation order. The shared
@@ -1008,7 +1054,10 @@ async function loadVoiceSettingsForDispatch(
  * first success — a 429/quota failure on one key falls through to
  * the next, exactly like chat generation. Never returns fake audio:
  * every failure is a `{ ok: false, code, message }` the caller
- * handles (text fallback, or no send in voice_only mode).
+ * handles (text fallback, or no send in voice_only mode). An
+ * ElevenLabs THROW escapes to the dispatcher's try/catch exactly
+ * like a Gemini throw does (the 2026-12-09 outage contract) — it
+ * is NOT caught here.
  */
 async function synthesizeAiVoiceReply(args: {
   db: ReturnType<typeof supabaseAdmin>
@@ -1018,8 +1067,49 @@ async function synthesizeAiVoiceReply(args: {
   settings: VoiceSettingsRow | null
   voiceName: string
   text: string
+  /** Null when no ElevenLabs key is configured (env or settings). */
+  elevenLabsConfig?: ElevenLabsConfig | null
+  /** Registry rows for the account (empty when unconfigured). */
+  elevenLabsVoices?: ElevenLabsVoiceRow[]
 }): Promise<TtsSynthesisResult> {
   const { db, accountId, config, poolKeys, settings, voiceName, text } = args
+  const storage: TtsStorage = {
+    async uploadOgg(path, ogg) {
+      const { error } = await db.storage
+        .from('chat-media')
+        .upload(path, ogg, { contentType: 'audio/ogg', upsert: false })
+      return { error: error ? new Error(error.message) : null }
+    },
+    publicUrl(path) {
+      return db.storage.from('chat-media').getPublicUrl(path).data.publicUrl
+    },
+  }
+  const elevenLabsVoiceId = args.elevenLabsConfig
+    ? resolveRegistryVoiceId(
+        args.elevenLabsVoices ?? [],
+        resolveElevenLabsGenderForMode({ voiceName }),
+      )
+    : null
+  const provider = resolveTtsProvider({
+    elevenLabsConfig: args.elevenLabsConfig ?? null,
+    elevenLabsVoiceId,
+    settings,
+  })
+  if (provider === 'elevenlabs' && args.elevenLabsConfig && elevenLabsVoiceId) {
+    const client = createElevenLabsClient(args.elevenLabsConfig)
+    return synthesizeElevenLabsVoice({
+      config: args.elevenLabsConfig,
+      text,
+      voiceId: elevenLabsVoiceId,
+      engine: resolveElevenLabsEngine(
+        args.elevenLabsVoices ?? [],
+        elevenLabsVoiceId,
+      ),
+      storage,
+      accountId,
+      client,
+    })
+  }
   const isGemini =
     config.provider === 'openai_compatible' &&
     (config.baseUrl ?? '').includes('generativelanguage.googleapis.com')
@@ -1038,17 +1128,6 @@ async function synthesizeAiVoiceReply(args: {
       code: TTS_AI_UNAVAILABLE_CODE,
       message: TTS_AI_UNAVAILABLE_MESSAGE,
     }
-  }
-  const storage: TtsStorage = {
-    async uploadOgg(path, ogg) {
-      const { error } = await db.storage
-        .from('chat-media')
-        .upload(path, ogg, { contentType: 'audio/ogg', upsert: false })
-      return { error: error ? new Error(error.message) : null }
-    },
-    publicUrl(path) {
-      return db.storage.from('chat-media').getPublicUrl(path).data.publicUrl
-    },
   }
   return synthesizeVoiceWithFallback({
     settings,

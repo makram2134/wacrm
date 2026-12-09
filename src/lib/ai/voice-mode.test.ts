@@ -5,8 +5,10 @@ import {
   isMissingResolvedVoiceColumnError,
   isPlausibleVoiceName,
   loadChatVoiceMode,
+  loadChatVoiceSettings,
   loadLockedVoice,
   pickRandomReplyVoice,
+  resolveElevenLabsGenderForMode,
   resolveVoiceForReply,
   saveChatVoiceMode,
   saveLockedVoice,
@@ -194,6 +196,36 @@ function fakeVoiceSettingsDb(opts: {
   }
   return { db: chain as unknown as SupabaseClient, rows }
 }
+
+describe('loadChatVoiceSettings — one query for mode + lock', () => {
+  it('returns the stored mode and the locked voice together', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    rows.set('conv-1', { voice_mode: 'female', resolved_voice: 'Aoede' })
+    await expect(loadChatVoiceSettings(db, 'conv-1')).resolves.toEqual({
+      mode: 'female',
+      lockedVoice: 'Aoede',
+    })
+  })
+
+  it('returns automatic + null when there is no row', async () => {
+    const { db } = fakeVoiceSettingsDb()
+    await expect(loadChatVoiceSettings(db, 'conv-1')).resolves.toEqual({
+      mode: 'automatic',
+      lockedVoice: null,
+    })
+  })
+
+  it('falls back to a mode-only read when resolved_voice is not applied yet', async () => {
+    const { db, rows } = fakeVoiceSettingsDb({
+      missingResolvedVoiceColumn: true,
+    })
+    rows.set('conv-1', { voice_mode: 'female', resolved_voice: 'Aoede' })
+    await expect(loadChatVoiceSettings(db, 'conv-1')).resolves.toEqual({
+      mode: 'female',
+      lockedVoice: null,
+    })
+  })
+})
 
 describe('resolveVoiceForReply — voice locked per conversation', () => {
   it('random rolls ONCE per conversation, never per reply', async () => {
@@ -394,5 +426,65 @@ describe('voice lock — missing-column fail-open (migration 084 pending)', () =
     expect(isPlausibleVoiceName('')).toBe(false)
     expect(isPlausibleVoiceName('bad name!')).toBe(false)
     expect(isPlausibleVoiceName(null)).toBe(false)
+  })
+})
+
+describe('resolveElevenLabsGenderForMode', () => {
+  it('maps known female Gemini voices to female', () => {
+    for (const voiceName of ['Aoede', 'Kore', 'Sulafat']) {
+      expect(resolveElevenLabsGenderForMode({ voiceName })).toBe('female')
+    }
+  })
+
+  it('maps known male Gemini voices to male', () => {
+    for (const voiceName of ['Fenrir', 'Charon']) {
+      expect(resolveElevenLabsGenderForMode({ voiceName })).toBe('male')
+    }
+  })
+
+  it('uses the mode when the voice name is unknown', () => {
+    expect(
+      resolveElevenLabsGenderForMode({
+        voiceName: 'SomeClone',
+        mode: 'female',
+      }),
+    ).toBe('female')
+    expect(
+      resolveElevenLabsGenderForMode({ voiceName: 'SomeClone', mode: 'male' }),
+    ).toBe('male')
+  })
+
+  it('uses the resolved voice for random / automatic (the roll already happened)', () => {
+    expect(
+      resolveElevenLabsGenderForMode({ voiceName: 'Aoede', mode: 'random' }),
+    ).toBe('female')
+    expect(
+      resolveElevenLabsGenderForMode({ voiceName: 'Fenrir', mode: 'random' }),
+    ).toBe('male')
+    expect(
+      resolveElevenLabsGenderForMode({
+        voiceName: 'Aoede',
+        mode: 'automatic',
+      }),
+    ).toBe('female')
+  })
+
+  it('falls back to the account default voice gender, then male', () => {
+    expect(
+      resolveElevenLabsGenderForMode({
+        mode: 'voice_only',
+        defaultVoice: 'Charon',
+      }),
+    ).toBe('male')
+    expect(
+      resolveElevenLabsGenderForMode({
+        mode: 'voice_only',
+        defaultVoice: 'Kore',
+      }),
+    ).toBe('female')
+    expect(resolveElevenLabsGenderForMode({})).toBe('male')
+    expect(
+      resolveElevenLabsGenderForMode({ voiceName: 'SomeClone' }),
+    ).toBe('male')
   })
 })

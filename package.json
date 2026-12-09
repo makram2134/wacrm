@@ -55,6 +55,7 @@
     "linkify-react": "^4.4.0",
     "linkifyjs": "^4.4.0",
     "lucide-react": "^1.70.0",
+    "mpg123-decoder": "^1.0.3",
     "next": "16.3.8",
     "next-intl": "^4.14.9",
     "opus-recorder": "^8.0.5",

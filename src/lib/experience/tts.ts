@@ -20,16 +20,100 @@
  * provider is saved, the AI key is unavailable, Gemini errors, or
  * the upload fails, the caller gets a plain 503 code — never a
  * silent file, placeholder clip, or fake voice note.
+ *
+ * ElevenLabs (elevenlabsofficial.com) is the PRIMARY provider
+ * when it is configured: `resolveTtsProvider` returns
+ * 'elevenlabs' only when the TTS toggle is on AND an ElevenLabs
+ * key exists AND a registry voice is saved for the needed gender
+ * (see `src/lib/elevenlabs/`); otherwise the Gemini path below
+ * runs exactly as before. The Gemini synthesis here is the
+ * fallback provider — it keeps the fast model for the composer
+ * route (`GEMINI_TTS_MODEL_FAST`) and the 2.5 model for
+ * auto-reply.
  */
 import { aiRequestTimeoutMs } from '@/lib/ai/defaults'
 import { nativeGeminiBase } from '@/lib/ai/transcribe'
 import { buildMediaPath } from '@/lib/storage/upload-media'
+import type { ElevenLabsConfig } from '@/lib/elevenlabs/client'
+import {
+  isElevenLabsEngine,
+  type ElevenLabsVoiceRow,
+} from '@/lib/elevenlabs/voices'
 import { pcm16ToOggOpus } from './opus-ogg'
 
-/** The only TTS provider wired in. */
-export const SUPPORTED_TTS_PROVIDERS: readonly string[] = ['gemini']
+/** The TTS providers wired in (Gemini, plus ElevenLabs when configured). */
+export const SUPPORTED_TTS_PROVIDERS: readonly string[] = [
+  'gemini',
+  'elevenlabs',
+]
 
 export const GEMINI_TTS_MODEL = 'gemini-2.5-flash-preview-tts'
+
+/**
+ * Faster Gemini TTS model for the owner-composer Send-as-voice path
+ * (measured 2026-12-09, exact owner test text, Aoede, from this VM):
+ * `gemini-2.5-flash-preview-tts` took 18.4 / 19.3 / 23.0 s per call
+ * and timed out (>30 s) in 3 of 7 calls, while this model answered
+ * the same text in 4.0 / 4.9 s (short line: 3.2 s), same voice name.
+ * The auto-reply path keeps `GEMINI_TTS_MODEL` — only the composer
+ * route passes this model (see `model` on `TtsSynthesisDeps`).
+ * If this model ever 404s (retired / not enabled for the key), the
+ * route retries once with `GEMINI_TTS_MODEL`, so a model rollout
+ * never costs the owner a voice note.
+ */
+export const GEMINI_TTS_MODEL_FAST = 'gemini-3.1-flash-tts-preview'
+
+/** The two TTS providers a reply can be synthesised with. */
+export type TtsProvider = 'elevenlabs' | 'gemini'
+
+export interface ResolveTtsProviderInput {
+  /** Null when no ElevenLabs key is configured (env or settings). */
+  elevenLabsConfig: ElevenLabsConfig | null
+  /** Registry voice_id for the needed gender, or null when none. */
+  elevenLabsVoiceId: string | null
+  /** The account's voice_settings row (the TTS on/off toggle). */
+  settings: VoiceSettingsRow | null
+}
+
+/**
+ * Which TTS provider synthesises this reply — the ONE shared rule
+ * for the owner-composer route and the AI auto-reply path.
+ *
+ * ElevenLabs is the primary, but ONLY when all three hold: the
+ * account's TTS toggle is on, an ElevenLabs key is configured, AND
+ * a registry voice exists for the needed gender. Before the user
+ * attaches the key or names the male/female voices, one of those
+ * is missing and the answer is 'gemini' — today's behaviour,
+ * unchanged. The saved `tts_provider` value does not gate the
+ * switch: it names the legacy Gemini setting, and the ElevenLabs
+ * key + registry voice are the switch. A provider-side ElevenLabs
+ * failure does NOT fall back to Gemini here — the caller reports
+ * it (503 on the composer route, text fallback in auto-reply).
+ */
+export function resolveTtsProvider(
+  input: ResolveTtsProviderInput,
+): TtsProvider {
+  const { elevenLabsConfig, elevenLabsVoiceId, settings } = input
+  if (settings?.tts_enabled !== true) return 'gemini'
+  if (!elevenLabsConfig) return 'gemini'
+  if (typeof elevenLabsVoiceId !== 'string' || !elevenLabsVoiceId) {
+    return 'gemini'
+  }
+  return 'elevenlabs'
+}
+
+/**
+ * The engine to synthesise a registry voice with: the engine the
+ * voice was registered with, or 'el' when the row is missing or
+ * names an engine this app does not know. Pure — no DB, no network.
+ */
+export function resolveElevenLabsEngine(
+  voices: ElevenLabsVoiceRow[],
+  voiceId: string,
+): string {
+  const row = voices.find((v) => v.voice_id === voiceId)
+  return row && isElevenLabsEngine(row.engine) ? row.engine : 'el'
+}
 
 /** Deep male voice — the default for every TTS voice note. */
 export const DEFAULT_TTS_VOICE = 'Fenrir'
@@ -55,6 +139,16 @@ export const TTS_NOT_CONFIGURED_CODE = 'tts_not_configured'
 export const TTS_PROVIDER_NOT_SUPPORTED_CODE = 'tts_provider_not_supported'
 export const TTS_AI_UNAVAILABLE_CODE = 'tts_ai_unavailable'
 export const TTS_PROVIDER_ERROR_CODE = 'tts_provider_error'
+/**
+ * The Gemini call itself never came back (AbortSignal timeout /
+ * network abort). Kept distinct from `tts_provider_error` on purpose:
+ * a timeout means the MODEL is slow, not the key — retrying the whole
+ * key pool on it just burns 30 s per key (measured: 6 pool keys could
+ * turn one slow call into ~210 s of waiting). The fallback loop only
+ * retries another key on `tts_provider_error` (fast key-specific
+ * failures: 429 / auth / 5xx responses); a timeout fails fast.
+ */
+export const TTS_PROVIDER_TIMEOUT_CODE = 'tts_provider_timeout'
 export const TTS_EMPTY_AUDIO_CODE = 'tts_empty_audio'
 export const TTS_ENCODE_FAILED_CODE = 'tts_encode_failed'
 export const TTS_UPLOAD_FAILED_CODE = 'tts_upload_failed'
@@ -128,6 +222,14 @@ export interface TtsSynthesisDeps {
    * invalid/empty value falls back to the saved voice, then Fenrir.
    */
   voiceOverride?: string | null
+  /**
+   * Gemini TTS model to synthesise with. Defaults to
+   * `GEMINI_TTS_MODEL` (`gemini-2.5-flash-preview-tts`) — the
+   * auto-reply path passes nothing, so its model never changes.
+   * The owner-composer route passes `GEMINI_TTS_MODEL_FAST`
+   * (measured ~4 s vs ~20 s on the same text/voice).
+   */
+  model?: string | null
 }
 
 /**
@@ -180,6 +282,16 @@ export function getTtsStatus(settings: VoiceSettingsRow | null): TtsStatus {
     }
   }
   const voice = resolveTtsVoice(settings)
+  if (provider === 'elevenlabs') {
+    return {
+      configured: true,
+      enabled,
+      provider,
+      voice,
+      code: null,
+      message: 'Text-to-speech is ready (ElevenLabs).',
+    }
+  }
   return {
     configured: true,
     enabled,
@@ -205,6 +317,22 @@ export function validateTtsText(
     }
   }
   return { ok: true, text: trimmed }
+}
+
+/**
+ * True when a fetch failure is a timeout/abort rather than a
+ * connection error: `AbortSignal.timeout` rejects with a DOMException
+ * named `TimeoutError` (undici/Node), a manual abort with `AbortError`,
+ * and some runtimes surface it only in the message.
+ */
+export function isFetchTimeout(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const err = error as { name?: unknown; message?: unknown }
+  if (err.name === 'TimeoutError' || err.name === 'AbortError') return true
+  return (
+    typeof err.message === 'string' &&
+    /timed? ?out|aborted/i.test(err.message)
+  )
 }
 
 /**
@@ -240,7 +368,11 @@ export async function resolveTtsSynthesis(
     }
   }
   const voice = resolveTtsVoice(settings, deps.voiceOverride)
-  const endpoint = `${nativeGeminiBase(aiConfig.baseUrl)}models/${GEMINI_TTS_MODEL}:generateContent`
+  const model =
+    typeof deps.model === 'string' && deps.model.trim()
+      ? deps.model.trim()
+      : GEMINI_TTS_MODEL
+  const endpoint = `${nativeGeminiBase(aiConfig.baseUrl)}models/${model}:generateContent`
   let res: Response
   try {
     res = await fetchImpl(endpoint, {
@@ -260,7 +392,17 @@ export async function resolveTtsSynthesis(
       }),
       signal: AbortSignal.timeout(aiRequestTimeoutMs()),
     })
-  } catch {
+  } catch (err) {
+    // A timeout/abort is NOT a key problem — the model was slow, so
+    // another key would wait just as long (see TTS_PROVIDER_TIMEOUT_CODE).
+    if (isFetchTimeout(err)) {
+      return {
+        ok: false,
+        code: TTS_PROVIDER_TIMEOUT_CODE,
+        message:
+          'Gemini TTS timed out while generating the voice note — try again.',
+      }
+    }
     return {
       ok: false,
       code: TTS_PROVIDER_ERROR_CODE,
@@ -343,6 +485,12 @@ export async function synthesizeVoiceWithFallback(deps: {
   accountId: string
   voiceOverride?: string | null
   fetchImpl?: typeof fetch
+  /**
+   * Gemini TTS model for every attempt. Defaults to
+   * `GEMINI_TTS_MODEL`; the owner-composer route passes
+   * `GEMINI_TTS_MODEL_FAST`. Auto-reply passes nothing.
+   */
+  model?: string | null
 }): Promise<TtsSynthesisResult> {
   let lastFailure: TtsSynthesisResult | null = null
   for (const candidate of deps.candidates) {
@@ -354,12 +502,15 @@ export async function synthesizeVoiceWithFallback(deps: {
       accountId: deps.accountId,
       voiceOverride: deps.voiceOverride,
       fetchImpl: deps.fetchImpl,
+      model: deps.model,
     })
     if (result.ok) return result
     lastFailure = result
     // Only a provider-side failure can differ per key. Everything
     // else (not configured, empty audio, encode/upload failure) is
-    // key-independent — retrying would just repeat it.
+    // key-independent — retrying would just repeat it. A timeout
+    // (`tts_provider_timeout`) is also key-independent — the model
+    // was slow, so the next key would wait just as long.
     if (result.code !== TTS_PROVIDER_ERROR_CODE) return result
   }
   return (
