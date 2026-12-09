@@ -154,6 +154,40 @@ describe('downloadBlurredPaymentScreenshot — orchestration', () => {
     });
   });
 
+  it('reports verify_failed — not not_verified — when the re-read errors twice', async () => {
+    const outcome = await downloadBlurredPaymentScreenshot(
+      paymentMessage(),
+      {
+        loadBlob: async () => new Blob(['bytes'], { type: 'image/jpeg' }),
+        locate: async () => ({
+          boxes: [
+            { x_min: 100, y_min: 400, x_max: 400, y_max: 460 },
+          ],
+          numbers: [],
+          names: ['NAIMAT ULLAH'],
+          minConfidence: 0.9,
+          noneFound: false,
+        }),
+        blur: async (blob) => blob,
+        verify: async () => {
+          throw new Error('Verify failed (HTTP 429).');
+        },
+        verifyRetryDelayMs: 0,
+        saveBlob: () => {
+          throw new Error('must not save');
+        },
+      },
+    );
+    expect(outcome).toEqual({
+      status: 'verify_failed',
+      error: 'Verify failed (HTTP 429).',
+    });
+    expect(blurOutcomeToast(outcome)).toEqual({
+      kind: 'error',
+      key: 'blurVerifyFailed',
+    });
+  });
+
   it('downloads with the number-only toast when no name was located', async () => {
     const outcome = await downloadBlurredPaymentScreenshot(
       paymentMessage(),
@@ -219,6 +253,15 @@ describe('blurOutcomeToast', () => {
       }),
     ).toEqual({ kind: 'error', key: 'blurNotVerified' });
   });
+
+  it('maps verify_failed to the blurVerifyFailed key — a failed re-read is not "still readable"', () => {
+    expect(
+      blurOutcomeToast({
+        status: 'verify_failed',
+        error: 'Verify failed (HTTP 429).',
+      }),
+    ).toEqual({ kind: 'error', key: 'blurVerifyFailed' });
+  });
 });
 
 describe('blurAndVerify', () => {
@@ -257,6 +300,77 @@ describe('blurAndVerify', () => {
       numbersFound: [],
       namesFound: ['NAIMAT ULLAH'],
     });
+  });
+
+  it('reports verify_failed — never not_verified — when the re-read itself errors twice', async () => {
+    // live-fail2: the auto path failed live with the "still readable"
+    // toast although the locate boxes, the canvas blur and the re-read
+    // all verify clean when the calls succeed — the failure was in
+    // the verify call, and the old catch-all reported it as
+    // not_verified. A throwing verify must surface as verify_failed.
+    const verify = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Verify failed (HTTP 429).'))
+      .mockRejectedValueOnce(new Error('Verify failed (HTTP 429).'));
+    const result = await blurAndVerify(
+      new Blob(['bytes'], { type: 'image/jpeg' }),
+      [{ x_min: 100, y_min: 400, x_max: 400, y_max: 460 }],
+      verify,
+      ['NAIMAT ULLAH'],
+      async (blob) => blob,
+      0,
+    );
+    expect(result).toEqual({
+      ok: false,
+      reason: 'verify_failed',
+      error: 'Verify failed (HTTP 429).',
+    });
+    // One retry, then give up distinctly.
+    expect(verify).toHaveBeenCalledTimes(2);
+  });
+
+  it('retries a transient verify failure once and succeeds', async () => {
+    const verify = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('Verify failed (HTTP 502).'))
+      .mockResolvedValueOnce({
+        verified: true,
+        numbersFound: [],
+        namesFound: [],
+      });
+    const result = await blurAndVerify(
+      new Blob(['bytes'], { type: 'image/jpeg' }),
+      [{ x_min: 100, y_min: 400, x_max: 400, y_max: 460 }],
+      verify,
+      ['NAIMAT ULLAH'],
+      async (blob) => blob,
+      0,
+    );
+    expect(result.ok).toBe(true);
+    expect(verify).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not retry a genuine not_verified re-read', async () => {
+    const verify = vi.fn().mockResolvedValue({
+      verified: false,
+      numbersFound: ['03123456789'],
+      namesFound: [],
+    });
+    const result = await blurAndVerify(
+      new Blob(['bytes'], { type: 'image/jpeg' }),
+      [{ x_min: 100, y_min: 200, x_max: 400, y_max: 260 }],
+      verify,
+      [],
+      async (blob) => blob,
+      0,
+    );
+    expect(result).toEqual({
+      ok: false,
+      reason: 'not_verified',
+      numbersFound: ['03123456789'],
+      namesFound: [],
+    });
+    expect(verify).toHaveBeenCalledTimes(1);
   });
 });
 

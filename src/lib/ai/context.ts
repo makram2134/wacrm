@@ -36,12 +36,29 @@ export async function buildConversationContext(
   db: SupabaseClient,
   conversationId: string,
   limit: number = aiContextMessageLimit(),
+  /**
+   * ISO timestamp anchoring the window: only turns sent at or
+   * before it are returned. The deal-description route passes the
+   * payment receipt's sent time here — without it the window is
+   * the conversation's recent tail, which by the time the owner
+   * clicks Summarize may be a LATER deal (or, as on the Dental
+   * Clinic receipt in Dec 2026, three '۔' dots and untranscribed
+   * voice notes, with the actual likes deal pushed out of the
+   * 20-message window entirely). The receipt prompt section alone
+   * cannot fix that: it tells the model WHEN the deal was
+   * finalized but gives it no turns from then to read.
+   */
+  before?: string | null,
 ): Promise<ChatMessage[]> {
-  const { data, error } = await db
+  let query = db
     .from('messages')
     .select('sender_type, content_text')
     .eq('conversation_id', conversationId)
     .in('content_type', ['text', 'audio'])
+  if (before) {
+    query = query.lte('created_at', before)
+  }
+  const { data, error } = await query
     .order('created_at', { ascending: false })
     .limit(limit)
 

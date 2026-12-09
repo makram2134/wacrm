@@ -38,6 +38,10 @@ type Params = { params: Promise<{ conversationId: string }> }
  * it when that order is consistent — instead of only on the
  * conversation's recent turns, which may already be about a LATER
  * deal (a new link for views the day after paying for likes).
+ * The context itself is windowed to turns sent at or before the
+ * receipt (live FAIL 1 fix): the receipt time in the prompt
+ * alone is not enough, because the model can only describe a
+ * deal whose turns it actually sees.
  * The linked order is AUTHORITATIVE only when it exists, is not
  * flagged for review, and its total equals the receipt amount
  * (when the amount is known); otherwise it is INCONSISTENT and
@@ -239,7 +243,21 @@ export async function POST(request: Request, { params }: Params) {
       )
     }
 
-    const messages = await buildConversationContext(supabase, conversationId)
+    // Window the context on the receipt when we know when it was
+    // sent: the turns that finalized THIS deal are the ones just
+    // before the payment, not the conversation's recent tail. The
+    // tail alone caused live FAIL 1 (Dec 2026, Dental Clinic):
+    // by Dec 9 the last 20 rows were untranscribed voice notes
+    // and '۔' dots, so the model saw three dots, no service, no
+    // price — and correctly replied DEAL UNCLEAR. The receipt
+    // prompt section cannot substitute for the turns themselves.
+    // Without a receipt time the call is unchanged (recent tail).
+    const messages = await buildConversationContext(
+      supabase,
+      conversationId,
+      undefined,
+      receiptSentAt ?? undefined,
+    )
     if (messages.length === 0) {
       return NextResponse.json(
         {

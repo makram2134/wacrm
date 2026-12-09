@@ -393,6 +393,26 @@ describe('POST /api/ai/deal-description/[conversationId] — receipt grounding (
       [150],
       150,
     )
+    // Live FAIL 1: the context must be windowed to the receipt
+    // time — the recent tail alone was three '۔' dots.
+    expect(h.buildConversationContext).toHaveBeenCalledWith(
+      expect.anything(),
+      'conv-1',
+      undefined,
+      '2026-12-08T12:53:11.000Z',
+    )
+  })
+
+  it('(a2) without a receipt time the context call is unwindowed', async () => {
+    const res = await post('conv-1', {})
+
+    expect(res.status).toBe(200)
+    expect(h.buildConversationContext).toHaveBeenCalledWith(
+      expect.anything(),
+      'conv-1',
+      undefined,
+      undefined,
+    )
   })
 
   it('(b) needs_review linked order (4ad51ec3 shape) is NOT authoritative: generator gets the warning + Rs 150', async () => {

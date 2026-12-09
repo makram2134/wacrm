@@ -544,6 +544,7 @@
       "blurLocateFailed": "Não foi possível localizar o número ou o nome. Abra a imagem e selecione a área para desfocar manualmente.",
       "blurNoNumberFound": "Nenhum número de telefone ou nome encontrado nesta captura. Abra a imagem e selecione a área para desfocar manualmente.",
       "blurNotVerified": "O nome ou o número continua legível após o desfoque — nada foi baixado. Selecione a área manualmente no visualizador de imagens.",
+      "blurVerifyFailed": "Não foi possível verificar a imagem desfocada. Tente baixar novamente.",
       "dealDescriptionBusinessFooterHint": "O rodapé usa o seu número comercial do WhatsApp.",
       "dealDescriptionCopied": "Descrição copiada",
       "dealDescriptionCopy": "Copiar descrição",
@@ -655,7 +656,8 @@
       "blurFailed": "Não foi possível desfocar esta captura.",
       "blurLocateFailed": "Não foi possível localizar o número ou o nome. Abra a imagem e selecione a área para desfocar manualmente.",
       "blurNoNumberFound": "Nenhum número de telefone ou nome encontrado nesta captura. Abra a imagem e selecione a área para desfocar manualmente.",
-      "blurNotVerified": "O nome ou o número continua legível após o desfoque — nada foi baixado. Selecione a área manualmente no visualizador de imagens."
+      "blurNotVerified": "O nome ou o número continua legível após o desfoque — nada foi baixado. Selecione a área manualmente no visualizador de imagens.",
+      "blurVerifyFailed": "Não foi possível verificar a imagem desfocada. Tente baixar novamente."
     },
     "mediaViewer": {
       "counter": "{index} de {total}",
@@ -679,6 +681,7 @@
       "blurManualHint": "Arraste sobre a imagem para desenhar um quadro sobre o nome ou o número.",
       "blurNoNumberFound": "Nenhum número de telefone ou nome encontrado nesta captura. Selecione a área para desfocar manualmente.",
       "blurNotVerified": "O nome ou o número continua legível após o desfoque — nada foi baixado. Selecione a área manualmente.",
+      "blurVerifyFailed": "Não foi possível verificar a imagem desfocada. Tente baixar novamente.",
       "blurRegionsSelected": "{count} região(ões) selecionada(s)",
       "blurSelectAreas": "Selecionar áreas para desfocar"
     },

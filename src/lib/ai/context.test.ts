@@ -3,11 +3,15 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildConversationContext } from './context'
 
 /** Minimal fake matching the query chain in buildConversationContext:
- *  from().select().eq().in().order().limit() → { data, error }.
- *  It applies the content_type filter like the real query: rows with
- *  no content_type are treated as text (the old tests' shape). */
+ *  from().select().eq().in().lte().order().limit() → { data, error }.
+ *  It applies the content_type filter like the real query, the
+ *  `before` cutoff (rows with created_at <= before), the
+ *  newest-first order, and the limit — rows with no content_type
+ *  are treated as text (the old tests' shape). */
 function fakeDb(rows: unknown[]): SupabaseClient {
   let allowedTypes: string[] | null = null
+  let before: string | null = null
+  let limitN = 20
   const chain = {
     from: () => chain,
     select: () => chain,
@@ -16,16 +20,30 @@ function fakeDb(rows: unknown[]): SupabaseClient {
       allowedTypes = values
       return chain
     },
+    lte: (_col: string, value: string) => {
+      before = value
+      return chain
+    },
     order: () => chain,
-    limit: () =>
-      Promise.resolve({
-        data: (rows as { content_type?: string }[]).filter(
-          (r) =>
-            !allowedTypes ||
-            allowedTypes.includes(r.content_type ?? 'text'),
-        ),
+    limit: (n: number) => {
+      limitN = n
+      return Promise.resolve({
+        data: (rows as { content_type?: string; created_at?: string }[])
+          .filter(
+            (r) =>
+              (!allowedTypes ||
+                allowedTypes.includes(r.content_type ?? 'text')) &&
+              (before === null ||
+                (r.created_at ?? '') === '' ||
+                r.created_at! <= before),
+          )
+          .sort((a, b) =>
+            (b.created_at ?? '').localeCompare(a.created_at ?? ''),
+          )
+          .slice(0, limitN),
         error: null,
-      }),
+      })
+    },
   }
   return chain as unknown as SupabaseClient
 }
@@ -180,5 +198,132 @@ describe('buildConversationContext', () => {
       'conv-1',
     )
     expect(out).toEqual([{ role: 'user', content: 'hi' }])
+  })
+})
+
+describe('buildConversationContext with before — receipt window (live FAIL 1)', () => {
+  // Real Dental Clinic turns (conversation
+  // d53a226e-fb03-4d1a-98aa-0bbfd81b19bc, receipt message
+  // 2828e975-48a0-4fe3-abb0-8bbb65217b17 sent 2026-12-08T12:53:11Z).
+  // Texts are verbatim from the DB; the post-receipt tail is the
+  // real shape — untranscribed voice notes and '۔' dots, which by
+  // Dec 9 had pushed the whole likes deal out of the last-20
+  // window. Rows are given newest-first, as the query returns.
+  const RECEIPT_AT = '2026-12-08T12:53:11.000Z'
+  const preReceipt = [
+    {
+      sender_type: 'bot',
+      content_type: 'text',
+      content_text:
+        'جی بالکل Brother! جیسے ہی آپ پیمنٹ کا اسکرین شاٹ بھیجیں گے، ہم فوراً آپ کا آرڈر پروسیس کر کے آگے فارورڈ کر دیں گے۔ 😊',
+      created_at: '2026-12-08T12:51:07.021149+00:00',
+    },
+    {
+      sender_type: 'customer',
+      content_type: 'text',
+      content_text: 'اگر پیمنٹ بیجدیا پر ویڈیو شیر کرے اپکو پر آپ آگے لیکر جایگے',
+      created_at: '2026-12-08T12:50:46+00:00',
+    },
+    {
+      sender_type: 'bot',
+      content_type: 'text',
+      content_text:
+        '1000 TikTok Likes ki price *Rs 150* hai. Order confirm karne ke liye payment details share kar doon? 😊',
+      created_at: '2026-12-08T12:46:57.978397+00:00',
+    },
+    {
+      sender_type: 'customer',
+      content_type: 'text',
+      content_text: '1000',
+      created_at: '2026-12-08T12:46:42+00:00',
+    },
+    {
+      sender_type: 'bot',
+      content_type: 'text',
+      content_text:
+        'ٹیک ٹوک کے 1000 لائکس (Low Quality) صرف *Rs 150* میں دستیاب ہیں، اور عام 1000 لائکس *Rs 150* کے ہیں۔ آپ کو کتنے لائکس چاہیے؟ 😊',
+      created_at: '2026-12-08T12:46:14.355337+00:00',
+    },
+    {
+      sender_type: 'customer',
+      content_type: 'text',
+      content_text: 'لایکس',
+      created_at: '2026-12-08T12:45:48+00:00',
+    },
+  ]
+  // 20 post-receipt rows (newest-first): 17 empty voice notes +
+  // 3 '۔' dots — exactly the shape of the real Dec 9 tail.
+  const postReceiptTail = [
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:27:38.749847+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:26:50.078704+00:00' },
+    { sender_type: 'customer', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:25:25+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:25:24.380775+00:00' },
+    { sender_type: 'customer', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:24:15+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:23:59.775445+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:23:07.607838+00:00' },
+    { sender_type: 'customer', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:22:19+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:21:12.031472+00:00' },
+    { sender_type: 'customer', content_type: 'text', content_text: '۔', created_at: '2026-12-09T05:19:51+00:00' },
+    { sender_type: 'customer', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:19:21+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:18:16.45519+00:00' },
+    { sender_type: 'customer', content_type: 'text', content_text: '۔', created_at: '2026-12-09T05:18:08+00:00' },
+    { sender_type: 'customer', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:16:59+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:16:46.911992+00:00' },
+    { sender_type: 'customer', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:15:35+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:15:30.42767+00:00' },
+    { sender_type: 'customer', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:15:13+00:00' },
+    { sender_type: 'agent', content_type: 'audio', content_text: null, created_at: '2026-12-09T05:14:35.511673+00:00' },
+    { sender_type: 'customer', content_type: 'text', content_text: '۔', created_at: '2026-12-09T05:13:54+00:00' },
+  ]
+  const allRows = [...postReceiptTail, ...preReceipt]
+
+  it('reproduces the live failure without before: only three dots', async () => {
+    // This is what the model actually saw live on 2026-12-09
+    // 12:53–12:58 PKT — hence DEAL UNCLEAR twice.
+    const out = await buildConversationContext(fakeDb(allRows), 'conv-1')
+    expect(out).toEqual([
+      { role: 'user', content: '۔' },
+      { role: 'user', content: '۔' },
+      { role: 'user', content: '۔' },
+    ])
+  })
+
+  it('windows on the receipt: returns the pre-receipt deal turns, not the tail', async () => {
+    const out = await buildConversationContext(
+      fakeDb(allRows),
+      'conv-1',
+      undefined,
+      RECEIPT_AT,
+    )
+    const joined = out.map((m) => m.content).join('\n')
+    expect(joined).toContain('1000 TikTok Likes ki price *Rs 150* hai.')
+    expect(joined).toContain('1000 لائکس (Low Quality)')
+    expect(joined).toContain('Rs 150')
+    // No post-receipt turn leaks in (no dots-only tail, no views talk).
+    expect(out).toHaveLength(5)
+    expect(out.map((m) => m.content)).not.toContain('ye wala de do')
+    // Trailing assistant turn (the 12:51 bot reply) is trimmed so
+    // the context ends with the customer's 12:50 turn — the deal
+    // quotes are interior turns and survive.
+    expect(out[out.length - 1]).toEqual({
+      role: 'user',
+      content: 'اگر پیمنٹ بیجدیا پر ویڈیو شیر کرے اپکو پر آپ آگے لیکر جایگے',
+    })
+  })
+
+  it('ignores a before cutoff in the future (whole conversation)', async () => {
+    const out = await buildConversationContext(
+      fakeDb(allRows),
+      'conv-1',
+      undefined,
+      '2026-12-10T00:00:00.000Z',
+    )
+    // Recent tail again — the cutoff only helps when it is the
+    // receipt time, not an arbitrary later time.
+    expect(out).toEqual([
+      { role: 'user', content: '۔' },
+      { role: 'user', content: '۔' },
+      { role: 'user', content: '۔' },
+    ])
   })
 })

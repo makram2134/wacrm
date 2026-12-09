@@ -192,6 +192,58 @@ describe('parseNameLocateJson', () => {
     ).toEqual(['NAIMAT ULLAH']);
   });
 
+  it('recovers the live-fail2 verbatim array-form replies (same receipt, live runs)', () => {
+    // Exact inner texts from live-fail2-blur-locate-runs.json — the
+    // app's own locatePersonNames against the real receipt, model
+    // gemini-3.5-flash-lite. Run 1 is unfenced, run 2 is ```json
+    // fenced; both emit transposed [y, x, y, x] arrays and both must
+    // parse to the true boxes, with only the sender kept for blur.
+    const run1 = parseNameLocateJson(
+      '{"names": [{"name": "ALI HASNAIN", "box": [435, 342, 461, 659], "confidence": 0.99, "role": "recipient"}, {"name": "NAIMAT ULLAH", "box": [604, 649, 626, 929], "confidence": 0.99, "role": "sender"}], "none_found": false}',
+    );
+    expect(run1.noneFound).toBe(false);
+    expect(run1.names).toEqual([
+      nameBox({
+        name: 'ALI HASNAIN',
+        box: { x_min: 342, y_min: 435, x_max: 659, y_max: 461 },
+        confidence: 0.99,
+        role: 'recipient',
+      }),
+      nameBox({
+        name: 'NAIMAT ULLAH',
+        box: { x_min: 649, y_min: 604, x_max: 929, y_max: 626 },
+        confidence: 0.99,
+        role: 'sender',
+      }),
+    ]);
+    expect(
+      filterNamesForBlur(run1.names, 'AH Vision').map((n) => n.name),
+    ).toEqual(['NAIMAT ULLAH']);
+    const run2 = parseNameLocateJson(
+      '```json\n' +
+        '{"names": [{"name": "ALI HASNAIN", "box": [442, 350, 462, 650], "confidence": 0.99, "role": "recipient"}, {"name": "NAIMAT ULLAH", "box": [611, 656, 625, 928], "confidence": 0.99, "role": "sender"}], "none_found": false}\n' +
+        '```',
+    );
+    expect(run2.noneFound).toBe(false);
+    expect(run2.names).toEqual([
+      nameBox({
+        name: 'ALI HASNAIN',
+        box: { x_min: 350, y_min: 442, x_max: 650, y_max: 462 },
+        confidence: 0.99,
+        role: 'recipient',
+      }),
+      nameBox({
+        name: 'NAIMAT ULLAH',
+        box: { x_min: 656, y_min: 611, x_max: 928, y_max: 625 },
+        confidence: 0.99,
+        role: 'sender',
+      }),
+    ]);
+    expect(
+      filterNamesForBlur(run2.names, 'AH Vision').map((n) => n.name),
+    ).toEqual(['NAIMAT ULLAH']);
+  });
+
   it('throws AiError when no JSON object can be recovered', () => {
     expect(() => parseNameLocateJson('no json here')).toThrow();
   });

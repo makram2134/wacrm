@@ -134,6 +134,19 @@ export function DealDescriptionPanel({
             >
               {t("dealDescriptionRegenerate")}
             </button>
+            {/* The blurred download stays reachable after generating:
+                Summarize and Download are two actions on the same
+                receipt — generating the description must not remove
+                the download until reload (live FAIL 2 quirk a). */}
+            <button
+              type="button"
+              onClick={downloadBlurred}
+              disabled={blurring}
+              className="ml-auto flex items-center gap-1 rounded-md border border-[#E9EDEF] px-2 py-1 text-xs font-medium text-[#667781] hover:bg-[#F5F6F6] disabled:opacity-60"
+            >
+              {blurring && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {t("blurDownload")}
+            </button>
           </div>
         </div>
       ) : (

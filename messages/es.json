@@ -544,6 +544,7 @@
       "blurLocateFailed": "No se pudo localizar el número ni el nombre. Abre la imagen y selecciona el área para difuminar manualmente.",
       "blurNoNumberFound": "No se encontró ningún número de teléfono ni nombre en esta captura. Abre la imagen y selecciona el área para difuminar manualmente.",
       "blurNotVerified": "El nombre o el número sigue siendo legible después de difuminar: no se descargó nada. Selecciona el área manualmente en el visor de imágenes.",
+      "blurVerifyFailed": "No se pudo verificar la imagen difuminada. Inténtalo de nuevo.",
       "dealDescriptionBusinessFooterHint": "El pie usa tu número comercial de WhatsApp.",
       "dealDescriptionCopied": "Descripción copiada",
       "dealDescriptionCopy": "Copiar descripción",
@@ -655,7 +656,8 @@
       "blurFailed": "No se pudo difuminar esta captura.",
       "blurLocateFailed": "No se pudo localizar el número ni el nombre. Abre la imagen y selecciona el área para difuminar manualmente.",
       "blurNoNumberFound": "No se encontró ningún número de teléfono ni nombre en esta captura. Abre la imagen y selecciona el área para difuminar manualmente.",
-      "blurNotVerified": "El nombre o el número sigue siendo legible después de difuminar: no se descargó nada. Selecciona el área manualmente en el visor de imágenes."
+      "blurNotVerified": "El nombre o el número sigue siendo legible después de difuminar: no se descargó nada. Selecciona el área manualmente en el visor de imágenes.",
+      "blurVerifyFailed": "No se pudo verificar la imagen difuminada. Inténtalo de nuevo."
     },
     "mediaViewer": {
       "counter": "{index} de {total}",
@@ -679,6 +681,7 @@
       "blurManualHint": "Arrastra sobre la imagen para dibujar un cuadro sobre el nombre o el número.",
       "blurNoNumberFound": "No se encontró ningún número de teléfono ni nombre en esta captura. Selecciona el área para difuminar manualmente.",
       "blurNotVerified": "El nombre o el número sigue siendo legible después de difuminar: no se descargó nada. Selecciona el área manualmente.",
+      "blurVerifyFailed": "No se pudo verificar la imagen difuminada. Inténtalo de nuevo.",
       "blurRegionsSelected": "{count} región(es) seleccionada(s)",
       "blurSelectAreas": "Seleccionar áreas para difuminar"
     },

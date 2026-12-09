@@ -544,6 +544,7 @@
       "blurLocateFailed": "Could not locate the number or name. Open the image and select the area to blur manually.",
       "blurNoNumberFound": "No phone number or name found on this screenshot. Open the image and select the area to blur manually.",
       "blurNotVerified": "The name or number is still readable after blurring — nothing was downloaded. Select the area manually in the image viewer.",
+      "blurVerifyFailed": "Couldn't verify the blurred image — try downloading again.",
       "dealDescriptionBusinessFooterHint": "Footer uses your business WhatsApp number.",
       "dealDescriptionCopied": "Description copied",
       "dealDescriptionCopy": "Copy description",
@@ -655,7 +656,8 @@
       "blurFailed": "Could not blur this screenshot.",
       "blurLocateFailed": "Could not locate the number or name. Open the image and select the area to blur manually.",
       "blurNoNumberFound": "No phone number or name found on this screenshot. Open the image and select the area to blur manually.",
-      "blurNotVerified": "The name or number is still readable after blurring — nothing was downloaded. Select the area manually in the image viewer."
+      "blurNotVerified": "The name or number is still readable after blurring — nothing was downloaded. Select the area manually in the image viewer.",
+      "blurVerifyFailed": "Couldn't verify the blurred image — try downloading again."
     },
     "mediaViewer": {
       "counter": "{index} of {total}",
@@ -679,6 +681,7 @@
       "blurManualHint": "Drag on the image to draw a box over the name or number.",
       "blurNoNumberFound": "No phone number or name found on this screenshot. Select the area to blur manually.",
       "blurNotVerified": "The name or number is still readable after blurring — nothing was downloaded. Select the area manually.",
+      "blurVerifyFailed": "Couldn't verify the blurred image — try downloading again.",
       "blurRegionsSelected": "{count} blur region(s) selected",
       "blurSelectAreas": "Select areas to blur"
     },

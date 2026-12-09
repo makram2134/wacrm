@@ -106,6 +106,49 @@ describe('parseLocateJson', () => {
     });
   });
 
+  it('recovers the live-fail2 verbatim array-form replies (same receipt, live runs)', () => {
+    // Exact inner texts from live-fail2-blur-locate-runs.json — the
+    // app's own locatePhoneNumbers against the real receipt, model
+    // gemini-3.5-flash-lite. Run 1 is unfenced, run 2 is ```json
+    // fenced; both emit transposed [y, x, y, x] arrays and both must
+    // parse to the true boxes. The live auto-blur failure was NOT a
+    // locate-shape problem: these parse cleanly.
+    const run1 = parseLocateJson(
+      '{"numbers": [{"digits": "03056611551", "box": [478, 484, 502, 712], "confidence": 0.99}, {"digits": "03100101924", "box": [632, 703, 658, 930], "confidence": 0.99}], "none_found": false}',
+    );
+    expect(run1.noneFound).toBe(false);
+    expect(run1.numbers).toEqual([
+      {
+        digits: '03056611551',
+        box: { x_min: 484, y_min: 478, x_max: 712, y_max: 502 },
+        confidence: 0.99,
+      },
+      {
+        digits: '03100101924',
+        box: { x_min: 703, y_min: 632, x_max: 930, y_max: 658 },
+        confidence: 0.99,
+      },
+    ]);
+    const run2 = parseLocateJson(
+      '```json\n' +
+        '{"numbers": [{"digits": "03056611551", "box": [483, 492, 498, 705], "confidence": 0.95}, {"digits": "03100101924", "box": [640, 706, 655, 927], "confidence": 0.95}], "none_found": false}\n' +
+        '```',
+    );
+    expect(run2.noneFound).toBe(false);
+    expect(run2.numbers).toEqual([
+      {
+        digits: '03056611551',
+        box: { x_min: 492, y_min: 483, x_max: 705, y_max: 498 },
+        confidence: 0.95,
+      },
+      {
+        digits: '03100101924',
+        box: { x_min: 706, y_min: 640, x_max: 927, y_max: 655 },
+        confidence: 0.95,
+      },
+    ]);
+  });
+
   it('parses alias-key object boxes when all four coordinates are present', () => {
     const res = parseLocateJson(
       '{"numbers": [{"digits": "03123456789", "box": {"x_min": 350, "ymin": 435, "xmax": 651, "ymax": 462}, "confidence": 0.9}], "none_found": false}',

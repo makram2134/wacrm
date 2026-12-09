@@ -165,7 +165,9 @@ export function MediaLightbox({
         toast.error(
           result.reason === "not_verified"
             ? t("blurNotVerified")
-            : t("blurFailed"),
+            : result.reason === "verify_failed"
+              ? t("blurVerifyFailed")
+              : t("blurFailed"),
         );
         return;
       }

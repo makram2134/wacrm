@@ -55,6 +55,14 @@ export const BLUR_BOX_PADDING = 24;
 export const MIN_BLUR_BOX_PX = 8;
 
 /**
+ * Delay before the single retry of a failed verify re-read
+ * (live-fail2: a transient provider/rate-limit failure on the
+ * verify call must not fail the download — the re-read is retried
+ * once, then reported as `verify_failed`, never as `not_verified`).
+ */
+export const VERIFY_RETRY_DELAY_MS = 1500;
+
+/**
  * Convert normalized boxes to pixel boxes for an image of
  * `width` × `height`, padding each side, clamping to the image, and
  * dropping boxes that collapse. Pure.
@@ -215,6 +223,7 @@ export type BlurDownloadOutcome =
       numbersFound: string[];
       namesFound: string[];
     }
+  | { status: 'verify_failed'; error: string }
   | { status: 'failed'; error: string };
 
 async function locateBoxes(messageId: string): Promise<BlurLocateResult> {
@@ -290,6 +299,19 @@ async function verifyBlurredImage(
  * still-readable blurred name apart from the recipient name, which
  * stays visible on purpose. `blurFn` is injectable for tests — the
  * canvas blur itself needs a browser.
+ *
+ * A failed re-read is NOT "still readable": when the verify call
+ * itself errors (provider 429/5xx, timeout, network), the result is
+ * `verify_failed`, never `not_verified` — the toast must not claim
+ * the name is readable when the check never ran (live-fail2: the
+ * auto path failed live with the "still readable" toast although the
+ * locate boxes, the canvas blur and the re-read all verify clean
+ * when the calls succeed — the failure was in the verify call, and
+ * the old catch-all hid it). The verify call is retried once after
+ * `retryDelayMs`: a transient provider/rate-limit failure must not
+ * send the agent to manual selection. A genuine re-read that finds
+ * readable text is still `not_verified` with the items found, and
+ * is never retried — the same blurred bytes would answer the same.
  */
 export async function blurAndVerify(
   blob: Blob,
@@ -300,6 +322,7 @@ export async function blurAndVerify(
   ) => Promise<BlurVerifyResult> = verifyBlurredImage,
   blurredNames: string[] = [],
   blurFn: (blob: Blob, boxes: NormalizedBox[]) => Promise<Blob> = blurImageBlob,
+  retryDelayMs: number = VERIFY_RETRY_DELAY_MS,
 ): Promise<
   | { ok: true; blob: Blob }
   | {
@@ -308,6 +331,7 @@ export async function blurAndVerify(
       numbersFound: string[];
       namesFound: string[];
     }
+  | { ok: false; reason: 'verify_failed'; error: string }
   | { ok: false; reason: 'failed'; error: string }
 > {
   try {
@@ -315,13 +339,28 @@ export async function blurAndVerify(
     let check: BlurVerifyResult;
     try {
       check = await verify(blurred, blurredNames);
-    } catch {
-      return {
-        ok: false,
-        reason: 'not_verified',
-        numbersFound: [],
-        namesFound: [],
-      };
+    } catch (err) {
+      // The re-read itself failed — retry once after a beat, then
+      // report it distinctly. This is not "still readable".
+      const firstError = err instanceof Error ? err.message : String(err);
+      try {
+        if (retryDelayMs > 0) {
+          await new Promise((resolve) =>
+            setTimeout(resolve, retryDelayMs),
+          );
+        }
+        check = await verify(blurred, blurredNames);
+      } catch (retryErr) {
+        const message =
+          retryErr instanceof Error ? retryErr.message : String(retryErr);
+        console.warn(
+          '[blur] verify re-read failed twice, not reporting as not_verified:',
+          firstError,
+          '→',
+          message,
+        );
+        return { ok: false, reason: 'verify_failed', error: message };
+      }
     }
     if (!check.verified) {
       return {
@@ -374,6 +413,8 @@ export function blurOutcomeToast(outcome: BlurDownloadOutcome): {
       return { kind: 'error', key: 'blurLocateFailed' };
     case 'not_verified':
       return { kind: 'error', key: 'blurNotVerified' };
+    case 'verify_failed':
+      return { kind: 'error', key: 'blurVerifyFailed' };
     case 'failed':
       return { kind: 'error', key: 'blurFailed' };
   }
@@ -392,6 +433,10 @@ export function blurOutcomeToast(outcome: BlurDownloadOutcome): {
  * - `not_verified` — the blurred image still shows a readable
  *   number or sender name: nothing downloaded; manual selection is
  *   the fallback.
+ * - `verify_failed` — the re-read itself errored (provider 429/5xx,
+ *   timeout, network), even after one retry: nothing downloaded, and
+ *   the caller must NOT claim the name is still readable — the check
+ *   never ran, so the agent should try again rather than go manual.
  * - `failed` — the bytes themselves could not be fetched/encoded.
  */
 export async function downloadBlurredPaymentScreenshot(
@@ -405,6 +450,8 @@ export async function downloadBlurredPaymentScreenshot(
     ) => Promise<BlurVerifyResult>;
     blur?: (blob: Blob, boxes: NormalizedBox[]) => Promise<Blob>;
     saveBlob?: (blob: Blob, filename: string) => void;
+    /** Delay before the single retry of a failed verify call. */
+    verifyRetryDelayMs?: number;
   } = {},
 ): Promise<BlurDownloadOutcome> {
   const url = message.media_url;
@@ -432,6 +479,7 @@ export async function downloadBlurredPaymentScreenshot(
       deps.verify,
       located.names,
       deps.blur,
+      deps.verifyRetryDelayMs,
     );
     if (!blurredResult.ok) {
       if (blurredResult.reason === 'not_verified') {
@@ -439,6 +487,12 @@ export async function downloadBlurredPaymentScreenshot(
           status: 'not_verified',
           numbersFound: blurredResult.numbersFound,
           namesFound: blurredResult.namesFound,
+        };
+      }
+      if (blurredResult.reason === 'verify_failed') {
+        return {
+          status: 'verify_failed',
+          error: blurredResult.error,
         };
       }
       return { status: 'failed', error: blurredResult.error };
