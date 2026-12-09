@@ -84,6 +84,106 @@ describe('decideVoiceReply — decision matrix', () => {
     ).toBe('Fenrir')
   })
 
+  // Short-vs-explanatory rule (2026-12-09): in `automatic` mode the
+  // REPLY decides, not the inbound format.
+  it('automatic + short reply → text even when the inbound was a voice note', () => {
+    for (const replyText of [
+      'Hello!',
+      'Ji, TikTok 1000 Likes Rs 150 mein mil jayenge. Apna TikTok link bhej dein?',
+    ]) {
+      expect(
+        decideVoiceReply({ mode: 'automatic', inboundIsVoice: true, replyText }),
+      ).toEqual({ sendVoice: false, voiceName: null })
+    }
+  })
+
+  it('automatic + explanatory reply → voice even when the inbound was text', () => {
+    expect(
+      decideVoiceReply({
+        mode: 'automatic',
+        inboundIsVoice: false,
+        replyText:
+          'Ji bilkul, order karne ke liye pehle aap apna TikTok link bhej dein, phir payment JazzCash se kar dein, uske baad hum aapka order 24 ghante ke andar complete kar denge aur aapko screenshot bhi bhej denge.',
+      }),
+    ).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+  })
+
+  it('automatic + step list → voice even when short', () => {
+    expect(
+      decideVoiceReply({
+        mode: 'automatic',
+        inboundIsVoice: false,
+        replyText: '1. Link bhejein\n2. Payment karein\n3. Screenshot bhejein',
+      }).sendVoice,
+    ).toBe(true)
+  })
+
+  it('automatic + explicit voice request → voice even for a short reply', () => {
+    expect(
+      decideVoiceReply({
+        mode: 'automatic',
+        inboundIsVoice: false,
+        replyText: 'Hello!',
+        explicitPreference: 'voice',
+      }),
+    ).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+  })
+
+  it('automatic + explicit text request → text even for an explanatory reply', () => {
+    expect(
+      decideVoiceReply({
+        mode: 'automatic',
+        inboundIsVoice: true,
+        replyText:
+          'Ji bilkul, order karne ke liye pehle aap apna TikTok link bhej dein, phir payment JazzCash se kar dein, uske baad hum aapka order 24 ghante ke andar complete kar denge aur aapko screenshot bhi bhej denge.',
+        explicitPreference: 'text',
+      }),
+    ).toEqual({ sendVoice: false, voiceName: null })
+  })
+
+  it('automatic without a reply text behaves exactly as before (composer caller)', () => {
+    // The owner-composer TTS route passes no replyText, so the
+    // inbound format still decides — its behaviour is identical.
+    expect(
+      decideVoiceReply({ mode: 'automatic', inboundIsVoice: true }),
+    ).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+    expect(
+      decideVoiceReply({ mode: 'automatic', inboundIsVoice: false }),
+    ).toEqual({ sendVoice: false, voiceName: null })
+    expect(
+      decideVoiceReply({
+        mode: 'automatic',
+        inboundIsVoice: true,
+        replyText: null,
+      }),
+    ).toEqual({ sendVoice: true, voiceName: 'Fenrir' })
+  })
+
+  it('explicit per-chat modes ignore replyText and explicitPreference', () => {
+    // Owner's mode wins outright: text_only stays text for a long
+    // reply the customer asked to hear, and voice_only / male /
+    // female stay voice for a short reply the customer asked to read.
+    expect(
+      decideVoiceReply({
+        mode: 'text_only',
+        inboundIsVoice: true,
+        replyText:
+          'Ji bilkul, order karne ke liye pehle aap apna TikTok link bhej dein, phir payment JazzCash se kar dein, uske baad hum aapka order 24 ghante ke andar complete kar denge aur aapko screenshot bhi bhej denge.',
+        explicitPreference: 'voice',
+      }),
+    ).toEqual({ sendVoice: false, voiceName: null })
+    for (const mode of ['voice_only', 'male', 'female', 'random'] as const) {
+      expect(
+        decideVoiceReply({
+          mode,
+          inboundIsVoice: false,
+          replyText: 'Hello!',
+          explicitPreference: 'text',
+        }).sendVoice,
+      ).toBe(true)
+    }
+  })
+
   it('defaults to Automatic for new chats', () => {
     expect(DEFAULT_CHAT_VOICE_MODE).toBe('automatic')
     expect(isChatVoiceMode('automatic')).toBe(true)
@@ -301,6 +401,31 @@ describe('resolveVoiceForReply — voice locked per conversation', () => {
       defaultVoice: 'Kore',
     })
     expect(laterText).toEqual({ sendVoice: false, voiceName: null })
+    expect(rows.get('conv')?.resolved_voice).toBe('Charon')
+  })
+
+  it('automatic short replies do not lock; explanatory replies lock like voice turns', async () => {
+    const { db, rows } = fakeVoiceSettingsDb()
+    // Short reply to a voice note: text out, no lock written — the
+    // first voice reply still resolves fresh afterwards.
+    const short = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'automatic',
+      inboundIsVoice: true,
+      replyText: 'Ji, TikTok 1000 Likes Rs 150 mein mil jayenge.',
+      defaultVoice: 'Charon',
+    })
+    expect(short).toEqual({ sendVoice: false, voiceName: null })
+    expect(rows.has('conv')).toBe(false)
+
+    // Explanatory reply to a TEXT message: voice out, locks Charon.
+    const explanatory = await resolveVoiceForReply(db, 'acct', 'conv', {
+      mode: 'automatic',
+      inboundIsVoice: false,
+      replyText:
+        'Ji bilkul, order karne ke liye pehle aap apna TikTok link bhej dein, phir payment JazzCash se kar dein, uske baad hum aapka order 24 ghante ke andar complete kar denge aur aapko screenshot bhi bhej denge.',
+      defaultVoice: 'Charon',
+    })
+    expect(explanatory).toEqual({ sendVoice: true, voiceName: 'Charon' })
     expect(rows.get('conv')?.resolved_voice).toBe('Charon')
   })
 

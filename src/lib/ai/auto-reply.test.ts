@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import type { AiConfig } from './types'
+// Real short-vs-explanatory classifier, used by the mock voice
+// resolver below (the voice-mode module itself is mocked in this
+// file, so the mirror re-implements `decideVoiceReply`'s matrix
+// with the real classifier instead of a second hand-rolled copy).
+import { isExplanatoryReply } from './reply-voice-decision'
 
 // Shared, hoisted mock state so the module mocks can close over it.
 const h = vi.hoisted(() => ({
@@ -346,13 +351,22 @@ beforeEach(() => {
     message: 'ElevenLabs is not configured.',
   })
   h.loadChatVoiceMode.mockImplementation(async () => h.state.voiceMode)
-  // Mirrors the real `decideVoiceReply` matrix (see `./voice-mode`).
+  // Mirrors the real `decideVoiceReply` matrix (see `./voice-mode`),
+  // including the short-vs-explanatory rule (2026-12-09): in
+  // `automatic` mode an explicit request wins, else the reply text
+  // decides (short → text, explanatory → voice), else — no reply
+  // text — the inbound format decides, exactly as before.
   h.resolveVoiceForReply.mockImplementation(
     async (
       _db: unknown,
       _accountId: string,
       _conversationId: string,
-      args: { mode: string; inboundIsVoice: boolean },
+      args: {
+        mode: string
+        inboundIsVoice: boolean
+        replyText?: string | null
+        explicitPreference?: 'voice' | 'text' | null
+      },
     ) => {
       switch (args.mode) {
         case 'text_only':
@@ -366,6 +380,17 @@ beforeEach(() => {
           return { sendVoice: true, voiceName: 'Aoede' }
         case 'automatic':
         default:
+          if (args.explicitPreference === 'voice') {
+            return { sendVoice: true, voiceName: 'Fenrir' }
+          }
+          if (args.explicitPreference === 'text') {
+            return { sendVoice: false, voiceName: null }
+          }
+          if (args.replyText != null) {
+            return isExplanatoryReply(args.replyText)
+              ? { sendVoice: true, voiceName: 'Fenrir' }
+              : { sendVoice: false, voiceName: null }
+          }
           return args.inboundIsVoice
             ? { sendVoice: true, voiceName: 'Fenrir' }
             : { sendVoice: false, voiceName: null }
@@ -1274,6 +1299,136 @@ describe('dispatchInboundToAiReply — voice-synthesis throw (2026-12-09 outage)
       expect.objectContaining({ conversationId: 'conv-1' }),
     )
     warn.mockRestore()
+  })
+})
+
+describe('dispatchInboundToAiReply — short-vs-explanatory voice rule (2026-12-09)', () => {
+  // User-settled rule: in `automatic` mode the REPLY decides, not
+  // the customer's message format — short → text, explanatory →
+  // voice; an explicit request in the latest turn outranks the
+  // length rule. The voice-mode module is mocked in this file, so
+  // the mirror in beforeEach carries the rule — these tests pin
+  // that the dispatcher actually PASSES replyText + the detected
+  // preference into `resolveVoiceForReply`.
+  const LONG_EXPLANATION =
+    'Ji bilkul, order karne ke liye pehle aap apna TikTok link bhej dein, phir payment JazzCash se kar dein, uske baad hum aapka order 24 ghante ke andar complete kar denge aur aapko screenshot bhi bhej denge.'
+  const voiceRow = {
+    id: 'msg-voice-1',
+    content_type: 'audio',
+    content_text: null,
+    media_url: 'https://example.supabase.co/voice.ogg',
+    media_type: 'audio/ogg; codecs=opus',
+  }
+  function workingTts() {
+    h.synthesizeVoiceWithFallback.mockResolvedValue({
+      ok: true,
+      audioUrl: 'https://example.supabase.co/chat-media/tts-voice.ogg',
+      storagePath: 'acct/tts-voice.ogg',
+    })
+  }
+
+  it('automatic + text inbound + short reply → text, synthesis never attempted', async () => {
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ replyText: 'Hello!', explicitPreference: null }),
+    )
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('automatic + voice inbound + short reply → text, not voice', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.latestInboundMessage.mockResolvedValue(voiceRow)
+    h.transcribeVoiceNote.mockResolvedValue('price kya hai')
+    await dispatchInboundToAiReply(ARGS)
+    // The old behaviour would have voiced 'Hello!' back; the rule
+    // sends a one-liner as text even to a voice note.
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendMedia).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ conversationId: 'conv-1', text: 'Hello!' }),
+    )
+  })
+
+  it('automatic + text inbound + explanatory reply → voice note', async () => {
+    workingTts()
+    // Gemini config: without a Gemini-capable key the synthesis
+    // short-circuits to { ok: false } before the mocked helper runs
+    // (same setup as the outage tests below).
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        kind: 'audio',
+        caption: LONG_EXPLANATION,
+      }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('explicit voice request in the latest turn → voice even for a short reply', async () => {
+    workingTts()
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'voice mein bolo, price kya hai' },
+    ])
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ explicitPreference: 'voice' }),
+    )
+    expect(h.engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'audio', caption: 'Hello!' }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalled()
+  })
+
+  it('explicit text request in the latest turn → text even for an explanatory reply', async () => {
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'likh ke bhejo, price kya hai' },
+    ])
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.resolveVoiceForReply).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ explicitPreference: 'text' }),
+    )
+    expect(h.synthesizeVoiceWithFallback).not.toHaveBeenCalled()
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: LONG_EXPLANATION }),
+    )
+  })
+
+  it('automatic + explanatory reply + throwing TTS synthesis → text fallback, reply still sent', async () => {
+    h.loadAiConfig.mockResolvedValue(geminiConfig())
+    h.generateReply.mockResolvedValue({ text: LONG_EXPLANATION, handoff: false })
+    h.synthesizeVoiceWithFallback.mockRejectedValue(
+      new Error('chat-media upload failed: fetch failed'),
+    )
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await dispatchInboundToAiReply(ARGS)
+    // The outage contract under the new rule: a long reply tries
+    // voice, the throw falls back to text, the reply is never lost.
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({ text: LONG_EXPLANATION }),
+    )
+    expect(err).toHaveBeenCalledWith(
+      expect.stringContaining('voice synthesis threw'),
+      expect.any(Error),
+    )
+    err.mockRestore()
   })
 })
 

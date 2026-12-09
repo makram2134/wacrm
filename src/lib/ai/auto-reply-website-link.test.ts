@@ -248,10 +248,16 @@ describe('website-link instruction (Part 6)', () => {
 
 describe('website-link follow-up on voice replies (Part 6)', () => {
   it('sends the link as a separate text message after a Hinglish voice reply that mentions the website', async () => {
+    // The fixture reply is deliberately EXPLANATORY (>140 speakable
+    // chars): under the short-vs-explanatory rule (2026-12-09) a
+    // short website pointer goes out as text, and Part 6 only fires
+    // on a voice reply — so these fixtures must be long enough to
+    // take the voice path. The follow-up behaviour itself is
+    // unchanged.
     await dispatchVoiceReply({
       transcript: 'mujhe website dekhni hai',
       replyText:
-        'Ji, aap hamari website ko visit bhi kar sakte hain: https://ah-vision-store.vercel.app/',
+        'Ji, hamari website par aapko hamari saari services ki complete detail mil jayegi, jaise TikTok likes, followers aur views ke packages aur unki prices. Aap website ko visit bhi kar sakte hain: https://ah-vision-store.vercel.app/ — wahan se aap apni pasand ki service select kar ke order bhi kar sakte hain.',
     })
 
     // The voice note went out as audio…
@@ -272,7 +278,7 @@ describe('website-link follow-up on voice replies (Part 6)', () => {
     await dispatchVoiceReply({
       transcript: 'I want to see your website please',
       replyText:
-        'Sure — you can visit our website here: https://ah-vision-store.vercel.app/',
+        'Sure — you can visit our website to see all of our services in detail, including TikTok likes, followers and views packages with their prices, and you can place your order right there: https://ah-vision-store.vercel.app/ — everything you need is listed on the site.',
     })
 
     expect(h.engineSendMedia).toHaveBeenCalledTimes(1)
@@ -285,7 +291,8 @@ describe('website-link follow-up on voice replies (Part 6)', () => {
   it('sends nothing extra when the voice reply does not mention the website', async () => {
     await dispatchVoiceReply({
       transcript: 'TikTok likes ki price kya hai',
-      replyText: 'TikTok 1000 Likes Rs 150 ke hain.',
+      replyText:
+        'TikTok 1000 Likes Rs 150 ke hain, aur order karne ke liye aapko bas apna TikTok link bhejna hota hai. Payment JazzCash se karne ke baad hum aapka order 24 ghante ke andar complete kar dete hain aur aapko screenshot bhi bhej dete hain.',
     })
 
     expect(h.engineSendMedia).toHaveBeenCalledTimes(1)
@@ -312,7 +319,7 @@ describe('website-link follow-up on voice replies (Part 6)', () => {
     await dispatchVoiceReply({
       transcript: 'mujhe website dekhni hai',
       replyText:
-        'Ji, aap hamari website ko visit bhi kar sakte hain: https://ah-vision-store.vercel.app/',
+        'Ji, hamari website par aapko hamari saari services ki complete detail mil jayegi, jaise TikTok likes, followers aur views ke packages aur unki prices. Aap website ko visit bhi kar sakte hain: https://ah-vision-store.vercel.app/ — wahan se aap apni pasand ki service select kar ke order bhi kar sakte hain.',
     })
 
     expect(h.engineSendMedia).toHaveBeenCalledTimes(1)

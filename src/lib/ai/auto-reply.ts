@@ -10,6 +10,7 @@ import {
   resolveElevenLabsGenderForMode,
   resolveVoiceForReply,
 } from './voice-mode'
+import { detectExplicitVoicePreference } from './reply-voice-decision'
 import {
   createElevenLabsClient,
   type ElevenLabsConfig,
@@ -728,11 +729,19 @@ export async function dispatchInboundToAiReply(
       }
     }
 
-    // AI voice reply (Feature 3, batch 8): the per-chat mode decides
-    // whether this reply goes out as a voice note. Automatic follows
-    // the customer's message type (voice in → voice out, text in →
-    // text out). The transcription-fallback reply stays text — there
-    // is nothing to voice back about a message we could not hear.
+    // AI voice reply (Feature 3, batch 8; short-vs-explanatory rule,
+    // 2026-12-09): the per-chat mode decides whether this reply goes
+    // out as a voice note. The owner's explicit mode wins outright
+    // (text_only → always text, voice_only / male / female / random
+    // → always voice). In `automatic` mode the REPLY decides, not
+    // the customer's message format: an explicit request in the
+    // latest user turn ("voice mein bolo" / "likh ke bhejo") wins,
+    // else a short reply (greeting, confirmation, a single price)
+    // goes out as text and an explanatory reply (multi-sentence
+    // explanation, steps) as a voice note — see
+    // `decideVoiceReply` / `./reply-voice-decision`. The
+    // transcription-fallback reply stays text — there is nothing to
+    // voice back about a message we could not hear.
     // A real voice note goes out through the existing voice:true
     // media path — never fake audio. On synthesis failure the reply
     // falls back to text, EXCEPT in voice_only mode, where a text
@@ -756,6 +765,13 @@ export async function dispatchInboundToAiReply(
         mode: voiceMode,
         inboundIsVoice: voiceNote,
         defaultVoice: resolveTtsVoice(voiceSettings),
+        // The reply text + the latest turn's explicit format request
+        // drive the `automatic` decision (short → text, explanatory
+        // → voice). `latestUserTurn` is the turn being answered —
+        // a voice transcript included, with its "[Voice message]"
+        // marker stripped inside the detector.
+        replyText,
+        explicitPreference: detectExplicitVoicePreference(latestUserTurn),
       },
     )
     let sentAsVoice = false

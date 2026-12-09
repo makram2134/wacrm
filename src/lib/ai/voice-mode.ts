@@ -1,6 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { isMissingTableError } from '@/lib/sales/db'
 import {
+  detectExplicitVoicePreference,
+  isExplanatoryReply,
+  type ExplicitVoicePreference,
+} from './reply-voice-decision'
+import {
   DEFAULT_TTS_VOICE,
   GEMINI_FEMALE_VOICE,
   GEMINI_FEMALE_VOICES,
@@ -14,10 +19,16 @@ import {
  * thread header / contact panel, via `/api/ai/voice-mode/[id]`).
  * Stored in `conversation_voice_settings` (fragment `frag-b.sql`).
  *
- *   - automatic (default for new chats): follow the customer's
- *     message type — voice note in → voice note out, text in → text
- *     out. This is the mode the "voice note in, voice note out"
- *     behaviour lives in.
+ *   - automatic (default for new chats): the reply's length /
+ *     nature decides (user's rule, 2026-12-09 — see
+ *     `./reply-voice-decision`): a short reply (greeting,
+ *     confirmation, a single price) goes out as text, an
+ *     explanatory reply (multi-sentence explanation, steps) as a
+ *     voice note; an explicit customer request in the latest turn
+ *     ("voice mein bolo" / "likh ke bhejo") outranks the length
+ *     rule. When no reply text is available (owner-composer TTS
+ *     route), automatic falls back to the old behaviour — voice
+ *     note in → voice note out, text in → text out.
  *   - male / female / random: always reply in voice, with that
  *     voice. Random picks male/female per reply.
  *   - text_only: never send a voice note, even to a voice message.
@@ -71,6 +82,23 @@ export interface DecideVoiceReplyArgs {
   defaultVoice?: string | null
   /** Test seam / per-reply randomness source. Defaults to `Math.random`. */
   random?: () => number
+  /**
+   * The generated reply text, when the caller has it (the auto-reply
+   * dispatcher). In `automatic` mode only, the short-vs-explanatory
+   * rule decides from it (see `./reply-voice-decision`): short →
+   * text, explanatory → voice. Omitted by the owner-composer TTS
+   * route, which has no reply text — then `automatic` behaves
+   * exactly as before (inbound format decides).
+   */
+  replyText?: string | null
+  /**
+   * The customer's explicit format request from the latest user
+   * turn (`detectExplicitVoicePreference`), when the caller
+   * detected one. In `automatic` mode only, it outranks the
+   * length/nature rule but never the owner's per-chat mode.
+   * Per-turn only — the caller re-detects it every dispatch.
+   */
+  explicitPreference?: ExplicitVoicePreference | null
 }
 
 /** Pick one of the two reply voices at random (male / female). */
@@ -83,14 +111,29 @@ export function pickRandomReplyVoice(random: () => number = Math.random): string
  * which voice. Pure — no DB, no network — so the matrix is fully
  * unit-testable (see `voice-mode.test.ts`).
  *
- *   mode        inbound voice?  → outcome
- *   automatic   yes             → voice, account default voice
- *   automatic   no              → text
- *   male        either          → voice, Fenrir (deep male)
- *   female      either          → voice, Aoede (female)
- *   random      either          → voice, Fenrir or Aoede per reply
- *   text_only   either          → text
- *   voice_only  either          → voice, account default voice
+ * Precedence (highest first), per the user's rule of 2026-12-09:
+ *   1. Owner's explicit per-chat mode: text_only → always text;
+ *      voice_only / male / female / random → always voice, exactly
+ *      as before (replyText / explicitPreference never override).
+ *   2. Explicit customer request, `automatic` mode only:
+ *      voice → voice, text → text.
+ *   3. Length/nature rule, `automatic` mode only, when a reply
+ *      text was supplied: short → text, explanatory → voice
+ *      (see `./reply-voice-decision`).
+ *   4. No reply text supplied (owner-composer TTS route): `automatic`
+ *      behaves exactly as before — inbound format decides.
+ *
+ *   mode        inbound voice?  replyText        → outcome
+ *   automatic   yes             (short)          → text
+ *   automatic   yes             (explanatory)    → voice, account default
+ *   automatic   no              (explanatory)    → voice, account default
+ *   automatic   no              (short)          → text
+ *   automatic   either          (not supplied)   → voice iff inbound voice
+ *   male        either          anything         → voice, Fenrir
+ *   female      either          anything         → voice, Aoede
+ *   random      either          anything         → voice, Fenrir/Aoede
+ *   text_only   either          anything         → text
+ *   voice_only  either          anything         → voice, account default
  */
 export function decideVoiceReply(args: DecideVoiceReplyArgs): VoiceReplyDecision {
   const { mode, inboundIsVoice } = args
@@ -109,12 +152,28 @@ export function decideVoiceReply(args: DecideVoiceReplyArgs): VoiceReplyDecision
     case 'random':
       return { sendVoice: true, voiceName: pickRandomReplyVoice(random) }
     case 'automatic':
-    default:
+    default: {
+      if (args.explicitPreference === 'voice') {
+        return { sendVoice: true, voiceName: defaultVoice }
+      }
+      if (args.explicitPreference === 'text') {
+        return { sendVoice: false, voiceName: null }
+      }
+      if (args.replyText != null) {
+        return isExplanatoryReply(args.replyText)
+          ? { sendVoice: true, voiceName: defaultVoice }
+          : { sendVoice: false, voiceName: null }
+      }
       return inboundIsVoice
         ? { sendVoice: true, voiceName: defaultVoice }
         : { sendVoice: false, voiceName: null }
+    }
   }
 }
+
+// Re-exported for callers that detect the preference themselves.
+export { detectExplicitVoicePreference }
+export type { ExplicitVoicePreference }
 
 /**
  * Which ElevenLabs registry gender a reply needs, from the voice
