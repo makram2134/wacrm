@@ -280,12 +280,16 @@ export async function engineSendMedia(
   // content_text carries the caption (or empty) so the conversation
   // list preview shows something meaningful when the user glances at it.
   // Audio has no caption, so the preview falls back to "[audio]".
+  // media_url carries the public link Meta just fetched: the inbox
+  // renders MediaUnavailable ("Audio unavailable") for any media row
+  // without it, even when the file itself exists and plays on WhatsApp.
   const preview = args.caption?.trim() || `[${args.kind}]`
   const { error: msgErr } = await db.from('messages').insert({
     conversation_id: args.conversationId,
     sender_type: 'bot',
     content_type: args.kind,
     content_text: args.caption ?? null,
+    media_url: args.link,
     message_id: waMessageId,
     status: 'sent',
   })
