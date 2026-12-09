@@ -9,6 +9,7 @@ vi.mock('@/lib/whatsapp/encryption', () => ({
 
 import { AiError, type AiConfig } from './types'
 import {
+  CHAIN_AGENT_NAMES,
   DEFAULT_HEAD_INSTRUCTIONS,
   DEFAULT_MANAGERS,
   buildAgentSystemPrompt,
@@ -16,6 +17,7 @@ import {
   isAgentCoolingDown,
   loadHeadInstructions,
   loadHierarchy,
+  pickAgentByName,
   pickAgentForDomain,
   runHeadTask,
   type AgentRow,
@@ -131,6 +133,7 @@ describe('default instruction sets', () => {
     expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/routing/i)
     expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/never.*small job/i)
     expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/never skip the manager layer/i)
+    expect(DEFAULT_HEAD_INSTRUCTIONS).toMatch(/Handoff/i)
   })
 
   it('covers exactly the five domains, one manager each', () => {
@@ -147,8 +150,8 @@ describe('default instruction sets', () => {
     const jobs = DEFAULT_MANAGERS.flatMap((m) =>
       m.agents.map((a) => a.instruction),
     )
-    // Seven default agents, each with a distinct ONE-job instruction.
-    expect(jobs).toHaveLength(7)
+    // Six chain agents, each with a distinct ONE-job instruction.
+    expect(jobs).toHaveLength(6)
     for (const job of jobs) {
       expect(job).toMatch(/ONE job/i)
       expect(job).toMatch(/NEVER/i)
@@ -158,12 +161,72 @@ describe('default instruction sets', () => {
     expect(new Set(jobs).size).toBe(jobs.length)
   })
 
-  it('keeps price-quoting and service-explaining on different agents', () => {
+  it('is the Part 4 chain roster, one job per agent', () => {
+    const names = DEFAULT_MANAGERS.flatMap((m) =>
+      m.agents.map((a) => a.name),
+    )
+    expect(names.sort()).toEqual([
+      'Chatter agent',
+      'Completion Notifier agent',
+      'Deals Maker agent',
+      'Handoff agent',
+      'Monitor agent',
+      'Order Runner agent',
+    ])
+    const byDomain = new Map(
+      DEFAULT_MANAGERS.map((m) => [m.domain, m.agents.map((a) => a.name)]),
+    )
+    expect(byDomain.get('sales')).toEqual(['Chatter agent'])
+    expect(byDomain.get('support')).toEqual(['Handoff agent'])
+    expect(byDomain.get('follow_ups')).toEqual(['Monitor agent'])
+    expect(byDomain.get('orders')).toEqual([
+      'Order Runner agent',
+      'Completion Notifier agent',
+    ])
+    expect(byDomain.get('deals')).toEqual(['Deals Maker agent'])
+  })
+
+  it('Chatter chats, quotes verified prices, and sends proof honestly', () => {
     const sales = DEFAULT_MANAGERS.find((m) => m.domain === 'sales')!
-    const [price, explainer] = sales.agents
-    expect(price.instruction).toMatch(/price/i)
-    expect(price.instruction).toMatch(/NEVER explain services/i)
-    expect(explainer.instruction).toMatch(/NEVER quote a price/i)
+    const [chatter] = sales.agents
+    expect(chatter.instruction).toMatch(/verified store price list/i)
+    expect(chatter.instruction).toMatch(/proof/i)
+    expect(chatter.instruction).toMatch(/never invent a price/i)
+    expect(chatter.instruction).toMatch(/never create or change an order/i)
+    expect(chatter.instruction).toMatch(/if no proof exists/i)
+  })
+
+  it('Handoff routes onward and never solves the job itself', () => {
+    const support = DEFAULT_MANAGERS.find((m) => m.domain === 'support')!
+    const [handoff] = support.agents
+    expect(handoff.instruction).toMatch(/next AI/i)
+    expect(handoff.instruction).toMatch(/NEVER solve/i)
+    expect(handoff.instruction).toMatch(/NEVER quote a price/i)
+  })
+
+  it('Order Runner owns payment-confirm creation and never confirms payment', () => {
+    const orders = DEFAULT_MANAGERS.find((m) => m.domain === 'orders')!
+    const [runner] = orders.agents
+    expect(runner.instruction).toMatch(/payment is confirmed/i)
+    expect(runner.instruction).toMatch(/NEVER confirm a payment yourself/i)
+    expect(runner.instruction).toMatch(/never create a second open order/i)
+  })
+
+  it('Completion Notifier reports only the real status', () => {
+    const orders = DEFAULT_MANAGERS.find((m) => m.domain === 'orders')!
+    const [, notifier] = orders.agents
+    expect(notifier.instruction).toMatch(/real order status/i)
+    expect(notifier.instruction).toMatch(/NEVER invent completion/i)
+  })
+
+  it('Monitor only watches and flags, never messages the customer', () => {
+    const followUps = DEFAULT_MANAGERS.find(
+      (m) => m.domain === 'follow_ups',
+    )!
+    const [monitor] = followUps.agents
+    expect(monitor.instruction).toMatch(/stalled chats/i)
+    expect(monitor.instruction).toMatch(/NEVER message the customer/i)
+    expect(monitor.instruction).toMatch(/NEVER invent an order status/i)
   })
 })
 
@@ -172,12 +235,17 @@ describe('inferManagerDomain', () => {
     ['What is the price of TikTok likes 1K?', 'sales'],
     ['kitne rupees?', 'sales'],
     ['Where is my order? tracking please', 'orders'],
+    ['Is my order complete yet?', 'orders'],
+    ['kam ho gaya?', 'orders'],
     ['I want a discount on this bundle', 'deals'],
     ['Any offer running today?', 'deals'],
     ['Just following up on my last message', 'follow_ups'],
     ['This is not working, I have a problem', 'support'],
-    ['Hello, I need help', 'support'],
-    ['', 'support'],
+    ['I need to speak to a human', 'support'],
+    // General chat is the Chatter's front door (sales), not support.
+    ['Hello, I need help', 'sales'],
+    ['Salam, TikTok likes chahiye', 'sales'],
+    ['', 'sales'],
   ])('"%s" → %s', (text, domain) => {
     expect(inferManagerDomain(text)).toBe(domain)
   })
@@ -237,6 +305,65 @@ describe('pickAgentForDomain', () => {
         }),
       ),
     ).toBe(false)
+  })
+
+  it('prefers the Completion Notifier for keyword-routed order messages', () => {
+    const ordersManager = manager({ id: 'm-orders', domain: 'orders' })
+    const runner = agent({
+      id: 'a-runner',
+      managerId: 'm-orders',
+      name: 'Order Runner agent',
+    })
+    const notifier = agent({
+      id: 'a-notifier',
+      managerId: 'm-orders',
+      name: 'Completion Notifier agent',
+    })
+    // Even when the runner is least-recently-used, the notifier
+    // wins: keyword-routed order messages are status questions,
+    // and creation is invoked by name, never by keyword routing.
+    const picked = pickAgentForDomain(
+      tree({ managers: [ordersManager], agents: [runner, notifier] }),
+      'orders',
+    )
+    expect(picked?.agent.id).toBe('a-notifier')
+  })
+})
+
+describe('pickAgentByName', () => {
+  const ordersManager = manager({ id: 'm-orders', domain: 'orders' })
+  const runner = agent({
+    id: 'a-runner',
+    managerId: 'm-orders',
+    name: 'Order Runner agent',
+  })
+
+  it('finds a chain agent by its exact role name, with its manager', () => {
+    const picked = pickAgentByName(
+      tree({ managers: [ordersManager], agents: [runner] }),
+      'Order Runner agent',
+    )
+    expect(picked?.agent.id).toBe('a-runner')
+    expect(picked?.manager.id).toBe('m-orders')
+  })
+
+  it('returns null for an unknown name or a missing manager', () => {
+    expect(
+      pickAgentByName(
+        tree({ managers: [ordersManager], agents: [runner] }),
+        'No Such agent',
+      ),
+    ).toBeNull()
+    expect(
+      pickAgentByName(tree({ managers: [], agents: [runner] }), 'Order Runner agent'),
+    ).toBeNull()
+  })
+
+  it('covers every chain agent name in the defaults', () => {
+    const names = DEFAULT_MANAGERS.flatMap((m) =>
+      m.agents.map((a) => a.name),
+    )
+    expect([...CHAIN_AGENT_NAMES].sort()).toEqual(names.sort())
   })
 })
 
@@ -343,6 +470,66 @@ describe('runHeadTask', () => {
     expect(seenPrompts[0]).toContain('HEAD-MIND')
     expect(seenPrompts[0]).toContain('Sales manager instructions.')
     expect(seenPrompts[0]).toContain('Your ONE job: quote prices.')
+  })
+
+  it('runs the named chain agent (Order Runner) even when the message infers another domain', async () => {
+    const ordersManager = manager({
+      id: 'm-orders',
+      domain: 'orders',
+      name: 'Orders manager',
+      instructions: 'Orders manager instructions.',
+    })
+    const runner = agent({
+      id: 'a-runner',
+      managerId: 'm-orders',
+      name: 'Order Runner agent',
+      instruction: 'Your ONE job: run orders.',
+    })
+    const seenPrompts: string[] = []
+    const result = await runHeadTask({
+      config: BASE_CONFIG,
+      systemPrompt: 'Base.',
+      messages,
+      agentName: 'Order Runner agent',
+      hierarchy: tree({
+        managers: [salesManager, ordersManager],
+        agents: [priceAgent, runner],
+        keys: [poolKey({ id: 'k1' })],
+      }),
+      headInstructions: 'HEAD-MIND',
+      generate: async ({ systemPrompt }) => {
+        seenPrompts.push(systemPrompt)
+        return { text: 'order created', handoff: false, usage: null }
+      },
+    })
+    expect(result.routed).toBe('agent')
+    expect(result.agentId).toBe('a-runner')
+    // The picked agent's own domain, not the inferred one.
+    expect(result.managerDomain).toBe('orders')
+    expect(seenPrompts[0]).toContain('Your ONE job: run orders.')
+  })
+
+  it('falls back to the domain pick when the named agent does not exist', async () => {
+    const seenPrompts: string[] = []
+    const result = await runHeadTask({
+      config: BASE_CONFIG,
+      systemPrompt: 'Base.',
+      messages,
+      agentName: 'No Such agent',
+      hierarchy: tree({
+        managers: [salesManager],
+        agents: [priceAgent],
+        keys: [poolKey({ id: 'k1' })],
+      }),
+      headInstructions: 'HEAD-MIND',
+      generate: async ({ systemPrompt }) => {
+        seenPrompts.push(systemPrompt)
+        return { text: 'Rs 150', handoff: false, usage: null }
+      },
+    })
+    expect(result.routed).toBe('agent')
+    expect(result.agentId).toBe('a-price')
+    expect(result.managerDomain).toBe('sales')
   })
 
   it('falls back to another key ONLY for that agent on 429 (429 simulation)', async () => {

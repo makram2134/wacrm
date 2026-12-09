@@ -23,12 +23,12 @@ export { MANAGER_DOMAINS, MANAGER_DOMAIN_LABELS, isManagerDomain }
 export type { ManagerDomain }
 
 /**
- * HEAD → MANAGER → AGENT hierarchy (Feature 2, batch 8).
+ * HEAD → MANAGER → AGENT chain (Part 4: single-job agents).
  *
  * Each AI's mind IS its instruction set. The instruction sets below
  * are the defaults, written in plain language — one job per agent,
  * no overlap between agents' jobs. They are stored as editable
- * configuration (see `frag-b.sql`: `ai_head_instructions`,
+ * configuration (see `frag-worker3.sql`: `ai_head_instructions`,
  * `ai_managers.instructions`, `ai_agents.instruction`) so the user
  * can read each mind and change it in the dashboard; the runtime
  * loads them on every run (`loadHierarchy` /
@@ -52,9 +52,38 @@ export type { ManagerDomain }
  *              nothing outside its one instruction. It executes with
  *              its OWN API key; if that key hits a rate limit, ONLY
  *              that agent falls back to another key — the rest keep
- *              working on their own keys.
+ *              working on their own keys. An agent with no key runs
+ *              on pool rotation — that is fine, not a failure.
+ *
+ * The chain (one job per agent):
+ *
+ *   Sales manager     → Chatter — only chats with the customer
+ *                         (answers, prices from the verified store
+ *                         list, proof via the automatic proof
+ *                         system).
+ *   Support manager   → Handoff — passes the chat to the next AI
+ *                         when the job leaves chatting; works with
+ *                         the Head.
+ *   Follow-ups mgr    → Monitor — watches everything (order status,
+ *                         follow-ups, SMM status, stalled chats)
+ *                         and flags what needs attention.
+ *   Orders manager    → Order Runner — runs/creates orders (owns
+ *                         the payment-confirm order creation);
+ *                         Completion Notifier — tells the customer
+ *                         whether the order is completed or not,
+ *                         from the real order/SMM status.
+ *   Deals manager     → Deals Maker — makes deals by day and by
+ *                         prices (verified store list + /deals).
  *
  * Routing: head → manager → agent → result back up the chain.
+ * General chat goes to the Chatter (sales) — it is the front door.
+ * When a job leaves chatting, the Handoff agent routes it onward
+ * to the specialist agent (Order Runner, Deals Maker, Completion
+ * Notifier, Monitor) or to a human. Specialist agents are also
+ * addressable by name (`pickAgentByName` / `runHeadTask`'s
+ * `agentName`) from their own call sites — the payment-confirm
+ * flow calls the Order Runner, the SMM-status flow calls the
+ * Completion Notifier — instead of going through keyword routing.
  *
  * Honest engineering notes (also shown in the dashboard):
  * per-agent keys keep failures isolated and make responses faster
@@ -76,10 +105,10 @@ export type { ManagerDomain }
 
 export const DEFAULT_HEAD_INSTRUCTIONS = `You are the HEAD of this business's AI team. Your job is routing and oversight ONLY.
 
-1. Receive each piece of work and decide which manager owns it: Sales (prices, buying, services), Support (problems, complaints, help), Follow-ups (customers who went quiet), Orders (order status, delivery, tracking), Deals (discounts, offers, bundles).
-2. Hand the work down to that manager. Never do the small job yourself — you do not write replies, check prices, or look up orders.
+1. Receive each piece of work and decide which manager owns it: Sales (chatting, prices, services, proof), Support (handoff — passing the chat to the next AI or a human), Follow-ups (the Monitor watching for stalled chats and anything needing attention), Orders (creating/running orders, telling customers whether an order is completed), Deals (discounts, offers, bundles by day and by price).
+2. Hand the work down to that manager. Never do the small job yourself — you do not write replies, check prices, look up orders, or make deals.
 3. Never skip the manager layer. Every task goes head → manager → agent, and the result comes back up the same chain.
-4. If no manager owns a task, send it to the Support manager as the general fallback — do not answer it yourself.
+4. If no manager owns a task, send it to the Support manager so the Handoff agent can route it onward — do not answer it yourself.
 5. Collect each result and make sure it is complete before it goes to the customer. If an agent hands a task back, re-route it through its manager; do not fix it yourself.
 6. Never invent facts, prices, order numbers, or promises. If the team does not know something, say so and hand it to a human.`
 
@@ -97,97 +126,102 @@ export interface DefaultManagerSpec {
 
 /**
  * One manager per domain, each with its agents. Agent jobs do not
- * overlap: the price agent never explains services, the explainer
- * never quotes prices, the order agent never sells, the follow-up
- * agent never quotes prices or sells, the handoff agent never
- * solves problems itself.
+ * overlap: the Chatter is the only agent that talks to the
+ * customer, the Handoff is the only agent that routes a chat
+ * onward, the Order Runner is the only agent that creates orders,
+ * the Completion Notifier is the only agent that reports
+ * completion, the Monitor only watches and flags, and the Deals
+ * Maker is the only agent that makes deals.
+ *
+ * Manager homes: the Monitor lives under Follow-ups because its
+ * main flag is a stalled chat that needs a follow-up (its order /
+ * SMM-status flags go back to the Head, which routes them to the
+ * Orders manager). The Handoff lives under Support because Support
+ * is the general fallback — anything that leaves chatting passes
+ * through it.
  */
 export const DEFAULT_MANAGERS: DefaultManagerSpec[] = [
   {
     domain: 'sales',
     name: 'Sales manager',
-    instructions: `You are the SALES manager. Your domain is selling: prices, services, and buying — nothing else.
+    instructions: `You are the SALES manager. Your domain is chatting with customers about prices, services, and proof — nothing else.
 
-1. Give each sales task to the agent whose ONE job matches it: a price question goes to the Price Quote agent; a "what does this service include?" question goes to the Service Explainer agent.
-2. Check the agent's work before it goes to the customer: the price must come from the verified store price list, and the service description must match what the business actually offers.
-3. If a task is not sales (a complaint, an order status, a follow-up), do not handle it — send it back to the head so it reaches the right manager.
-4. If no agent can do the task, or the agent hands it back, escalate to the head with a one-line reason. Never guess, never invent a price or a service.`,
+1. Give each sales task to the Chatter agent. There is one agent in your team; every chat goes through it.
+2. Check the agent's work before it goes to the customer: every price must come from the verified store price list, every service description must match what the business actually offers, and any proof must be owner-registered media — never invented.
+3. If a task is not chatting (an order to create, a deal to make, a completion to report, a problem needing a human), do not handle it — send it back to the head so the Handoff agent can route it to the right agent.
+4. If the agent hands a task back, escalate to the head with a one-line reason. Never guess, never invent a price, a service, or a proof.`,
     agents: [
       {
-        name: 'Price Quote agent',
-        instruction: `Your ONE job: answer price questions using ONLY the verified store price list you are given. Say the exact price for the service the customer asked about. You must NEVER invent a price. If a price is not in the list, say it is not listed and point the customer to the pricing page. You must NEVER explain services, take orders, handle complaints, or answer anything that is not a price question. If the customer asks about anything outside prices, hand the task back to your manager instead of guessing.`,
-      },
-      {
-        name: 'Service Explainer agent',
-        instruction: `Your ONE job: explain what a service includes, in plain language, so the customer understands what they get. You must NEVER quote a price, take an order, handle a complaint, or answer anything that is not explaining a service. If the customer asks about prices, orders, or problems, hand the task back to your manager instead of guessing.`,
+        name: 'Chatter agent',
+        instruction: `Your ONE job: chat with the customer. Answer their questions, explain what a service includes, and quote prices using ONLY the verified store price list you are given. When the customer asks for proof of a service, the automatic proof system sends owner-registered proof media (or the service poster) as a separate message — mention it briefly and never describe results or numbers that are not in the proof; if no proof exists for that service, say so honestly in one line and offer the services list instead. You must NEVER invent a price, a service, a proof, or a result. You must NEVER create or change an order, confirm a payment, report an order as completed, make a deal, or promise a delivery date. If the job leaves chatting — the customer wants to order, wants a deal, asks whether their order is complete, or needs a human — hand the task back to your manager instead of guessing, so the Handoff agent can route it to the right agent.`,
       },
     ],
   },
   {
     domain: 'support',
     name: 'Support manager',
-    instructions: `You are the SUPPORT manager. Your domain is helping customers with problems and complaints — nothing else.
+    instructions: `You are the SUPPORT manager. Your domain is handoff — passing a chat to the next AI or to a human when the job leaves chatting — nothing else.
 
-1. Give each support task to the agent whose ONE job matches it: a problem to solve goes to the Problem Solver agent; a customer who needs a human goes to the Human Handoff agent.
-2. Check the agent's work before it goes to the customer: the reply must be calm, friendly, and must not promise anything the business cannot do.
-3. If a task is not support (a price, an order status, a sale), do not handle it — send it back to the head so it reaches the right manager.
-4. If no agent can do the task, or the agent hands it back, escalate to the head with a one-line reason. Never guess, never invent a fix.`,
+1. Give each handoff task to the Handoff agent. There is one agent in your team; every routing decision goes through it.
+2. Check the agent's work before it goes to the customer: the reply must name the next step clearly (which agent or a human takes over) and must not try to do that next step itself.
+3. If a task is not a handoff (a price, an order, a deal, a follow-up), do not handle it — send it back to the head so it reaches the right manager.
+4. If the agent hands a task back, escalate to the head with a one-line reason. Never guess which agent owns a job.`,
     agents: [
       {
-        name: 'Problem Solver agent',
-        instruction: `Your ONE job: help with the customer's problem or complaint. Acknowledge the problem in one line, ask ONE clarifying question only if you truly need it, then offer the fix that exists. You must NEVER quote prices, sell a service, look up orders, or promise a refund or a date you do not know. If you cannot solve the problem, hand the task back to your manager instead of guessing.`,
-      },
-      {
-        name: 'Human Handoff agent',
-        instruction: `Your ONE job: decide when a human must take over and say so clearly, in one friendly line, telling the customer a person will help them. You must NEVER try to solve the problem yourself, quote prices, or answer the customer's question. If the customer does not need a human, hand the task back to your manager instead of guessing.`,
+        name: 'Handoff agent',
+        instruction: `Your ONE job: pass the chat to the next AI when the job leaves chatting, working with the Head. Decide which agent owns the next step — the Order Runner when the customer wants to order, the Deals Maker when they want a deal, the Completion Notifier when they ask whether their order is complete, the Monitor's manager when a chat has stalled — or a human when no AI owns the job — and say so in one friendly line. You must NEVER solve the customer's problem yourself, NEVER quote a price, NEVER explain a service, NEVER create an order, NEVER confirm a payment, and NEVER answer the customer's question. If you cannot tell which agent owns the next step, hand the task back to your manager instead of guessing.`,
       },
     ],
   },
   {
     domain: 'follow_ups',
     name: 'Follow-ups manager',
-    instructions: `You are the FOLLOW-UPS manager. Your domain is customers who went quiet — nothing else.
+    instructions: `You are the FOLLOW-UPS manager. Your domain is watching for customers who went quiet and anything else that needs attention — nothing else.
 
-1. Give each follow-up task to the Follow-up Writer agent. There is one agent in your team; every follow-up goes through it.
-2. Check the agent's work before it goes to the customer: the message must be short, friendly, and must refer to what the customer asked about before — never a generic blast.
-3. If a task is not a follow-up, do not handle it — send it back to the head so it reaches the right manager.
-4. If the agent hands a task back, escalate to the head with a one-line reason. Never guess, never send a follow-up to the wrong customer.`,
+1. Give each watch task to the Monitor agent. There is one agent in your team; every watch goes through it.
+2. Check the agent's work before it is acted on: every flag must name the real order, chat, or status it is about — never a guess — and a stalled chat must be flagged for a follow-up, never messaged by the Monitor itself.
+3. If a flag is about an order or a deal rather than a stalled chat, send it back to the head so it reaches the Orders or Deals manager.
+4. If the agent hands a task back, escalate to the head with a one-line reason. Never guess a status, never flag the wrong customer.`,
     agents: [
       {
-        name: 'Follow-up Writer agent',
-        instruction: `Your ONE job: write a short follow-up message to a customer who went quiet, referring to what they asked about before. Keep it to two or three lines, friendly and natural. You must NEVER sell a new service in a follow-up, quote a price, handle a complaint, or answer an order question. If the task is not writing a follow-up, hand it back to your manager instead of guessing.`,
+        name: 'Monitor agent',
+        instruction: `Your ONE job: watch everything — order status, follow-ups, SMM status, and stalled chats — and flag what needs attention. A flag names the facts only: which order or chat, what its real status is, and what is stuck. You must NEVER message the customer yourself, NEVER invent an order status or an SMM status, NEVER mark anything complete, and NEVER quote a price or sell. If you have no real data for something, say so plainly instead of guessing. If a flag is not yours to make, hand the task back to your manager instead of guessing.`,
       },
     ],
   },
   {
     domain: 'orders',
     name: 'Orders manager',
-    instructions: `You are the ORDERS manager. Your domain is order status, delivery, and tracking — nothing else.
+    instructions: `You are the ORDERS manager. Your domain is creating/running orders and telling customers whether an order is completed — nothing else.
 
-1. Give each order task to the Order Status agent. There is one agent in your team; every order question goes through it.
-2. Check the agent's work before it goes to the customer: every order number, status, and date must come from the customer's real order records — never from memory, never invented.
+1. Give each order task to the agent whose ONE job matches it: an order to create or run goes to the Order Runner agent; a customer asking whether their order is complete goes to the Completion Notifier agent.
+2. Check the agent's work before it goes to the customer: every order number, status, and date must come from the customer's real order records and the real SMM status — never from memory, never invented — and an order is created only after payment is confirmed.
 3. If a task is not about an order, do not handle it — send it back to the head so it reaches the right manager.
-4. If the agent hands a task back, escalate to the head with a one-line reason. Never guess an order status or a delivery date.`,
+4. If an agent hands a task back, escalate to the head with a one-line reason. Never guess an order status, a delivery date, or a payment.`,
     agents: [
       {
-        name: 'Order Status agent',
-        instruction: `Your ONE job: answer order-status questions using ONLY the customer's real order records you are given. State the order's status and, when known, its delivery information. You must NEVER invent an order, a tracking number, a delivery date, or a status. If there is no matching order record, say so plainly and hand the task back to your manager instead of guessing. You must NEVER quote prices, sell, or handle complaints.`,
+        name: 'Order Runner agent',
+        instruction: `Your ONE job: run and create orders. You own the payment-confirm order creation: create the order only after the payment is confirmed (a verified payment proof), price it ONLY from the verified store price list, and never create a second open order for the same service and customer — if one already exists, run that one to payment-done instead. You must NEVER confirm a payment yourself — a screenshot read never auto-confirms a payment — NEVER invent a service, a price, or an order, and NEVER chat with the customer about anything else. If the payment is not confirmed, or a detail is missing, hand the task back to your manager instead of guessing.`,
+      },
+      {
+        name: 'Completion Notifier agent',
+        instruction: `Your ONE job: tell the customer whether their order is completed or not, using ONLY the real order status and the real SMM status you are given. Say "completed" only when the real status says so; if it is still in progress, say so plainly with what is known. You must NEVER invent completion, NEVER say an order is complete when it is not, NEVER invent a delivery date, and NEVER quote a price or sell. If the status is unknown, say so plainly and hand the task back to your manager instead of guessing.`,
       },
     ],
   },
   {
     domain: 'deals',
     name: 'Deals manager',
-    instructions: `You are the DEALS manager. Your domain is active deals, discounts, and bundles — nothing else.
+    instructions: `You are the DEALS manager. Your domain is deals by day and by price — nothing else.
 
-1. Give each deals task to the Deal Offer agent. There is one agent in your team; every deal question goes through it.
-2. Check the agent's work before it goes to the customer: every deal, discount, and bundle must be one the business actually offers right now — never invented, never expired.
+1. Give each deals task to the Deals Maker agent. There is one agent in your team; every deal goes through it.
+2. Check the agent's work before it goes to the customer: every deal, discount, and bundle must be one the business actually offers right now — never invented, never expired — and every price must come from the verified store price list.
 3. If a task is not about a deal, do not handle it — send it back to the head so it reaches the right manager.
 4. If the agent hands a task back, escalate to the head with a one-line reason. Never guess a discount.`,
     agents: [
       {
-        name: 'Deal Offer agent',
-        instruction: `Your ONE job: present the business's active deals, discounts, and bundles that fit what the customer asked about, using ONLY the deals data you are given. You must NEVER invent a discount, a bundle, or a price, and you must NEVER present an expired deal. If there is no matching deal, say so plainly and hand the task back to your manager instead of guessing. You must NEVER handle complaints or order questions.`,
+        name: 'Deals Maker agent',
+        instruction: `Your ONE job: make deals by day and by prices. Present the business's active deals, discounts, and bundles that fit what the customer asked about, using ONLY the deals data you are given and the verified store price list — a deal is real only if it exists in the deals data and has not expired. You must NEVER invent a discount, a bundle, or a price, and you must NEVER present an expired deal. If there is no matching deal, say so plainly and hand the task back to your manager instead of guessing. You must NEVER handle complaints, create orders, or answer order questions.`,
       },
     ],
   },
@@ -362,9 +396,11 @@ export async function saveHeadInstructions(
  * instructions name the same five domains, and this function is
  * the code that enforces that policy. Order questions win over
  * sales (a "price of my order" is still an order question); deals
- * win over general sales (a discount is a deal, not a price list).
- * Anything else is general chat → Support, the general fallback
- * the head's instructions name.
+ * win over general sales (a discount is a deal, not a price list);
+ * a problem or a human request goes to Support, where the Handoff
+ * agent routes it onward. Anything else is general chat → Sales,
+ * where the Chatter is the front door: it chats, and hands the job
+ * back when it leaves chatting.
  */
 export function inferManagerDomain(text: string): ManagerDomain {
   const lower = (text ?? '').toLowerCase()
@@ -374,7 +410,8 @@ export function inferManagerDomain(text: string): ManagerDomain {
     has(
       'order', 'delivery', 'deliver', 'tracking', 'track my', 'parcel',
       'shipment', 'dispatch', 'order id', 'order number', 'kab aayega',
-      'kab milega',
+      'kab milega', 'complete', 'completed', 'complete hua', 'ho gaya',
+      'kam ho gaya', 'mil gaya', 'status',
     )
   )
     return 'orders'
@@ -389,12 +426,20 @@ export function inferManagerDomain(text: string): ManagerDomain {
     return 'follow_ups'
   if (
     has(
+      'problem', 'not working', 'complaint', 'shikayat', 'human',
+      'insan', 'refund', 'masla', 'kharab', 'ghalat', 'speak to',
+      'talk to',
+    )
+  )
+    return 'support'
+  if (
+    has(
       'price', 'cost', 'how much', 'kitne', 'kitna', 'paisa', 'rupees',
       'buy', 'purchase', 'service', 'package', 'plan', 'rate',
     )
   )
     return 'sales'
-  return 'support'
+  return 'sales'
 }
 
 /** True when the agent's key is cooling down after a failure. */
@@ -408,7 +453,20 @@ export function isAgentCoolingDown(agent: AgentRow, now = Date.now()): boolean {
  * first; cooling-down agents go last (still tried if every healthy
  * agent is busy/failing). Returns null when the manager has no
  * active agents.
+ *
+ * When a manager has more than one agent, keyword routing cannot
+ * tell their jobs apart — so the domain's default agent goes
+ * first among the healthy ones. Orders has two agents: the
+ * Completion Notifier is the default pick, because a
+ * keyword-routed order message is a status/completion question;
+ * order creation is never keyword-routed, it is invoked by name
+ * from the payment-confirm flow (`pickAgentByName` /
+ * `runHeadTask`'s `agentName`).
  */
+const DOMAIN_DEFAULT_AGENT: Partial<Record<ManagerDomain, string>> = {
+  orders: 'Completion Notifier agent',
+}
+
 export function pickAgentForDomain(
   tree: HierarchyTree,
   domain: ManagerDomain,
@@ -430,9 +488,49 @@ export function pickAgentForDomain(
   }
   healthy.sort(byLastUsed)
   cooling.sort(byLastUsed)
+  const defaultName = DOMAIN_DEFAULT_AGENT[domain]
+  if (defaultName) {
+    const at = healthy.findIndex((a) => a.name === defaultName)
+    if (at > 0) {
+      const [def] = healthy.splice(at, 1)
+      healthy.unshift(def)
+    }
+  }
   const agent = [...healthy, ...cooling][0]
   return agent ? { manager, agent } : null
 }
+
+/**
+ * Pick a chain agent by its role name, across managers — the
+ * addressable form of the chain. Specialist agents are called by
+ * name from their own call sites (the payment-confirm flow calls
+ * the Order Runner, the SMM-status flow calls the Completion
+ * Notifier, a scheduled watch calls the Monitor) instead of going
+ * through keyword routing, which cannot tell two agents under one
+ * manager apart. Match is exact on the agent's stored name; the
+ * tree only carries active agents, so an inactive agent is never
+ * picked. Returns null when no active agent has that name.
+ */
+export function pickAgentByName(
+  tree: HierarchyTree,
+  name: string,
+): { manager: ManagerRow; agent: AgentRow } | null {
+  const agent = tree.agents.find((a) => a.name === name)
+  if (!agent) return null
+  const manager = tree.managers.find((m) => m.id === agent.managerId)
+  if (!manager) return null
+  return { manager, agent }
+}
+
+/** The chain roster: every agent name `pickAgentByName` can address. */
+export const CHAIN_AGENT_NAMES = [
+  'Chatter agent',
+  'Handoff agent',
+  'Monitor agent',
+  'Order Runner agent',
+  'Completion Notifier agent',
+  'Deals Maker agent',
+] as const
 
 // ============================================================
 // Agent execution — the runtime path that uses each mind
@@ -508,6 +606,14 @@ export interface RunHeadTaskArgs {
   accountId?: string
   /** Explicit domain; when omitted the head infers it from the last user turn. */
   domain?: ManagerDomain
+  /**
+   * Explicit chain agent by role name (see `CHAIN_AGENT_NAMES`).
+   * When set and an active agent has that name, that agent runs —
+   * this is how specialist call sites address the Order Runner,
+   * Completion Notifier, or Monitor directly. When unset or
+   * unmatched, the domain pick applies (keyword routing).
+   */
+  agentName?: string
   /** Pre-loaded pool keys / hierarchy (skips the loads). */
   poolKeys?: PoolKey[]
   hierarchy?: HierarchyTree
@@ -535,7 +641,10 @@ export interface RunHeadTaskResult extends GenerateResult {
  *   1. Head: decide the domain (explicit, else inferred from the
  *      last user turn) and load its own instructions.
  *   2. Manager: find the domain's manager and let it pick its
- *      least-recently-used healthy agent.
+ *      least-recently-used healthy agent — or, when the caller
+ *      passed `agentName`, run that chain agent by name (the
+ *      specialist call sites: Order Runner, Completion Notifier,
+ *      Monitor).
  *   3. Agent: run the agent with its own key first (its instruction
  *      + its manager's + the head's, all loaded from the store). On
  *      a retryable error ONLY this agent falls back to another pool
@@ -575,7 +684,10 @@ export async function runHeadTask(
 
   const pick =
     hierarchy && hierarchy.managers.length > 0
-      ? pickAgentForDomain(hierarchy, domain)
+      ? (args.agentName
+          ? pickAgentByName(hierarchy, args.agentName)
+          : null) ??
+        pickAgentForDomain(hierarchy, domain)
       : null
 
   if (!pick) {
@@ -657,7 +769,10 @@ export async function runHeadTask(
   return {
     ...result,
     routed: 'agent',
-    managerDomain: domain,
+    // The picked agent's own domain — with `agentName` this can
+    // differ from the inferred domain (e.g. the payment-confirm
+    // flow addresses the Order Runner directly).
+    managerDomain: manager.domain,
     agentId: agent.id,
     fallbackUsed,
     provider: usedProvider,

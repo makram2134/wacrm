@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { AlertTriangle, Plus, ShoppingBag } from "lucide-react";
@@ -17,6 +17,13 @@ import { OrderCard } from "@/components/orders/order-card";
 import { NewOrderForm } from "@/components/orders/new-order-form";
 import type { Order, OrderStatus } from "@/lib/orders/types";
 import { formatOrderTotal } from "@/lib/orders/format";
+import { uploadAccountMedia } from "@/lib/storage/upload-media";
+import {
+  DELIVERY_PROOF_BUCKET,
+  DELIVERY_PROOF_MAX_BYTES,
+  DELIVERY_PROOF_SUBFOLDER,
+  validateProofImageFile,
+} from "@/lib/orders/delivery-proof-upload";
 import type { PaymentAlert, PaymentAlertType } from "@/lib/payments/alerts";
 
 type StatusFilter = "all" | OrderStatus;
@@ -112,6 +119,12 @@ function OrderExtras({
   const [proofUrl, setProofUrl] = useState('');
   const [proofNote, setProofNote] = useState('');
   const [proofBusy, setProofBusy] = useState(false);
+  // Gallery upload for the screenshot proof: the picked image is
+  // uploaded to the shared chat-media bucket and its public URL
+  // fills the URL field below, so the save path is unchanged and a
+  // pasted URL still works exactly as before.
+  const [proofUploading, setProofUploading] = useState(false);
+  const proofFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (order.status !== 'delivered') return;
@@ -193,8 +206,45 @@ function OrderExtras({
     }
   }
 
-  async function submitProof() {
-    setProofBusy(true);
+  /** Gallery upload for a screenshot proof: validate the picked
+   * file (image only, ≤5 MB), upload it to the shared chat-media
+   * bucket, and fill the Screenshot URL field with the public URL.
+   * The save below is unchanged — a pasted URL still works. */
+  async function handleProofImageUpload(file: File | undefined) {
+    if (!file || proofUploading) return;
+    const invalid = validateProofImageFile(file);
+    if (invalid === 'not-image') {
+      toast.error(t('proofUploadNotImage'));
+      return;
+    }
+    if (invalid === 'too-large') {
+      toast.error(
+        t('proofUploadTooLarge', {
+          maxMb: Math.round(DELIVERY_PROOF_MAX_BYTES / 1024 / 1024),
+        })
+      );
+      return;
+    }
+    setProofUploading(true);
+    try {
+      const { publicUrl } = await uploadAccountMedia(
+        DELIVERY_PROOF_BUCKET,
+        file,
+        DELIVERY_PROOF_SUBFOLDER
+      );
+      setProofUrl(publicUrl);
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : t('proofUploadFailed')
+      );
+    } finally {
+      setProofUploading(false);
+      // Let the owner pick the same file again after a failure.
+      if (proofFileRef.current) proofFileRef.current.value = '';
+    }
+  }
+
+  async function submitProof() {    setProofBusy(true);
     try {
       const res = await fetch('/api/experience/delivery-proof', {
         method: 'POST',
@@ -344,6 +394,41 @@ function OrderExtras({
                       onChange={(e) => setProofUrl(e.target.value)}
                       placeholder={t('proofMediaUrlPlaceholder')}
                     />
+                    <div className="flex items-center gap-2 pt-1">
+                      <input
+                        ref={proofFileRef}
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        aria-label={t('proofUpload')}
+                        onChange={(e) =>
+                          void handleProofImageUpload(
+                            e.target.files?.[0]
+                          )
+                        }
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={proofBusy || proofUploading}
+                        onClick={() => proofFileRef.current?.click()}
+                      >
+                        {proofUploading
+                          ? t('proofUploading')
+                          : t('proofUpload')}
+                      </Button>
+                      {proofUrl.trim() ? (
+                        <a
+                          href={proofUrl.trim()}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-primary text-xs hover:underline"
+                        >
+                          {t('proofViewScreenshot')}
+                        </a>
+                      ) : null}
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-1">

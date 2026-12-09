@@ -71,6 +71,18 @@ import { applyMessageStatus } from '@/lib/whatsapp/message-status-sync'
 // plan's ceiling). Tune as needed.
 export const maxDuration = 60
 
+// Bound on how long the inbound path waits for the owner's push
+// notification before moving on to the AI reply below. `after()`
+// keeps the function alive, but a hung FCM call (no client-side
+// timeout in `sendNewMessagePush`) would otherwise stall every
+// downstream step — flows, automations, and the AI dispatch —
+// until the route's maxDuration. The push is notification-only:
+// it never gates the reply, so after this long the send is simply
+// abandoned (it never throws) and the customer-facing path
+// proceeds. 8s is generous for FCM (normally <1s) and small
+// against the 60s route budget.
+export const INBOUND_PUSH_WAIT_MS = 8000
+
 // Lazy-initialized to avoid build-time crash when env vars are missing
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _adminClient: any = null
@@ -904,19 +916,30 @@ async function processMessage(
   await reopenClosedConversation(supabaseAdmin(), conversation)
 
   // Push notification to the account's registered Android devices
-  // (WA CRM Inbox app). Best-effort and awaited — we are inside the
-  // route's after() block, so the runtime keeps the function alive
-  // until the send finishes. Fires for every genuine inbound customer
+  // (WA CRM Inbox app). Best-effort — we are inside the route's
+  // after() block, so the runtime keeps the function alive until
+  // the send finishes. Fires for every genuine inbound customer
   // message: replays return earlier (issue #367) and reactions never
   // reach here, so a customer can never double-notify. The send itself
   // never throws — a missing Firebase key or a failed FCM call just
   // means no push, never a broken webhook.
-  await sendNewMessagePush({
-    accountId,
-    title: contactRecord.name || identityDisplayName(identity),
-    body: contentText || `[${message.type}]`,
-    conversationId: conversation.id,
-  })
+  //
+  // Bounded wait (INBOUND_PUSH_WAIT_MS): the push is addressed to
+  // the OWNER's phone, so it must never be the thing a customer's
+  // AI reply waits on. FCM has no client-side timeout, so without
+  // the race a hung Firebase call would stall the AI dispatch below
+  // until maxDuration. A timed-out push is abandoned, not retried.
+  await Promise.race([
+    sendNewMessagePush({
+      accountId,
+      title: contactRecord.name || identityDisplayName(identity),
+      body: contentText || `[${message.type}]`,
+      conversationId: conversation.id,
+    }),
+    new Promise((resolve) =>
+      setTimeout(resolve, INBOUND_PUSH_WAIT_MS),
+    ),
+  ])
 
   // If this contact was a recent broadcast recipient, flag the reply
   // so the broadcast's `replied_count` advances (via the aggregate

@@ -3629,6 +3629,11 @@
       "proofKindNote": "Note",
       "proofMediaUrl": "Screenshot URL",
       "proofMediaUrlPlaceholder": "https://…",
+      "proofUpload": "Upload image",
+      "proofUploading": "Uploading…",
+      "proofUploadFailed": "Failed to upload image",
+      "proofUploadNotImage": "Please choose an image file",
+      "proofUploadTooLarge": "Image must be at most {maxMb} MB",
       "proofNote": "Note",
       "proofNotePlaceholder": "Delivered by hand, left at reception…",
       "proofSubmit": "Save proof",
@@ -3653,7 +3658,8 @@
       "cancelOrder": "Cancelar pedido",
       "updating": "Actualizando…",
       "toastStatusUpdated": "Pedido actualizado",
-      "toastStatusFailed": "No se pudo actualizar el pedido"
+      "toastStatusFailed": "No se pudo actualizar el pedido",
+      "needsReview": "Needs review"
     },
     "form": {
       "loadFailed": "No se pudo cargar la lista de precios o los contactos",
@@ -3691,6 +3697,17 @@
         "orderPlaced": "Pedido realizado — pago pendiente",
         "paymentDone": "Pago recibido — preparando la entrega"
       }
+    },
+    "paymentReceived": {
+      "title": "Payment Received",
+      "amountReceived": "Screenshot shows {amount}",
+      "noAmount": "Payment screenshot detected",
+      "confirmAction": "Send to AI to confirm this order",
+      "confirming": "Sending to AI…",
+      "created": "Order created: {service}",
+      "createdNeedsReview": "Order created as a draft — needs review",
+      "viewOrder": "View in Orders",
+      "failed": "Could not create the order. Try again."
     }
   },
   "Sales": {

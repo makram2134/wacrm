@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   isSupportConversation: vi.fn(),
   dispatchWebhookEvent: vi.fn(),
   applyMessageStatus: vi.fn(),
+  sendNewMessagePush: vi.fn(async () => undefined),
   state: {
     // Result the message upsert's .select() resolves to. A genuine insert
     // returns the row; a replayed delivery conflicts and returns [].
@@ -286,8 +287,11 @@ vi.mock('@/lib/webhooks/deliver', () => ({
 vi.mock('@/lib/whatsapp/message-status-sync', () => ({
   applyMessageStatus: h.applyMessageStatus,
 }))
+vi.mock('@/lib/push/send-push', () => ({
+  sendNewMessagePush: h.sendNewMessagePush,
+}))
 
-import { POST } from './route'
+import { POST, INBOUND_PUSH_WAIT_MS } from './route'
 import { getMediaUrl, downloadMedia } from '@/lib/whatsapp/meta-api'
 import { findExistingContact } from '@/lib/contacts/dedupe'
 import { handleTemplateWebhookChange } from '@/lib/whatsapp/template-webhook'
@@ -413,6 +417,7 @@ beforeEach(() => {
   h.isSupportConversation.mockResolvedValue(false)
   h.dispatchWebhookEvent.mockResolvedValue(undefined)
   h.applyMessageStatus.mockResolvedValue([])
+  h.sendNewMessagePush.mockResolvedValue(undefined)
   h.runAutomationsForTrigger.mockImplementation(() => {
     h.state.automationStarted++
     return new Promise<void>((resolve) => {
@@ -733,6 +738,39 @@ describe('inbound webhook: after() awaits automations (#368)', () => {
     // If the dispatches were fire-and-forget, completed would still be 0
     // here — the callback would have resolved before the timers fired.
     expect(h.state.automationCompleted).toBe(3)
+  })
+})
+
+describe('inbound webhook: owner push never gates the AI reply', () => {
+  it('a hung FCM send is abandoned after INBOUND_PUSH_WAIT_MS and the AI reply still dispatches', async () => {
+    // The push goes to the owner's phone; the customer's reply must
+    // never wait on it. A send that never settles (hung Firebase
+    // call, no client-side timeout) used to stall the whole inbound
+    // path until the route's maxDuration.
+    h.sendNewMessagePush.mockImplementation(() => new Promise(() => {}))
+    vi.useFakeTimers()
+    try {
+      const done = runWebhook()
+      await vi.advanceTimersByTimeAsync(INBOUND_PUSH_WAIT_MS)
+      // The automations below the push schedule their own 0 ms
+      // timers only once the race resolves — drain those too, or
+      // the after() callback never settles.
+      await vi.runAllTimersAsync()
+      await done
+    } finally {
+      h.sendNewMessagePush.mockResolvedValue(undefined)
+      vi.useRealTimers()
+    }
+
+    expect(h.sendNewMessagePush).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('a fast push still completes before the AI reply dispatches', async () => {
+    await runWebhook()
+
+    expect(h.sendNewMessagePush).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
   })
 })
 

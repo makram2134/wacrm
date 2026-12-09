@@ -65,6 +65,17 @@ export interface Order {
   wallet_deducted_rs?: number
   payment_proof_message_id: string | null
   payment_proof_at: string | null
+  /**
+   * Part 3: true when the order was created from an
+   * owner-confirmed payment screenshot but the deal could not be
+   * verified against the store price list — the owner must review
+   * the service / price in /orders. The order still counts as
+   * order_placed; only the flag (and review_reason) mark it.
+   * Optional: pre-migration rows have no column.
+   */
+  needs_review?: boolean
+  /** Human-readable reason the order needs review, or null. */
+  review_reason?: string | null
   created_at: string
   updated_at: string
   /** Embedded by list/detail queries. */

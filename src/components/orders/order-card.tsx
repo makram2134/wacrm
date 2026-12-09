@@ -64,10 +64,20 @@ export function OrderCard({ order, onChanged }: OrderCardProps) {
             {order.contact?.name || order.contact?.phone || t("unknownContact")}
             {order.service_category ? ` · ${order.service_category}` : ""}
           </p>
+          {order.needs_review && order.review_reason ? (
+            <p className="mt-1 text-xs text-red-600">{order.review_reason}</p>
+          ) : null}
         </div>
-        <Badge className={cn(STATUS_BADGE[order.status])}>
-          {tStatus(order.status)}
-        </Badge>
+        <div className="flex flex-wrap gap-2">
+          <Badge className={cn(STATUS_BADGE[order.status])}>
+            {tStatus(order.status)}
+          </Badge>
+          {order.needs_review ? (
+            <Badge className="bg-red-500/10 text-red-600">
+              {t("needsReview")}
+            </Badge>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted-foreground">

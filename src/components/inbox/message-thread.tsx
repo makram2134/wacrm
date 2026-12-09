@@ -68,6 +68,10 @@ import {
   type NoteMember,
 } from "./internal-notes";
 import { PaymentProofBanner } from "@/components/orders/payment-proof-banner";
+import {
+  PaymentReceivedLabel,
+  type UnclaimedPaymentProof,
+} from "./payment-received-label";
 import { DealDescriptionPanel } from "@/components/inbox/deal-description-panel";
 import type { Order } from "@/lib/orders/types";
 import { AiToggleSwitch, type AiTogglePatch } from "./ai-toggle-switch";
@@ -667,6 +671,47 @@ export function MessageThread({
         );
       } catch {
         if (!cancelled) setProofOrders([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, resyncToken, messages.length]);
+
+  // --- Payment Received (Part 3) — unclaimed payment screenshots.
+  // Same shape as the proof-orders block above: payment images
+  // Gemini vision already read as payments, with no order linked
+  // yet. Each one renders a "Payment Received" label under its
+  // bubble with the owner-only "Send to AI to confirm this order"
+  // action. Fail-open: a failed fetch just means no label, never
+  // a broken thread. Confirming removes the proof from this list
+  // (and adds the created order to proofOrders, so the
+  // payment-proof banner takes over for that message).
+  const [unclaimedProofs, setUnclaimedProofs] = useState<
+    UnclaimedPaymentProof[]
+  >([]);
+  const unclaimedProofByMessageId = useMemo(() => {
+    const map = new Map<string, UnclaimedPaymentProof>();
+    for (const proof of unclaimedProofs) {
+      map.set(proof.message_id, proof);
+    }
+    return map;
+  }, [unclaimedProofs]);
+  useEffect(() => {
+    if (!conversationId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/payments/unclaimed-proofs?conversation_id=${conversationId}`,
+        );
+        const json = await res.json().catch(() => ({}));
+        if (cancelled || !res.ok) return;
+        setUnclaimedProofs(
+          (json.proofs ?? []) as UnclaimedPaymentProof[],
+        );
+      } catch {
+        if (!cancelled) setUnclaimedProofs([]);
       }
     })();
     return () => {
@@ -2117,6 +2162,12 @@ export function MessageThread({
                     // way: confirmed orders are payment_done, detached
                     // proofs have no proof image any more.
                     const proofOrder = proofOrderByMessageId.get(msg.id);
+                    // Part 3: this message is a payment screenshot
+                    // with no order yet — show the "Payment Received"
+                    // label with the owner confirm action.
+                    const unclaimedProof = unclaimedProofByMessageId.get(
+                      msg.id,
+                    );
                     return (
                       <Fragment key={msg.id}>
                       <MessageActions
@@ -2195,6 +2246,29 @@ export function MessageThread({
                           }
                         />
                       )}
+                      {/* Payment Received (Part 3): this message is a
+                          payment screenshot with no order yet. The
+                          owner clicks through to confirm the order;
+                          on success the label drops and the order
+                          joins proofOrders, so the banner above
+                          takes over for payment confirmation. */}
+                      {unclaimedProof &&
+                        !proofOrder &&
+                        msg.content_type === "image" && (
+                          <PaymentReceivedLabel
+                            proof={unclaimedProof}
+                            onOrderCreated={(order) => {
+                              setUnclaimedProofs((prev) =>
+                                prev.filter(
+                                  (p) =>
+                                    p.message_id !==
+                                    unclaimedProof.message_id,
+                                ),
+                              );
+                              setProofOrders((prev) => [...prev, order]);
+                            }}
+                          />
+                        )}
                       {/* Deal description + privacy blur (AI automation
                           batch, Feature 1): same anchor as the banner —
                           this message is the payment-proof image for an

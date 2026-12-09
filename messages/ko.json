@@ -3629,6 +3629,11 @@
       "proofKindNote": "Note",
       "proofMediaUrl": "Screenshot URL",
       "proofMediaUrlPlaceholder": "https://…",
+      "proofUpload": "Upload image",
+      "proofUploading": "Uploading…",
+      "proofUploadFailed": "Failed to upload image",
+      "proofUploadNotImage": "Please choose an image file",
+      "proofUploadTooLarge": "Image must be at most {maxMb} MB",
       "proofNote": "Note",
       "proofNotePlaceholder": "Delivered by hand, left at reception…",
       "proofSubmit": "Save proof",
@@ -3653,7 +3658,8 @@
       "cancelOrder": "주문 취소",
       "updating": "업데이트 중…",
       "toastStatusUpdated": "주문이 업데이트되었습니다",
-      "toastStatusFailed": "주문을 업데이트하지 못했습니다"
+      "toastStatusFailed": "주문을 업데이트하지 못했습니다",
+      "needsReview": "Needs review"
     },
     "form": {
       "loadFailed": "가격 목록이나 연락처를 불러오지 못했습니다",
@@ -3691,6 +3697,17 @@
         "orderPlaced": "주문 완료 — 결제 대기 중",
         "paymentDone": "결제 완료 — 배송 준비 중"
       }
+    },
+    "paymentReceived": {
+      "title": "Payment Received",
+      "amountReceived": "Screenshot shows {amount}",
+      "noAmount": "Payment screenshot detected",
+      "confirmAction": "Send to AI to confirm this order",
+      "confirming": "Sending to AI…",
+      "created": "Order created: {service}",
+      "createdNeedsReview": "Order created as a draft — needs review",
+      "viewOrder": "View in Orders",
+      "failed": "Could not create the order. Try again."
     }
   },
   "Sales": {
