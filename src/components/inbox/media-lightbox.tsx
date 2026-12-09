@@ -141,7 +141,10 @@ export function MediaLightbox({
         }
         return;
       }
-      await downloadMediaMessage(item.message);
+      const outcome = await downloadMediaMessage(item.message);
+      if (outcome === "opened_in_tab") {
+        toast.info(t("downloadOpenedInTab"));
+      }
     } catch {
       toast.error(t("downloadFailed"));
     } finally {
@@ -173,7 +176,7 @@ export function MediaLightbox({
           "-blurred$1",
         ),
       );
-      toast.success(t("blurDownloaded"));
+      toast.success(t("blurDownloadedWithName"));
     } catch {
       toast.error(t("blurFailed"));
     } finally {

@@ -117,6 +117,81 @@ describe('parseNameLocateJson', () => {
     expect(res.names[0].role).toBe('other');
   });
 
+  it('recovers the live Gemini alias-key reply without a business name (repro, object form)', () => {
+    // Exact reply from desc-blur-fix-repro.json (name_locate_nobusiness):
+    // mixed x_min/ymin/xmax/ymax spellings, all four coordinates
+    // present — both names parse.
+    const res = parseNameLocateJson(
+      '{"names": [{"name": "ALI HASNAIN", "box": {"x_min": 350, "ymin": 435, "xmax": 651, "ymax": 462}, "confidence": 0.99, "role": "recipient"}, {"name": "NAIMAT ULLAH", "box": {"x_min": 656, "ymin": 605, "xmax": 925, "ymax": 625}, "confidence": 0.99, "role": "sender"}], "none_found": false}',
+    );
+    expect(res.noneFound).toBe(false);
+    expect(res.names).toHaveLength(2);
+    expect(res.names[0]).toEqual(
+      nameBox({
+        name: 'ALI HASNAIN',
+        box: { x_min: 350, y_min: 435, x_max: 651, y_max: 462 },
+        confidence: 0.99,
+        role: 'recipient',
+      }),
+    );
+    expect(res.names[1]).toEqual(
+      nameBox({
+        name: 'NAIMAT ULLAH',
+        box: { x_min: 656, y_min: 605, x_max: 925, y_max: 625 },
+        confidence: 0.99,
+        role: 'sender',
+      }),
+    );
+    // The sender is the only name the blur flow keeps.
+    expect(
+      filterNamesForBlur(res.names, 'AH Vision').map((n) => n.name),
+    ).toEqual(['NAIMAT ULLAH']);
+  });
+
+  it('drops the live Gemini reply with y_min missing (repro, object form)', () => {
+    // Exact reply from desc-blur-fix-repro.json (name_locate): bare
+    // x/y are a point, not bounds, so y_min is missing from both
+    // entries — a missing coordinate is never invented.
+    const res = parseNameLocateJson(
+      '{"names": [{"name": "ALI HASNAIN", "box": {"x_min": 351, "xmin": 427, "y": 462, "x": 648}, "confidence": 0.99, "role": "recipient"}, {"name": "NAIMAT ULLAH", "box": {"x_min": 655, "xmin": 657, "y": 626, "xmax": 923}, "confidence": 0.99, "role": "sender"}], "none_found": false}',
+    );
+    expect(res.names).toEqual([]);
+    expect(res.noneFound).toBe(true);
+  });
+
+  it('recovers the live Gemini array-form reply (repro, transposed)', () => {
+    // Exact reply from desc-blur-fix-repro-array.json: [y_min, x_min,
+    // y_max, x_max]; the transpose repair restores the true boxes
+    // (ALI HASNAIN x 347–650 y 435–465, NAIMAT ULLAH x 655–927
+    // y 604–627).
+    const res = parseNameLocateJson(
+      '```json\n' +
+        '{"names": [{"name": "ALI HASNAIN", "box": [435, 347, 465, 650], "confidence": 0.99, "role": "recipient"}, {"name": "NAIMAT ULLAH", "box": [604, 655, 627, 927], "confidence": 0.99, "role": "sender"}], "none_found": false}\n' +
+        '```',
+    );
+    expect(res.noneFound).toBe(false);
+    expect(res.names).toHaveLength(2);
+    expect(res.names[0]).toEqual(
+      nameBox({
+        name: 'ALI HASNAIN',
+        box: { x_min: 347, y_min: 435, x_max: 650, y_max: 465 },
+        confidence: 0.99,
+        role: 'recipient',
+      }),
+    );
+    expect(res.names[1]).toEqual(
+      nameBox({
+        name: 'NAIMAT ULLAH',
+        box: { x_min: 655, y_min: 604, x_max: 927, y_max: 627 },
+        confidence: 0.99,
+        role: 'sender',
+      }),
+    );
+    expect(
+      filterNamesForBlur(res.names, 'AH Vision').map((n) => n.name),
+    ).toEqual(['NAIMAT ULLAH']);
+  });
+
   it('throws AiError when no JSON object can be recovered', () => {
     expect(() => parseNameLocateJson('no json here')).toThrow();
   });

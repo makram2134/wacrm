@@ -17,6 +17,7 @@ import {
   FALLBACK_PRICES,
   getStorePrices,
 } from '@/lib/store-prices'
+import { createSupabasePaymentProofsStore } from '@/lib/payments/proofs-store'
 import { isMissingTableError } from '@/lib/sales/db'
 
 const t = getT('Api')
@@ -26,9 +27,27 @@ type Params = { params: Promise<{ conversationId: string }> }
 /**
  * POST /api/ai/deal-description/[conversationId]  (agent+)
  *
- * Returns: { description, valid, problems, businessPhone, saved } —
- * a copy-ready promo for the deal just finalized in this
- * conversation, for the agent to paste into WhatsApp groups.
+ * Returns: { description, valid, problems, businessPhone, saved,
+ *   receiptAmountRs, dealSource } — a copy-ready promo for the deal
+ * just finalized in this conversation, for the agent to paste into
+ * WhatsApp groups.
+ *
+ * Receipt grounding (Defect 1 fix): when `messageId` names the
+ * payment receipt, the generator is anchored on the receipt
+ * itself — its amount, when it was sent, and the order linked to
+ * it when that order is consistent — instead of only on the
+ * conversation's recent turns, which may already be about a LATER
+ * deal (a new link for views the day after paying for likes).
+ * The linked order is AUTHORITATIVE only when it exists, is not
+ * flagged for review, and its total equals the receipt amount
+ * (when the amount is known); otherwise it is INCONSISTENT and
+ * its service/price are never used — the model is warned off
+ * them and falls back to the conversation + receipt amount. The
+ * validator also checks every price against the receipt amount.
+ * All grounding lookups are fail-open: a lookup error means "no
+ * grounding", never a failed description. `dealSource` reports
+ * what grounded the description ('linked_order' |
+ * 'receipt_and_conversation' | 'conversation').
  *
  * Mirrors the summary route (same rate-limit buckets, same
  * config/context/usage handling). Differences: the BUSINESS WhatsApp
@@ -91,6 +110,108 @@ export async function POST(request: Request, { params }: Params) {
       return NextResponse.json({ error: t('common.conversationNotFound') }, { status: 404 })
     }
 
+    // Receipt grounding (Defect 1 fix): anchor the generator on
+    // the receipt itself, not only on the conversation's recent
+    // turns. All lookups are fail-open — an error means "no
+    // grounding", never a failed description.
+    let proofAmountRs: number | null = null
+    let receiptSentAt: string | null = null
+    let linkedOrder: {
+      serviceName: string
+      quantity: number
+      unitPriceRs: number
+      totalRs: number
+    } | null = null
+    let orderInconsistent = false
+    let inconsistencyReason: string | null = null
+    if (messageId) {
+      const proofsStore = createSupabasePaymentProofsStore(supabase)
+      const proof = await proofsStore
+        .findProofByMessageId(messageId)
+        .catch(() => null)
+      if (proof) {
+        proofAmountRs =
+          typeof proof.amount_rs === 'number' ? proof.amount_rs : null
+        // Fallback time anchor: the proof row's created_at; the
+        // receipt message's own created_at below wins when found.
+        receiptSentAt = proof.created_at ?? null
+      }
+      // Time anchor: when the receipt message itself was sent.
+      try {
+        const { data: receiptMsg } = await supabase
+          .from('messages')
+          .select('created_at')
+          .eq('id', messageId)
+          .maybeSingle()
+        if (receiptMsg?.created_at) receiptSentAt = receiptMsg.created_at
+      } catch {
+        // Keep the proof.created_at fallback (or null).
+      }
+      // Linked order (account-scoped, RLS client): authoritative
+      // ONLY when it is not flagged for review AND its total
+      // equals the receipt amount (when the amount is known).
+      // Otherwise it is inconsistent — never use its service or
+      // price, and warn the model off them.
+      if (proof?.order_id) {
+        try {
+          const { data: orderRow } = await supabase
+            .from('orders')
+            .select(
+              'service_name, quantity, unit_price_rs, total_rs, needs_review, review_reason',
+            )
+            .eq('id', proof.order_id)
+            .eq('account_id', accountId)
+            .maybeSingle()
+          const row = orderRow as {
+            service_name: string
+            quantity: number
+            unit_price_rs: number
+            total_rs: number
+            needs_review?: boolean | null
+            review_reason?: string | null
+          } | null
+          if (row) {
+            const consistent =
+              row.needs_review !== true &&
+              (proofAmountRs === null || row.total_rs === proofAmountRs)
+            if (consistent) {
+              linkedOrder = {
+                serviceName: row.service_name,
+                quantity: row.quantity,
+                unitPriceRs: row.unit_price_rs,
+                totalRs: row.total_rs,
+              }
+            } else {
+              orderInconsistent = true
+              inconsistencyReason =
+                row.review_reason?.trim() ||
+                (proofAmountRs !== null && row.total_rs !== proofAmountRs
+                  ? `the linked order total (Rs ${row.total_rs}) does not match the receipt amount (Rs ${proofAmountRs})`
+                  : 'the linked order is flagged for review')
+            }
+          }
+        } catch {
+          // Fail-open: no authoritative order, no warning either.
+        }
+      }
+    }
+    const hasReceiptContext =
+      proofAmountRs !== null || receiptSentAt !== null || orderInconsistent
+    const receipt = hasReceiptContext
+      ? {
+          amountRs: proofAmountRs,
+          sentAt: receiptSentAt,
+          orderInconsistent,
+          inconsistencyReason,
+        }
+      : null
+    const dealSource: 'linked_order' | 'receipt_and_conversation' | 'conversation' =
+      linkedOrder !== null
+        ? 'linked_order'
+        : hasReceiptContext
+          ? 'receipt_and_conversation'
+          : 'conversation'
+
     // Business number for the footer — resolved from whatsapp_config
     // via Meta (the account's own WhatsApp Business display number),
     // never hardcoded and never the customer's number. Best-effort:
@@ -139,6 +260,8 @@ export async function POST(request: Request, { params }: Params) {
       messages,
       businessPhone,
       priceListSection,
+      ...(linkedOrder ? { linkedOrder } : {}),
+      ...(receipt ? { receipt } : {}),
     })
     if (!description) {
       return NextResponse.json(
@@ -150,6 +273,7 @@ export async function POST(request: Request, { params }: Params) {
     const { valid, problems } = validateDealDescription(
       description,
       priceEntries.flatMap((e) => e.prices),
+      proofAmountRs,
     )
 
     // Record spend on the account's BYO key, logged as a draft —
@@ -203,6 +327,8 @@ export async function POST(request: Request, { params }: Params) {
       problems,
       businessPhone,
       saved,
+      receiptAmountRs: proofAmountRs,
+      dealSource,
     })
   } catch (err) {
     if (err instanceof AiError) {

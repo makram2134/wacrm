@@ -84,7 +84,10 @@ function useMediaDownload(
         }
         return;
       }
-      await downloadMediaMessage(message);
+      const outcome = await downloadMediaMessage(message);
+      if (outcome === "opened_in_tab") {
+        toast.info(t("downloadOpenedInTab"));
+      }
     } catch {
       toast.error(t("downloadFailed"));
     } finally {

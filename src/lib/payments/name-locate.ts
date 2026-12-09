@@ -28,6 +28,7 @@ import { aiRequestTimeoutMs } from '../ai/defaults';
 import { nativeGeminiBase } from '../ai/transcribe';
 import { providerHttpError, toNetworkError } from '../ai/providers/shared';
 import { MAX_PAYMENT_IMAGE_BYTES } from './vision';
+import { parseLocateBox } from './locate-box';
 
 /** Which side of the payment a located name belongs to. */
 export type PersonNameRole = 'sender' | 'recipient' | 'other';
@@ -77,21 +78,15 @@ const NAME_LOCATE_PROMPT = [
   'Look at this image. Find EVERY person name visible on this payment receipt — the sender name, the recipient name, and any other person name printed on it.',
   'For each name, say which side of the payment it is on: "sender" for the person who SENT the payment (labelled From / Sender), "recipient" for the person who RECEIVED it (labelled To / Recipient), "other" for any other person name.',
   'Reply with STRICT JSON only, no preamble, no markdown, no explanation:',
-  '{"names": [{"name": "NAIMAT ULLAH", "box": {"x_min": 0, "y_min": 0, "x_max": 1000, "y_max": 1000}, "confidence": 0.9, "role": "sender"}], "none_found": false}',
+  '{"names": [{"name": "NAIMAT ULLAH", "box": [0, 0, 1000, 1000], "confidence": 0.9, "role": "sender"}], "none_found": false}',
   'Rules:',
   '- name: the name exactly as shown on the receipt.',
-  '- box: the tight bounding box around the name, in 0-1000 normalized coordinates (x_min left, y_min top, x_max right, y_max bottom).',
+  '- box: the tight bounding box around the name, as an array of exactly 4 integers [x_min, y_min, x_max, y_max] in 0-1000 normalized coordinates (x_min left, y_min top, x_max right, y_max bottom).',
   '- confidence: 0-1, how sure you are that this is a person name and the box covers it.',
   '- role: "sender", "recipient", or "other" as defined above.',
   '- none_found: true only when no person name is visible anywhere in the image; then names is [].',
   '- Never list amounts, phone numbers, transaction IDs, dates, or app/business names that are not a person name.',
 ].join(' ');
-
-/** Clamp a coordinate to 0–1000 and round to an integer. Pure. */
-export function clampNameCoord(value: unknown): number {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
-  return Math.min(1000, Math.max(0, Math.round(value)));
-}
 
 /**
  * Normalize a person name for comparison: lowercase, punctuation
@@ -150,10 +145,11 @@ function parseRole(value: unknown): PersonNameRole {
 /**
  * Parse the model's name-locate reply. Tolerant of ```json fences and
  * surrounding prose (same as `parseVisionJson` / `parseLocateJson`).
- * Throws `AiError` when no JSON object can be recovered. Boxes are
- * clamped and reordered (x_min <= x_max, y_min <= y_max); entries
- * without a usable box or name are dropped rather than failing the
- * whole locate — a partial list is still useful to the blur flow.
+ * Throws `AiError` when no JSON object can be recovered. Boxes go
+ * through the shared `parseLocateBox` helper (array or object form,
+ * alias spellings, transpose repair); entries without a usable box
+ * or name are dropped rather than failing the whole locate — a
+ * partial list is still useful to the blur flow.
  */
 export function parseNameLocateJson(text: string): LocatePersonNamesResult {
   const unfenced = text
@@ -190,13 +186,9 @@ export function parseNameLocateJson(text: string): LocatePersonNamesResult {
       const rec = entry as Record<string, unknown>;
       const name =
         typeof rec.name === 'string' ? rec.name.trim() : '';
-      const box = rec.box as Record<string, unknown> | null;
-      if (!name || !box || typeof box !== 'object') continue;
-      const xMin = clampNameCoord(box.x_min);
-      const yMin = clampNameCoord(box.y_min);
-      const xMax = clampNameCoord(box.x_max);
-      const yMax = clampNameCoord(box.y_max);
-      if (xMax <= xMin || yMax <= yMin) continue;
+      const parsed = parseLocateBox(rec.box);
+      if (!name || !parsed) continue;
+      const { box } = parsed;
       const confidence =
         typeof rec.confidence === 'number' &&
         Number.isFinite(rec.confidence)
@@ -204,7 +196,7 @@ export function parseNameLocateJson(text: string): LocatePersonNamesResult {
           : null;
       names.push({
         name,
-        box: { x_min: xMin, y_min: yMin, x_max: xMax, y_max: yMax },
+        box,
         confidence,
         role: parseRole(rec.role),
       });

@@ -22,6 +22,7 @@ import { aiRequestTimeoutMs } from '../ai/defaults';
 import { nativeGeminiBase } from '../ai/transcribe';
 import { providerHttpError, toNetworkError } from '../ai/providers/shared';
 import { MAX_PAYMENT_IMAGE_BYTES } from './vision';
+import { parseLocateBox } from './locate-box';
 
 /** One phone number the model found, with its box. */
 export interface LocatedNumber {
@@ -59,10 +60,10 @@ const LOCATE_PROMPT = [
   'Look at this image. Find EVERY phone number visible in it — mobile numbers with or without a country code, with spaces or dashes between digits (for example 03XX-XXXXXXX, +92 3XX XXXXXXX).',
   'Ignore amounts, transaction IDs, dates, and other digit strings that are not phone numbers.',
   'Reply with STRICT JSON only, no preamble, no markdown, no explanation:',
-  '{"numbers": [{"digits": "03123456789", "box": {"x_min": 0, "y_min": 0, "x_max": 1000, "y_max": 1000}, "confidence": 0.9}], "none_found": false}',
+  '{"numbers": [{"digits": "03123456789", "box": [0, 0, 1000, 1000], "confidence": 0.9}], "none_found": false}',
   'Rules:',
   '- digits: the number with all spaces and dashes removed, keeping a leading + when shown.',
-  '- box: the tight bounding box around the digits, in 0-1000 normalized coordinates (x_min left, y_min top, x_max right, y_max bottom).',
+  '- box: the tight bounding box around the digits, as an array of exactly 4 integers [x_min, y_min, x_max, y_max] in 0-1000 normalized coordinates (x_min left, y_min top, x_max right, y_max bottom).',
   '- confidence: 0-1, how sure you are that this is a phone number and the box covers it.',
   '- none_found: true only when no phone number is visible anywhere in the image; then numbers is [].',
   '- When several numbers are visible, list all of them.',
@@ -87,10 +88,11 @@ export function clampCoord(value: unknown): number {
 /**
  * Parse the model's locate reply. Tolerant of ```json fences and
  * surrounding prose (same as `parseVisionJson`). Throws `AiError`
- * when no JSON object can be recovered. Boxes are clamped and
- * reordered (x_min <= x_max, y_min <= y_max); entries without a
- * usable box or digits are dropped rather than failing the whole
- * locate — a partial list is still useful to the blur flow.
+ * when no JSON object can be recovered. Boxes go through the shared
+ * `parseLocateBox` helper (array or object form, alias spellings,
+ * transpose repair); entries without a usable box or digits are
+ * dropped rather than failing the whole locate — a partial list is
+ * still useful to the blur flow.
  */
 export function parseLocateJson(text: string): LocatePhoneNumbersResult {
   const unfenced = text
@@ -127,13 +129,9 @@ export function parseLocateJson(text: string): LocatePhoneNumbersResult {
       const rec = entry as Record<string, unknown>;
       const digits =
         typeof rec.digits === 'string' ? normalizeNumberDigits(rec.digits) : '';
-      const box = rec.box as Record<string, unknown> | null;
-      if (!digits || !box || typeof box !== 'object') continue;
-      const xMin = clampCoord(box.x_min);
-      const yMin = clampCoord(box.y_min);
-      const xMax = clampCoord(box.x_max);
-      const yMax = clampCoord(box.y_max);
-      if (xMax <= xMin || yMax <= yMin) continue;
+      const parsed = parseLocateBox(rec.box);
+      if (!digits || !parsed) continue;
+      const { box } = parsed;
       const confidence =
         typeof rec.confidence === 'number' &&
         Number.isFinite(rec.confidence)
@@ -141,7 +139,7 @@ export function parseLocateJson(text: string): LocatePhoneNumbersResult {
           : null;
       numbers.push({
         digits,
-        box: { x_min: xMin, y_min: yMin, x_max: xMax, y_max: yMax },
+        box,
         confidence,
       });
     }

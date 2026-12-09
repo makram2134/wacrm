@@ -16,10 +16,20 @@ const t = getT("LibErrors");
  * `loadMediaBlob` if the thumbnail or lightbox pulled it) and full control
  * over the filename.
  *
- * Throws so the caller can toast; the only silent path is the new-tab
- * fallback below.
+ * Returns `'downloaded'` when the file was saved, `'opened_in_tab'`
+ * when the blob fetch failed with a non-response error and the URL was
+ * handed to a new tab instead — a bucket with a stricter CORS policy
+ * than ours can block the XHR while the browser is still perfectly
+ * able to navigate to the object, so the tab is a real fallback, not
+ * a silent one: callers toast on `'opened_in_tab'` so the agent knows
+ * the download did not start directly.
+ *
+ * Throws so the caller can toast on a real failure (no attachment, or
+ * a refused response such as an expired inbound-media 401).
  */
-export async function downloadMediaMessage(message: Message): Promise<void> {
+export async function downloadMediaMessage(
+  message: Message,
+): Promise<'downloaded' | 'opened_in_tab'> {
   const url = message.media_url;
   if (!url) throw new Error(t("media.noAttachment"));
 
@@ -34,8 +44,9 @@ export async function downloadMediaMessage(message: Message): Promise<void> {
     // A fetch that never completed is the other case: a bucket with a
     // stricter CORS policy than ours can block the XHR while the browser
     // is still perfectly able to navigate to the object. Handing the URL
-    // to a new tab gets the agent to the file, visibly.
-    if (openInNewTab(url)) return;
+    // to a new tab gets the agent to the file, visibly — the return
+    // value tells the caller to say so.
+    if (openInNewTab(url)) return 'opened_in_tab';
     throw error;
   }
 
@@ -50,6 +61,7 @@ export async function downloadMediaMessage(message: Message): Promise<void> {
     // later the browser has taken its own reference to the bytes.
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
   }
+  return 'downloaded';
 }
 
 function openInNewTab(url: string): boolean {

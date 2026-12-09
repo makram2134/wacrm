@@ -49,14 +49,74 @@ describe('parseLocateJson', () => {
     expect(res).toEqual({ numbers: [], noneFound: true });
   });
 
-  it('drops entries with inverted or empty boxes instead of failing', () => {
+  it('reorders inverted boxes instead of dropping them, and drops degenerate ones', () => {
     const res = parseLocateJson(
       '{"numbers": [' +
         '{"digits": "03123456789", "box": {"x_min": 400, "y_min": 200, "x_max": 100, "y_max": 260}, "confidence": 0.9},' +
-        '{"digits": "03001234567", "box": {"x_min": 10, "y_min": 20, "x_max": 300, "y_max": 60}, "confidence": 0.7}' +
+        '{"digits": "03001234567", "box": {"x_min": 10, "y_min": 20, "x_max": 10, "y_max": 60}, "confidence": 0.7},' +
+        '{"digits": "03007654321", "box": {"x_min": 10, "y_min": 20, "x_max": 300, "y_max": 60}, "confidence": 0.7}' +
         '], "none_found": false}',
     );
-    expect(res.numbers.map((n) => n.digits)).toEqual(['03001234567']);
+    // Inverted box is reordered and kept; zero-width box is dropped.
+    expect(res.numbers.map((n) => n.digits)).toEqual([
+      '03123456789',
+      '03007654321',
+    ]);
+    expect(res.numbers[0].box).toEqual({
+      x_min: 100,
+      y_min: 200,
+      x_max: 400,
+      y_max: 260,
+    });
+  });
+
+  it('recovers the live Gemini alias-key reply (repro, object form)', () => {
+    // Exact reply from desc-blur-fix-repro.json: geometrically correct
+    // values, drifting key spellings, y_min missing from both boxes.
+    // The old strict parser kept 0 of 2; the shared helper still drops
+    // these — a missing coordinate is never invented.
+    const res = parseLocateJson(
+      '{"numbers": [{"digits": "03056611551", "box": {"x_min": 483, "xmin": 482, "ymax": 498, "xmax": 705}, "confidence": 0.99}, {"digits": "03100101924", "box": {"x_min": 703, "xmin": 701, "ymax": 655, "xmax": 923}, "confidence": 0.99}], "none_found": false}',
+    );
+    expect(res.numbers).toEqual([]);
+    expect(res.noneFound).toBe(true);
+  });
+
+  it('recovers the live Gemini array-form reply (repro, transposed)', () => {
+    // Exact reply from desc-blur-fix-repro-array.json: the model emits
+    // [y_min, x_min, y_max, x_max]; the transpose repair restores the
+    // true boxes (recipient 03056611551 x 490–706 y 483–498, sender
+    // 03100101924 x 706–925 y 639–655).
+    const res = parseLocateJson(
+      '```json\n' +
+        '{"numbers": [{"digits": "03056611551", "box": [483, 490, 498, 706], "confidence": 0.99}, {"digits": "03100101924", "box": [639, 706, 655, 925], "confidence": 0.99}], "none_found": false}\n' +
+        '```',
+    );
+    expect(res.noneFound).toBe(false);
+    expect(res.numbers).toHaveLength(2);
+    expect(res.numbers[0]).toEqual({
+      digits: '03056611551',
+      box: { x_min: 490, y_min: 483, x_max: 706, y_max: 498 },
+      confidence: 0.99,
+    });
+    expect(res.numbers[1]).toEqual({
+      digits: '03100101924',
+      box: { x_min: 706, y_min: 639, x_max: 925, y_max: 655 },
+      confidence: 0.99,
+    });
+  });
+
+  it('parses alias-key object boxes when all four coordinates are present', () => {
+    const res = parseLocateJson(
+      '{"numbers": [{"digits": "03123456789", "box": {"x_min": 350, "ymin": 435, "xmax": 651, "ymax": 462}, "confidence": 0.9}], "none_found": false}',
+    );
+    expect(res.numbers).toHaveLength(1);
+    expect(res.numbers[0].box).toEqual({
+      x_min: 350,
+      y_min: 435,
+      x_max: 651,
+      y_max: 462,
+    });
   });
 
   it('clamps out-of-range coordinates', () => {

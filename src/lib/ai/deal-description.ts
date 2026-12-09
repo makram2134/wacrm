@@ -57,6 +57,56 @@ export interface GenerateDealDescriptionArgs {
   businessPhone: string | null;
   /** Verified store price list section, or '' when unavailable. */
   priceListSection?: string;
+  /**
+   * The order linked to the payment receipt this description is
+   * for — passed ONLY when the route verified it is consistent
+   * with the receipt (not flagged for review and its total equals
+   * the receipt amount). Its service, quantity and price are
+   * authoritative: the model describes THAT deal. Absent when
+   * there is no receipt, no linked order, or the linked order is
+   * inconsistent (see `receipt.orderInconsistent`).
+   */
+  linkedOrder?: LinkedOrderDeal | null;
+  /**
+   * Receipt context for the payment this description is for:
+   * the amount read off the receipt, when the receipt was sent,
+   * and whether the linked order was flagged inconsistent.
+   * Absent when the request carries no receipt (no messageId).
+   */
+  receipt?: ReceiptContext | null;
+}
+
+/**
+ * The deal on an order linked to a payment receipt. Every field is
+ * optional-safe: the prompt builder only states the fields that
+ * are actually present, and never invents a missing one.
+ */
+export interface LinkedOrderDeal {
+  serviceName?: string | null;
+  quantity?: number | null;
+  unitPriceRs?: number | null;
+  totalRs?: number | null;
+}
+
+/**
+ * What the payment receipt itself tells us, independent of the
+ * conversation turns (whose recent tail may be about a LATER deal
+ * — e.g. the customer sending a new link for views the day after
+ * paying for likes).
+ */
+export interface ReceiptContext {
+  /** Amount in Rs read off the payment receipt, when known. */
+  amountRs?: number | null;
+  /** ISO timestamp of when the receipt message was sent. */
+  sentAt?: string | null;
+  /**
+   * True when an order is linked to this receipt but must NOT be
+   * trusted: flagged for review, or its total does not match the
+   * receipt amount. The model is warned off its service/price.
+   */
+  orderInconsistent?: boolean;
+  /** Human-readable reason the linked order is inconsistent. */
+  inconsistencyReason?: string | null;
 }
 
 export interface DealDescriptionResult {
@@ -67,6 +117,77 @@ export interface DealDescriptionResult {
 }
 
 /**
+ * Format a receipt ISO timestamp as a stable UTC date/time for the
+ * prompt ("2026-12-08 12:53 UTC"). Falls back to the raw string
+ * when it does not parse — the anchor is still shown, never
+ * dropped or re-invented.
+ */
+function formatReceiptSentAt(sentAt: string): string {
+  const d = new Date(sentAt);
+  if (Number.isNaN(d.getTime())) return sentAt;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return (
+    `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ` +
+    `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())} UTC`
+  );
+}
+
+/**
+ * The "receipt context" section appended to the system prompt.
+ * Pure (exported for tests). Only the grounding the route actually
+ * verified is stated: an authoritative linked order, the receipt
+ * amount, the receipt time, and — when the linked order is
+ * inconsistent — a warning that names the reason and forbids
+ * using that order's service/price. When the linked order is
+ * inconsistent its details are never stated as authoritative.
+ */
+export function buildReceiptContextSection(args: {
+  linkedOrder?: LinkedOrderDeal | null;
+  receipt?: ReceiptContext | null;
+}): string {
+  const { linkedOrder, receipt } = args;
+  const inconsistent = receipt?.orderInconsistent === true;
+  const lines: string[] = [];
+  const serviceName =
+    typeof linkedOrder?.serviceName === 'string'
+      ? linkedOrder.serviceName.trim()
+      : '';
+  if (serviceName && !inconsistent) {
+    const details = [`service "${serviceName}"`];
+    if (typeof linkedOrder?.quantity === 'number')
+      details.push(`quantity ${linkedOrder.quantity}`);
+    if (typeof linkedOrder?.unitPriceRs === 'number')
+      details.push(`unit price Rs ${linkedOrder.unitPriceRs}`);
+    if (typeof linkedOrder?.totalRs === 'number')
+      details.push(`total Rs ${linkedOrder.totalRs}`);
+    lines.push(
+      'Describe THAT deal — service, quantity and price below are authoritative; do not substitute another service or price.',
+      `Linked order: ${details.join(', ')}.`,
+    );
+  }
+  if (typeof receipt?.amountRs === 'number') {
+    lines.push(
+      `The payment receipt for this description shows Rs ${receipt.amountRs} — the description's price MUST be Rs ${receipt.amountRs}.`,
+    );
+  }
+  if (receipt?.sentAt) {
+    lines.push(
+      `Describe the deal that was finalized around when this payment was sent (${formatReceiptSentAt(receipt.sentAt)}), not deals discussed later in the conversation.`,
+    );
+  }
+  if (inconsistent) {
+    const reason = receipt?.inconsistencyReason?.trim();
+    lines.push(
+      reason
+        ? `The order linked to this receipt is flagged for review (${reason}) — do NOT use its service or price; describe the deal this receipt paid for from the conversation and the receipt amount.`
+        : 'The order linked to this receipt is flagged for review — do NOT use its service or price; describe the deal this receipt paid for from the conversation and the receipt amount.',
+    );
+  }
+  if (lines.length === 0) return '';
+  return `RECEIPT CONTEXT — grounding for this description:\n${lines.join('\n')}`;
+}
+
+/**
  * Build the system prompt for a deal description. Pure (exported for
  * tests): the business number and price list are inlined so the model
  * has exactly one source for each.
@@ -74,8 +195,10 @@ export interface DealDescriptionResult {
 export function buildDealDescriptionSystemPrompt(args: {
   businessPhone: string | null;
   priceListSection?: string;
+  linkedOrder?: LinkedOrderDeal | null;
+  receipt?: ReceiptContext | null;
 }): string {
-  const { businessPhone, priceListSection } = args;
+  const { businessPhone, priceListSection, linkedOrder, receipt } = args;
   let prompt = DEAL_DESCRIPTION_SYSTEM_PROMPT;
   if (businessPhone) {
     prompt += `\n\nBusiness WhatsApp number (use this exact number on the last line, after "📱 Order on WhatsApp: "): ${businessPhone}`;
@@ -86,6 +209,10 @@ export function buildDealDescriptionSystemPrompt(args: {
   if (priceListSection?.trim()) {
     prompt += `\n\n${priceListSection.trim()}`;
   }
+  const receiptSection = buildReceiptContextSection({ linkedOrder, receipt });
+  if (receiptSection) {
+    prompt += `\n\n${receiptSection}`;
+  }
   return prompt;
 }
 
@@ -95,10 +222,14 @@ export async function generateDealDescription({
   messages,
   businessPhone,
   priceListSection,
+  linkedOrder,
+  receipt,
 }: GenerateDealDescriptionArgs): Promise<DealDescriptionResult> {
   const systemPrompt = buildDealDescriptionSystemPrompt({
     businessPhone,
     priceListSection,
+    linkedOrder,
+    receipt,
   });
   const { text, usage } = await generateReply({
     config,
@@ -116,6 +247,12 @@ export async function generateDealDescription({
  * - Every "Rs <amount>" price in it must appear in the verified
  *   price list (when one is supplied) — a price the store never
  *   quoted is an invented price.
+ * - When `expectedAmountRs` is given (the amount read off the
+ *   payment receipt), every "Rs <amount>" in it must equal that
+ *   amount — a description priced differently from the receipt
+ *   is the wrong deal, even when its price is a verified tier
+ *   (e.g. Rs 500 for a 10,000-views tier on a Rs 150 receipt).
+ *   Each mismatch adds `price_mismatch_proof:<amount>`.
  * - The last line must carry a contact line: the business WhatsApp
  *   number (local or +92 form) or the "inbox to order" fallback —
  *   a description without a contact line is not postable.
@@ -123,6 +260,7 @@ export async function generateDealDescription({
 export function validateDealDescription(
   description: string,
   allowedPrices: number[],
+  expectedAmountRs?: number | null,
 ): { valid: boolean; problems: string[] } {
   const problems: string[] = [];
   const text = description.trim();
@@ -145,6 +283,14 @@ export function validateDealDescription(
     for (const m of priceMatches) {
       const amount = Number(m[1].replace(/,/g, ''));
       if (!allowed.has(amount)) problems.push(`unverified_price:${amount}`);
+    }
+  }
+  if (typeof expectedAmountRs === 'number') {
+    const priceMatches = text.matchAll(/Rs\s*([\d,]+)/g);
+    for (const m of priceMatches) {
+      const amount = Number(m[1].replace(/,/g, ''));
+      if (amount !== expectedAmountRs)
+        problems.push(`price_mismatch_proof:${amount}`);
     }
   }
   return { valid: problems.length === 0, problems };
