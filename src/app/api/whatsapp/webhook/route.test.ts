@@ -1012,6 +1012,68 @@ describe('inbound webhook: auto-ON chatbot for new contacts', () => {
   })
 })
 
+describe('inbound webhook: website order as the first message', () => {
+  // The store's exact prefilled text (same fixture as
+  // src/lib/ai/website-order.test.ts).
+  const WEBSITE_ORDER_MESSAGE = {
+    id: 'wamid.ORDER1',
+    from: '15551230000',
+    timestamp: '1700000000',
+    type: 'text',
+    text: {
+      body: [
+        'NEW ORDER – AH VISION',
+        '----------------------',
+        'Service: TikTok USA Real 1k Likes',
+        'Guarantee: Lifetime Guaranteed',
+        'Quantity: 1k (1 x 1k)',
+        'Rate: PKR 950 / 1k',
+        'Total: PKR 950',
+        '----------------------',
+        'Please confirm my order. Thank you!',
+      ].join('\n'),
+    },
+  }
+
+  it('a first-message website order reaches the AI dispatcher even though the Welcome Flow consumed it', async () => {
+    // The Welcome Flow consumes the first message, and the auto-pin
+    // lets the AI dispatcher run on it anyway (see the auto-ON
+    // describe above). The dispatcher is invoked with the Meta
+    // wamid — the value the website-order hook records and dedupes
+    // on — so the order reply follows the welcome pack instead of
+    // being swallowed by the flow. The deterministic order reply
+    // itself is proven at the dispatcher level
+    // (auto-reply-website-order.test.ts); this test proves the hook
+    // is reached for a flow-consumed first message.
+    h.dispatchInboundToFlows.mockResolvedValue({ consumed: true })
+    h.maybeAutoPinAiForNewContact.mockResolvedValue(true)
+    h.isAiOverrideEnabled.mockResolvedValue(true)
+    await runWebhook(WEBSITE_ORDER_MESSAGE)
+
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledWith(
+      expect.objectContaining({ inboundMessageId: 'wamid.ORDER1' }),
+    )
+  })
+
+  it('a duplicate website-order delivery never double-sends: a bot reply already exists', async () => {
+    // Meta redelivery after the order reply already went out: the
+    // duplicate-retry gate sees the bot reply and never re-invokes
+    // the dispatcher — one reply total. The one-order half is the
+    // recordWebsiteOrder audit_log marker (dispatcher tests).
+    h.state.messageUpsertResult = []
+    h.state.replyContextParent = {
+      id: 'msg-1',
+      created_at: new Date().toISOString(),
+    }
+    h.hasBotOrOwnerReplyAfter.mockResolvedValue(true)
+    await runWebhook(WEBSITE_ORDER_MESSAGE)
+
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    expect(h.sendKeywordFallbackIfNoReply).not.toHaveBeenCalled()
+  })
+})
+
 describe('inbound webhook: voice notes reach the AI', () => {
   const VOICE_MESSAGE = {
     id: 'wamid.VOICE1',

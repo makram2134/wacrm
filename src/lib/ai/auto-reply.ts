@@ -55,6 +55,10 @@ import { latestInboundMessage, latestUserMessage } from './query'
 import { loadSalesKnowledge, withCombosForMessage } from './sales-knowledge'
 import { buildSalesPromptSection } from './sales-prompt'
 import { loadCustomerOpenOrders } from '@/lib/orders/tracking'
+import { recordWebsiteOrder } from '@/lib/orders/website-order'
+import { parseWebsiteOrder } from './website-order'
+import { buildWebsiteOrderReply } from './website-order-reply'
+import { loadPaymentSettings } from '@/lib/payments/settings'
 import { transcribeVoiceNote } from './transcribe'
 import { detectCustomerLanguage, type CustomerLanguage } from './language'
 import {
@@ -593,6 +597,84 @@ export async function dispatchInboundToAiReply(
       latestUserTurn,
     )
 
+    // Website-order hook (WEBSITE ORDER AI CATCH AND REPLY) — runs
+    // BEFORE the generic model reply, inside this dispatcher, reusing
+    // the existing dispatch path below (gates, hasNewerInbound, bump,
+    // engineSendText). No second dispatcher, no direct Meta send.
+    //
+    // Placement: after the eligibility gates above (AI OFF / Take
+    // over / human-assigned → no bot order reply, exactly like the
+    // generic reply) and after the grounding batch, so `priceEntries`
+    // is already loaded for the record's service_category — but
+    // BEFORE the proof detection, the system prompt, and the model
+    // call, which a website order never needs. A parsed order takes
+    // the deterministic confirmation below instead of the model
+    // reply or the pinned-on handoff fallback — "exactly kya
+    // chahiye?" never fires for a website order. A parse failure
+    // (malformed order text) returns null and falls through to the
+    // normal AI reply — never silence, never raw JSON, never a crash.
+    //
+    // First-message case: the route invokes this dispatcher for a
+    // first inbound when the contact was auto-pinned
+    // (`isFirstInboundMessage && aiAutoPinned`, even though the
+    // Welcome Flow consumed the message), and the Welcome Flow's own
+    // sends run before the AI dispatch in `runInboundDispatch` — so
+    // the welcome voice + poster land first and this order reply
+    // follows them; it is never swallowed by the flow.
+    //
+    // Order of operations: record FIRST, then reply — a send failure
+    // still leaves the order. A record failure is logged and the
+    // reply still goes out; it must never silence the customer.
+    // `inboundMessageId` is the Meta wamid (`messages.message_id`,
+    // the value Meta repeats on retry) — that is what
+    // `recordWebsiteOrder` dedupes on, so a duplicate delivery
+    // creates one order and, via the route's duplicate-retry gate +
+    // the hasNewerInbound / bump guards below, sends one reply.
+    //
+    // 24h window: none needed here beyond the generic path — this
+    // dispatch only runs on a message that just landed, so the
+    // session window is open and the reply goes out as free-form
+    // text through `engineSendText`, exactly like the generic reply.
+    let websiteOrderReply: string | null = null
+    if (!voiceFallback && !forcedVoiceGreeting) {
+      const websiteOrder = parseWebsiteOrder(latestUserMessage(messages))
+      if (websiteOrder) {
+        if (inboundMessageId) {
+          try {
+            await recordWebsiteOrder(
+              db,
+              {
+                accountId,
+                userId: configOwnerUserId,
+                contactId,
+                conversationId,
+                inboundMessageId,
+                order: websiteOrder,
+              },
+              { priceEntries },
+            )
+          } catch (err) {
+            console.error(
+              '[ai auto-reply] website order record failed (replying anyway):',
+              err,
+            )
+          }
+        } else {
+          // No wamid to dedupe on — reply without recording rather
+          // than inventing an id or dropping the customer's order.
+          console.warn(
+            '[ai auto-reply] website order without inbound wamid — replying without recording',
+            { conversationId },
+          )
+        }
+        const paymentSettings = await loadPaymentSettings(db, accountId)
+        websiteOrderReply = buildWebsiteOrderReply(
+          websiteOrder,
+          paymentSettings,
+        )
+      }
+    }
+
     // Automatic proof sending (AI automation batch, Feature 4) — the
     // customer asked about a service AND asked for proof. Detection
     // runs on the latest user turn (a voice transcript included) and
@@ -610,6 +692,7 @@ export async function dispatchInboundToAiReply(
     if (
       !voiceFallback &&
       !forcedVoiceGreeting &&
+      !websiteOrderReply &&
       isProofRequest(latestUserMessage(messages))
     ) {
       proofService = matchProofService(
@@ -623,8 +706,10 @@ export async function dispatchInboundToAiReply(
 
     // No system prompt on the forced path — there is no model call
     // to feed it to. The greeting text is supplied by the caller.
+    // Same for a website order: its reply is deterministic, so no
+    // prompt is built and no model call runs for it.
     let systemPrompt = ''
-    if (!forcedVoiceGreeting) {
+    if (!forcedVoiceGreeting && !websiteOrderReply) {
       systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
@@ -682,6 +767,14 @@ export async function dispatchInboundToAiReply(
       // block below forces this out as a voice note in the
       // caller-supplied voice.
       replyText = forcedVoiceGreeting.text
+    } else if (websiteOrderReply) {
+      // Website order: the deterministic confirmation built above —
+      // no model call, no handoff, no proof, no interactive block.
+      // TEXT ONLY by the AI text-only policy (the send path below
+      // never voices an AI reply). It still flows through the
+      // hasNewerInbound check, the bump guard, and engineSendText
+      // below, exactly like a model reply.
+      replyText = websiteOrderReply
     } else {
       // HEAD → MANAGER → AGENT (Feature 2, batch 8): the head routes
       // this reply to the owning domain manager's agent, which runs
