@@ -7,16 +7,23 @@
  * can never drift into a generic "kya chahiye?" re-ask, and the
  * total is echoed exactly as parsed — never recomputed.
  *
- * Payment details reuse the exact lines the marketing FAQ sends
+ * Payment details come from two sources, in this order:
+ *   1. the locked payment block from `ai_configs.system_prompt`
+ *      (parsed by `./locked-payment-block` into a pre-formatted
+ *      multi-line block, passed in as `lockedDetails`);
+ *   2. `payment_settings` via `loadPaymentSettings` — never
+ *      hardcoded, never invented.
+ * When neither source has anything, there is no payment block at
+ * all — and, crucially, no ask to pay either: the reply says the
+ * team will send the details, instead of asking the customer to
+ * pay with no details to pay to (that contradiction was the live
+ * bug). The payment-details lines in source 2 reuse the exact
+ * lines the marketing FAQ sends
  * (`../marketing/inbound-menu.ts`, `formatPaymentAnswer`):
  *   JazzCash: <number>
  *   JazzCash link: <link>
  *   Easypaisa: <number>
  *   Easypaisa link: <link>
- * read from `payment_settings` via `loadPaymentSettings` — never
- * hardcoded, never invented. When nothing is configured there is
- * no payment block at all: the reply says the team will send the
- * details, instead of a blank block or a made-up number.
  *
  * No website link: this is an order confirmation, not a browsing
  * question (see WEBSITE_LINK_INSTRUCTION — never attach the link
@@ -57,24 +64,34 @@ export function formatWebsiteOrderPaymentDetails(
  * sent it (`rawQuantityLabel`), and the parsed total (formatted the
  * way the store formats it, `toLocaleString('en-US')` — PKR 950
  * stays "950", PKR 2850 renders "2,850", matching the order text).
- * Then the payment details, the ask to pay + send the screenshot,
- * and the ask for the service link — so the order can start.
+ *
+ * Payment details resolve in this order: the locked block
+ * (`lockedDetails`, pre-formatted by `./locked-payment-block`),
+ * then `payment_settings`. When details resolve, the reply sends
+ * them and asks the customer to pay + send the screenshot and
+ * their link, so the order can start. When neither source has
+ * details, the reply asks for the link only — it never asks the
+ * customer to pay with no details to pay to.
  */
 export function buildWebsiteOrderReply(
   order: WebsiteOrder,
-  settings: PaymentSettings | null
+  settings: PaymentSettings | null,
+  lockedDetails?: string | null
 ): string {
   const total = order.totalRs.toLocaleString('en-US');
   const header =
     `Assalam-o-Alaikum! Aapka order confirm hai — ${order.service}, ` +
     `Quantity: ${order.rawQuantityLabel}, Total: PKR ${total}.`;
-  const details = formatWebsiteOrderPaymentDetails(settings);
-  const paymentPart = details
-    ? `Main aapko payment details bhej rahi hoon:\n${details}`
-    : WEBSITE_ORDER_PAYMENT_PENDING_LINE;
+  const locked = lockedDetails?.trim() ? lockedDetails.trim() : null;
+  const details = locked ?? formatWebsiteOrderPaymentDetails(settings);
+  if (!details) {
+    return (
+      `${header} ${WEBSITE_ORDER_PAYMENT_PENDING_LINE} ` +
+      'Apni link bhi de dein taake aapka order start kar dein. Shukriya!'
+    );
+  }
   return (
-    `${header} ${paymentPart}` +
-    (details ? '\n' : ' ') +
+    `${header} Main aapko payment details bhej rahi hoon:\n${details}\n` +
     'Payment kar dein aur payment ka screenshot bhej dein, aur apni link bhi de dein taake aapka order start kar dein. Shukriya!'
   );
 }

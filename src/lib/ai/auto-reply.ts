@@ -57,7 +57,17 @@ import { buildSalesPromptSection } from './sales-prompt'
 import { loadCustomerOpenOrders } from '@/lib/orders/tracking'
 import { recordWebsiteOrder } from '@/lib/orders/website-order'
 import { parseWebsiteOrder } from './website-order'
-import { buildWebsiteOrderReply } from './website-order-reply'
+import {
+  buildWebsiteOrderReply,
+  formatWebsiteOrderPaymentDetails,
+} from './website-order-reply'
+import { extractLockedPaymentDetails } from './locked-payment-block'
+import {
+  buildPaymentDetailsReply,
+  guardPaymentPromise,
+  isPaymentDetailsRequest,
+  replyNeedsPaymentDetails,
+} from './payment-details-reply'
 import { loadPaymentSettings } from '@/lib/payments/settings'
 import { transcribeVoiceNote } from './transcribe'
 import { detectCustomerLanguage, type CustomerLanguage } from './language'
@@ -668,10 +678,29 @@ export async function dispatchInboundToAiReply(
           )
         }
         const paymentSettings = await loadPaymentSettings(db, accountId)
+        const lockedPaymentDetails = extractLockedPaymentDetails(
+          config.systemPrompt,
+        )
         websiteOrderReply = buildWebsiteOrderReply(
           websiteOrder,
           paymentSettings,
+          lockedPaymentDetails,
         )
+      }
+    }
+
+    // Payment-details hook (PART 2) — the customer asked for the payment
+    // details / account number. Deterministic reply, no model call: the
+    // model promises details it never sends (2026-12-10 live case,
+    // "king.s bowy"). Runs only when no website-order reply was built.
+    let paymentDetailsReply: string | null = null
+    if (!voiceFallback && !forcedVoiceGreeting && !websiteOrderReply) {
+      if (isPaymentDetailsRequest(latestUserMessage(messages))) {
+        const lockedDetails = extractLockedPaymentDetails(config.systemPrompt)
+        const paymentSettings = await loadPaymentSettings(db, accountId)
+        const details =
+          lockedDetails ?? formatWebsiteOrderPaymentDetails(paymentSettings)
+        paymentDetailsReply = buildPaymentDetailsReply(details)
       }
     }
 
@@ -693,6 +722,7 @@ export async function dispatchInboundToAiReply(
       !voiceFallback &&
       !forcedVoiceGreeting &&
       !websiteOrderReply &&
+      !paymentDetailsReply &&
       isProofRequest(latestUserMessage(messages))
     ) {
       proofService = matchProofService(
@@ -709,7 +739,7 @@ export async function dispatchInboundToAiReply(
     // Same for a website order: its reply is deterministic, so no
     // prompt is built and no model call runs for it.
     let systemPrompt = ''
-    if (!forcedVoiceGreeting && !websiteOrderReply) {
+    if (!forcedVoiceGreeting && !websiteOrderReply && !paymentDetailsReply) {
       systemPrompt = buildSystemPrompt({
       userPrompt: config.systemPrompt,
       mode: 'auto_reply',
@@ -775,6 +805,12 @@ export async function dispatchInboundToAiReply(
       // hasNewerInbound check, the bump guard, and engineSendText
       // below, exactly like a model reply.
       replyText = websiteOrderReply
+    } else if (paymentDetailsReply) {
+      // Payment-details request: the deterministic reply built above —
+      // no model call, no handoff, no proof, no interactive block.
+      // TEXT ONLY, flows through hasNewerInbound / bump / engineSendText
+      // exactly like the website-order reply.
+      replyText = paymentDetailsReply
     } else {
       // HEAD → MANAGER → AGENT (Feature 2, batch 8): the head routes
       // this reply to the owning domain manager's agent, which runs
@@ -868,6 +904,20 @@ export async function dispatchInboundToAiReply(
           }
           return
         }
+      }
+
+      // Payment-promise guard (PART 2) — model path only: if the model
+      // promised payment details without sending an account number, attach
+      // the real details (or strip the promise when none are configured)
+      // so the promise is never left broken. Details resolve ONLY when the
+      // guard would act, so no extra DB read lands on ordinary replies.
+      if (replyNeedsPaymentDetails(replyText)) {
+        const lockedDetails = extractLockedPaymentDetails(config.systemPrompt)
+        const paymentSettings = await loadPaymentSettings(db, accountId)
+        replyText = guardPaymentPromise(
+          replyText,
+          lockedDetails ?? formatWebsiteOrderPaymentDetails(paymentSettings),
+        )
       }
     }
 

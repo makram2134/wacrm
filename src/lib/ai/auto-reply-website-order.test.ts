@@ -657,3 +657,71 @@ describe('website order — duplicate delivery and malformed text', () => {
     expect(h.state.orders).toHaveLength(0);
   });
 });
+
+describe('website order — locked payment block wiring', () => {
+  // Fake-fixture numbers only — never real account numbers. Same
+  // shape as the parser fixture in locked-payment-block.test.ts:
+  // a JSON system prompt whose official_payment_block holds the
+  // verbatim locked message.
+  const LOCKED_SYSTEM_PROMPT = JSON.stringify({
+    official_payment_block: {
+      locked_message: [
+        'OFFICIAL PAYMENT DETAILS',
+        '',
+        '1. JazzCash',
+        'Account Number: 03001234567',
+        '',
+        '2. EasyPaisa',
+        'Account Number: 03007654321',
+      ].join('\n'),
+    },
+  });
+
+  it('locked block in config.systemPrompt supplies the payment details (payment_settings empty)', async () => {
+    // payment_settings is empty for this account, so the reply can
+    // only come from the locked block — this proves the hook passes
+    // it through as buildWebsiteOrderReply's 3rd argument.
+    h.state.paymentSettings = null;
+    h.loadAiConfig.mockResolvedValue(
+      aiConfig({ systemPrompt: LOCKED_SYSTEM_PROMPT })
+    );
+
+    await dispatchInboundToAiReply(ARGS);
+
+    expect(h.generateReply).not.toHaveBeenCalled();
+    expect(h.engineSendText).toHaveBeenCalledTimes(1);
+    // Same order, same numbers — but the locked block's own labels:
+    // the parser emits "EasyPaisa" (capital P), where the
+    // payment_settings path emits "Easypaisa", so the reply is not
+    // byte-identical to EXPECTED_ORDER_REPLY. Assert the content.
+    const sent = h.engineSendText.mock.calls[0][0].text as string;
+    expect(sent).toContain(
+      'Assalam-o-Alaikum! Aapka order confirm hai — TikTok USA Real 1k Likes, Quantity: 1k (1 x 1k), Total: PKR 950.'
+    );
+    expect(sent).toContain('JazzCash: 03001234567');
+    expect(sent).toContain('EasyPaisa: 03007654321');
+    expect(sent).toContain('Payment kar dein');
+    expect(h.state.orders).toHaveLength(1);
+  });
+
+  it('both sources empty (no locked block + no payment_settings) → no payment ask, team-will-send line', async () => {
+    // systemPrompt is null (no block) AND payment_settings is
+    // empty: the reply must never ask the customer to pay with no
+    // details to pay to.
+    h.state.paymentSettings = null;
+    h.loadAiConfig.mockResolvedValue(aiConfig({ systemPrompt: null }));
+
+    await dispatchInboundToAiReply(ARGS);
+
+    const sent = h.engineSendText.mock.calls[0][0].text as string;
+    expect(sent).toContain(
+      'Payment details hamari team aapko jald bhej degi.'
+    );
+    expect(sent).not.toContain('Payment kar dein');
+    expect(sent).not.toContain('JazzCash:');
+    expect(sent).not.toContain('Easypaisa:');
+    expect(sent).toContain('Apni link bhi de dein');
+    expect(sent).toContain('Aapka order confirm hai');
+    expect(h.state.orders).toHaveLength(1);
+  });
+});

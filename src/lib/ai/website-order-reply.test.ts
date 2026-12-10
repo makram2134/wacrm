@@ -112,16 +112,27 @@ describe('buildWebsiteOrderReply — exact reply text', () => {
     expect(reply).toContain('JazzCash link: https://example.test/jazzcash');
   });
 
-  it('with no payment details configured, says the team will send them — never a blank block or an invented number', () => {
+  it('with no payment details configured, says the team will send them — and never asks the customer to pay with no details to pay to', () => {
     const reply = buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null);
     expect(reply).toContain(WEBSITE_ORDER_PAYMENT_PENDING_LINE);
     expect(reply).not.toContain('JazzCash:');
     expect(reply).not.toContain('Easypaisa:');
     expect(reply).not.toContain('Main aapko payment details bhej rahi hoon');
-    // The order confirmation + screenshot + link asks still stand.
+    // The order confirmation + link ask still stand, but there is
+    // no payment ask at all — asking to pay with no details was
+    // the live contradiction.
     expect(reply).toContain('Aapka order confirm hai');
-    expect(reply).toContain('payment ka screenshot bhej dein');
-    expect(reply).toContain('apni link bhi de dein');
+    expect(reply).not.toContain('Payment kar dein');
+    expect(reply).not.toContain('screenshot');
+    expect(reply).toContain('Apni link bhi de dein');
+  });
+
+  it('with no payment details configured, the no-details reply text is exact', () => {
+    expect(buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null)).toBe(
+      'Assalam-o-Alaikum! Aapka order confirm hai — TikTok USA Real 1k Likes, Quantity: 1k (1 x 1k), Total: PKR 950. ' +
+        'Payment details hamari team aapko jald bhej degi. ' +
+        'Apni link bhi de dein taake aapka order start kar dein. Shukriya!'
+    );
   });
 
   it('with an all-null settings row, also falls back to the pending line', () => {
@@ -134,6 +145,120 @@ describe('buildWebsiteOrderReply — exact reply text', () => {
     });
     expect(reply).toContain(WEBSITE_ORDER_PAYMENT_PENDING_LINE);
     expect(reply).not.toContain('JazzCash:');
+  });
+});
+
+describe('buildWebsiteOrderReply — locked payment block (primary source)', () => {
+  // Fake numbers only — never a real account number.
+  const LOCKED = 'JazzCash: 03001234567\nEasyPaisa: 03007654321';
+  const LOCKED_DASHED = 'JazzCash: 0586-111111111';
+
+  it('uses the locked block when present', () => {
+    const reply = buildWebsiteOrderReply(
+      parsed(PER_1K_ORDER_TEXT),
+      null,
+      LOCKED
+    );
+    expect(reply).toContain('JazzCash: 03001234567');
+    expect(reply).toContain('EasyPaisa: 03007654321');
+    expect(reply).toContain('Main aapko payment details bhej rahi hoon');
+    expect(reply).toContain('Payment kar dein');
+    expect(reply).toContain('payment ka screenshot bhej dein');
+    expect(reply).toContain('apni link bhi de dein');
+  });
+
+  it('locked details beat payment_settings when both are present', () => {
+    const reply = buildWebsiteOrderReply(
+      parsed(PER_1K_ORDER_TEXT),
+      {
+        account_id: 'acct-1',
+        jazzcash_number: '03009998888',
+        easypaisa_number: '03007776666',
+        jazzcash_link: null,
+        easypaisa_link: null,
+      },
+      LOCKED
+    );
+    expect(reply).toContain('JazzCash: 03001234567');
+    expect(reply).toContain('EasyPaisa: 03007654321');
+    expect(reply).not.toContain('03009998888');
+    expect(reply).not.toContain('03007776666');
+  });
+
+  it('settings only: null, empty and whitespace-only locked details all fall back to payment_settings, unchanged', () => {
+    for (const locked of [null, undefined, '', '   ']) {
+      const reply = buildWebsiteOrderReply(
+        parsed(PER_1K_ORDER_TEXT),
+        SETTINGS,
+        locked
+      );
+      expect(reply).toContain('JazzCash: 03001234567');
+      expect(reply).toContain('Easypaisa: 03007654321');
+      expect(reply).toContain('Payment kar dein');
+    }
+  });
+
+  it('both empty: pending line + link ask, no payment ask and no screenshot ask', () => {
+    for (const locked of [null, undefined, '', '  ']) {
+      const reply = buildWebsiteOrderReply(
+        parsed(PER_1K_ORDER_TEXT),
+        null,
+        locked
+      );
+      expect(reply).toContain(WEBSITE_ORDER_PAYMENT_PENDING_LINE);
+      expect(reply).toContain('Apni link bhi de dein');
+      expect(reply).toContain('taake aapka order start kar dein');
+      expect(reply).not.toContain('Payment kar dein');
+      expect(reply).not.toContain('screenshot');
+      expect(reply).not.toContain('Main aapko payment details bhej rahi hoon');
+    }
+  });
+
+  it('REGRESSION: any reply that asks the customer to pay must also contain an account-number-like digit run (≥10 digits, dashes allowed)', () => {
+    // One digit run of ≥10 digits, with dashes allowed between digits.
+    const ACCOUNT_NUMBER_RUN = /\d(?:-?\d){9,}/;
+    const replies = [
+      // Locked details.
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null, LOCKED),
+      // Locked details with a dashed number.
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null, LOCKED_DASHED),
+      // Locked beats settings.
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), SETTINGS, LOCKED),
+      // Settings only.
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), SETTINGS),
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), SETTINGS, null),
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), SETTINGS, ''),
+      // Neither source — must not ask to pay at all.
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null),
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null, null),
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null, ''),
+      // Flat order, both sources.
+      buildWebsiteOrderReply(parsed(FLAT_ORDER_TEXT), SETTINGS, LOCKED),
+      buildWebsiteOrderReply(parsed(FLAT_ORDER_TEXT), null),
+    ];
+    for (const reply of replies) {
+      if (reply.includes('Payment kar dein')) {
+        expect(reply).toMatch(ACCOUNT_NUMBER_RUN);
+      }
+    }
+    // And the no-details replies genuinely carry no payment ask.
+    expect(
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null)
+    ).not.toContain('Payment kar dein');
+  });
+
+  it('the order echo (service, quantity, total) is identical in all variants', () => {
+    const echo =
+      'Aapka order confirm hai — TikTok USA Real 1k Likes, Quantity: 1k (1 x 1k), Total: PKR 950.';
+    expect(
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null, LOCKED)
+    ).toContain(echo);
+    expect(
+      buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), SETTINGS)
+    ).toContain(echo);
+    expect(buildWebsiteOrderReply(parsed(PER_1K_ORDER_TEXT), null)).toContain(
+      echo
+    );
   });
 });
 
