@@ -46,6 +46,15 @@ import {
 import { parseReferral } from '@/lib/marketing/attribution'
 import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-reply'
 import {
+  findDispatchAttempt,
+  markDispatchAttempt,
+} from '@/lib/ai/dispatch-marker'
+import {
+  hasAutoReplyUsageAfter,
+  hasBotOrOwnerReplyAfter,
+  sendKeywordFallbackIfNoReply,
+} from '@/lib/ai/keyword-fallback'
+import {
   FEMALE_WELCOME_GREETING,
   welcomeGreetingForDisplayName,
 } from '@/lib/ai/welcome-greeting'
@@ -86,6 +95,16 @@ export const maxDuration = 60
 // proceeds. 8s is generous for FCM (normally <1s) and small
 // against the 60s route budget.
 export const INBOUND_PUSH_WAIT_MS = 8000
+
+// Idempotent-retry bounds (dispatch safety net, 2026-12-10).
+// A duplicate delivery only re-runs the dispatch pipeline while the
+// message is this recent — older duplicates stay the no-op issue
+// #367 made them.
+export const DUPLICATE_RETRY_MAX_AGE_MS = 2 * 60 * 60 * 1000
+// A dispatch-attempt marker newer than this means the first delivery
+// may still be in flight (the route's maxDuration is 60 s), so a
+// duplicate must not re-run the pipeline yet.
+export const DISPATCH_ATTEMPT_FRESH_MS = 60_000
 
 // Welcome "Baat Krein" voice greeting (2026-12-09, goal_9db23a884ac1):
 // the AH Vision Welcome Flow's live id (verified 2026-12-09) and its
@@ -668,6 +687,491 @@ async function handleReaction(
   }
 }
 
+interface InboundDispatchContext {
+  accountId: string
+  configOwnerUserId: string
+  contact: ContactRow
+  conversationId: string
+  /** Meta message id (wamid). */
+  messageId: string
+  /** ISO timestamp of the inbound (receivedAt). */
+  receivedAt: string
+  /** Parsed content text (null for media without a caption). */
+  contentText: string | null
+  contentType: string
+  interactiveReplyId: string | null
+  /** Raw Meta text body, for the inboundText fallback. */
+  messageTextBody?: string
+  isFirstInboundMessage: boolean
+  aiAutoPinned: boolean
+  contactWasCreated: boolean
+  spamBlocked: boolean
+  menuConsumed: boolean
+}
+
+/**
+ * The dispatch pipeline for one inbound message: flow runner →
+ * Welcome "Baat Krein" greeting → automations → AI auto-reply →
+ * keyword fallback. Runs after the message insert and the
+ * already-done side effects (unread bump, FCM push) on the fresh
+ * path; the idempotent-retry path calls it directly, skipping
+ * those side effects. Extracted from processMessage so both paths
+ * run exactly the same pipeline (dispatch safety net, 2026-12-10).
+ */
+async function runInboundDispatch(ctx: InboundDispatchContext) {
+  const {
+    accountId,
+    configOwnerUserId,
+    contact,
+    conversationId,
+    messageId,
+    receivedAt,
+    contentText,
+    contentType,
+    interactiveReplyId,
+    messageTextBody,
+    isFirstInboundMessage,
+    aiAutoPinned,
+    contactWasCreated,
+    spamBlocked,
+    menuConsumed,
+  } = ctx
+
+  // ============================================================
+  // Flow runner dispatch.
+  //
+  // If the runner consumes the message (it either advanced an active
+  // run or started a new one), we suppress the `new_message_received`
+  // + `keyword_match` automation triggers for this inbound. Customer
+  // is navigating the bot menu, not sending a fresh trigger word
+  // that should fork into automations.
+  //
+  // The relationship-level triggers (`new_contact_created`,
+  // `first_inbound_message`) still fire even when consumed — those
+  // are about WHO is messaging, not what they said.
+  //
+  // Awaited (not fire-and-forget) because we need the `consumed`
+  // result before deciding whether to dispatch automations. The
+  // runner has its own try/catch and never throws. Accounts with
+  // no active flows take the runner's early-exit "no_match" path
+  // basically for free (one indexed SELECT for the active run).
+  // ============================================================
+  // A contact the spam check just blocked never reaches the runner:
+  // the business can no longer message them, so no flow step should
+  // try. Treated as consumed so automations stand down too. Same for
+  // a message the marketing menu consumed above.
+  const flowResult = spamBlocked || menuConsumed
+    ? { consumed: true }
+    : await dispatchInboundToFlows({
+    accountId,
+    userId: configOwnerUserId,
+    contactId: contact.id,
+    conversationId: conversationId,
+    message:
+      interactiveReplyId
+        ? {
+            kind: 'interactive_reply',
+            reply_id: interactiveReplyId,
+            reply_title: contentText ?? '',
+            meta_message_id: messageId,
+          }
+        : {
+            kind: 'text',
+            text: contentText ?? messageTextBody ?? '',
+            meta_message_id: messageId,
+          },
+    isFirstInboundMessage,
+  })
+  const flowConsumed = flowResult.consumed
+
+  // Welcome "Baat Krein" voice greeting (2026-12-09, goal_9db23a884ac1):
+  // when a customer taps "Baat Krein" on the Welcome Flow's menu, the
+  // AI answers with a ONE-TIME forced voice-note greeting in a
+  // gender-matched Gemini voice — the tap otherwise gets NO reply
+  // (the flow advances to its `end` node, which sends nothing, and
+  // the AI gate below skips interactive taps). The greeting runs
+  // through `dispatchInboundToAiReply` with a forced greeting, so
+  // every eligibility gate there still applies — this bypasses the
+  // flow-consumed / interactive-tap gates only, not the
+  // dispatcher's own gates.
+  //
+  // Trigger check — ALL of these must hold:
+  //   - the tap's reply_id is exactly "btn3" (the Welcome Flow's
+  //     "Baat Krein" button; "btn3" alone is generic — an inactive
+  //     legacy automation "Button: Order" also uses it — so the id
+  //     is never matched on its own),
+  //   - the flow runner consumed the tap AND completed the run
+  //     (`outcome: "completed"` — the tap advanced send_buttons →
+  //     end; an unmatched tap, a reprompt, or a handoff ends in a
+  //     different outcome and greets nothing), and
+  //   - the completed run belongs to the Welcome Flow
+  //     (`flow_runs.flow_id === WELCOME_FLOW_ID`, read back from the
+  //     run row — `dispatchInboundToFlows` returns the run id but
+  //     not the flow id).
+  // A second tap on the same (already completed) run never greets
+  // again: with no active run the runner returns `no_match`
+  // (consumed false); a Meta redelivery of the same tap is dropped
+  // earlier by the idempotent-insert replay guard, and a
+  // `duplicate_inbound_ignored` outcome is not "completed".
+  if (
+    !spamBlocked &&
+    interactiveReplyId === WELCOME_BAAT_KREIN_REPLY_ID &&
+    flowResult.consumed === true &&
+    flowResult.outcome === 'completed' &&
+    typeof flowResult.flow_run_id === 'string'
+  ) {
+    const { data: welcomeRun } = await supabaseAdmin()
+      .from('flow_runs')
+      .select('flow_id')
+      .eq('id', flowResult.flow_run_id)
+      .maybeSingle()
+    if (welcomeRun?.flow_id === WELCOME_FLOW_ID) {
+      // Gender from the contact's display name (`contacts.name`
+      // primary, WhatsApp username secondary); unknown → null, which
+      // takes the neutral "ji" greeting in the account default voice
+      // — a gender is NEVER guessed.
+      const greeting = welcomeGreetingForDisplayName(
+        contact.name ?? contact.wa_username,
+      )
+      await dispatchInboundToAiReply({
+        accountId,
+        conversationId: conversationId,
+        contactId: contact.id,
+        configOwnerUserId,
+        inboundMessageId: messageId,
+        // Only text + voice cross into the dispatcher — the
+        // inferred gender itself stays here (the dispatcher takes
+        // plain `{ text, voiceName }` data, never a gender label).
+        forcedVoiceGreeting: greeting
+          ? { text: greeting.text, voiceName: greeting.voiceName }
+          : {
+              text: NEUTRAL_WELCOME_GREETING,
+            },
+      })
+    }
+  }
+
+  // Fire any automations that react to this webhook event. All dispatches
+  // run here (not earlier) so the contact, conversation, and inbound
+  // message all exist before any step — including send_message — runs.
+  // Fire-and-forget: a slow or failing automation must not block the
+  // webhook's 200 OK response to Meta.
+  const inboundText = contentText ?? messageTextBody ?? ''
+
+  // An automation parked at a "wait for reply" Send Buttons / Send List
+  // step takes this message as its reply — a tap or typed text — and
+  // continues from the step after the send. Like a Flow consuming the
+  // message, that suppresses the content-level triggers and AI reply
+  // below so the customer doesn't get a second bot answering. Runs
+  // BEFORE the trigger dispatch so the message that parks a run can
+  // never also resume it. Flows still win: only checked if no flow
+  // consumed the message. Never throws.
+  const automationConsumed = flowConsumed
+    ? false
+    : await resumeAwaitingReply({
+        accountId,
+        contactId: contact.id,
+        context: {
+          message_text: inboundText,
+          conversation_id: conversationId,
+          interactive_reply_id: interactiveReplyId ?? undefined,
+        },
+      })
+  const contentConsumed = flowConsumed || automationConsumed
+
+  // Support mode: a contact tagged "Support" is in an AI support chat
+  // (started by tapping Support in the welcome menu). The keyword /
+  // new-message automations would double-reply next to Gemini, and the
+  // Inbound Tag & Route automation would re-assign the thread to a
+  // human mid-chat (which mutes the bot), so the content-level triggers
+  // are skipped for these contacts. Interactive (button/list) triggers
+  // still fire — the customer can tap Services / Prices / Order
+  // mid-chat — and relationship triggers still fire. Fail-open: a
+  // failed lookup behaves exactly like today.
+  const supportMode = await isSupportConversation(
+    supabaseAdmin(),
+    accountId,
+    contact.id,
+  )
+
+  // Per-chat AI toggle: the user pinned AI ON for this conversation
+  // (inbox header switch / Resume AI). Same double-reply hazard as
+  // support mode — the dispatcher lifts the automation stand-down
+  // there, so the content-level triggers are skipped here too, for
+  // the same reason and with the same fail-open behaviour.
+  const aiOverride = await isAiOverrideEnabled(
+    supabaseAdmin(),
+    conversationId,
+  )
+
+  const automationTriggers: (
+    | 'new_contact_created'
+    | 'first_inbound_message'
+    | 'new_message_received'
+    | 'keyword_match'
+    | 'interactive_reply'
+  )[] = []
+  // Content-level triggers are suppressed when a flow or a waiting
+  // automation consumed the message — see the comment blocks above.
+  if (!contentConsumed) {
+    // Also suppressed for support-mode contacts and pinned-on chats
+    // (see above).
+    if (!supportMode && !aiOverride) {
+      automationTriggers.push('new_message_received', 'keyword_match')
+    }
+    // Interactive tap → fire the interactive_reply trigger too (only
+    // meaningful when a button/list reply actually arrived). Enables
+    // automation-only chained menus; when a Flow owns the menu it will
+    // have consumed the reply and this is skipped.
+    if (interactiveReplyId) {
+      automationTriggers.push('interactive_reply')
+    }
+  }
+  // new_contact_created fires only when the webhook just auto-created the
+  // contact row. first_inbound_message fires whenever this is the contact's
+  // first-ever customer-sent message — a superset that also catches
+  // manually-imported contacts sending for the first time. We dispatch both
+  // so users can pick whichever semantic they want; an automation that
+  // listens to only one trigger runs only when that trigger matches.
+  if (contactWasCreated) automationTriggers.unshift('new_contact_created')
+  if (isFirstInboundMessage) automationTriggers.unshift('first_inbound_message')
+  // Awaited — not fire-and-forget. We're inside the route's `after()`
+  // block, which only keeps the function alive for promises it can see, so
+  // a detached dispatch can be frozen part-way through: the log row is
+  // inserted, then the steps never run. That is issue #301's failure mode
+  // recurring one level down, and it's what issue #409 reported as runs
+  // logging zero steps. `runAutomationsForTrigger` owns its own try/catch
+  // and never throws; the `.catch` is belt-and-braces so one trigger
+  // type's failure can't skip the rest of the loop.
+  for (const triggerType of automationTriggers) {
+    await runAutomationsForTrigger({
+      accountId,
+      triggerType,
+      contactId: contact.id,
+      context: {
+        message_text: inboundText,
+        conversation_id: conversationId,
+        // Only set on interactive taps; drives the interactive_reply
+        // trigger's exact-id match.
+        interactive_reply_id: interactiveReplyId ?? undefined,
+      },
+    }).catch((err) => console.error('[automations] dispatch failed:', err))
+  }
+
+  // AI auto-reply. Runs for plain-text inbound — and for voice notes
+  // (audio), which the AI layer transcribes with Gemini and answers in
+  // English — that the deterministic flow runner did NOT consume (flows
+  // win over the LLM), and only when the account has enabled it. Awaited
+  // inside `after()` (same reason as the webhook dispatch below);
+  // `dispatchInboundToAiReply` owns its eligibility gates + try/catch
+  // and never throws.
+  //
+  // One exception: a contact's first-ever message in a pinned-on chat —
+  // manually pinned, or just auto-pinned above — IS answered even
+  // though the Welcome Flow consumed it. The flow already sent the
+  // welcome image + voice note + menu, and the AI reply lands after
+  // them, opening the text conversation (the user ordered the bot to
+  // answer the very first message). Without this the auto-pin would
+  // only start working from the customer's second message.
+  //
+  // Second path — AI interactive taps (goal_79d2a946dcc9): a tap on a
+  // button the AI itself sent. AI-sent buttons carry ids prefixed
+  // `ai_` (src/lib/ai/interactive-reply.ts, e.g. `ai_service_tiktok`,
+  // `ai_order_confirm_yes`); the tap's button title was persisted as
+  // content_text by parseMessageContent, so `dispatchInboundToAiReply`
+  // — which answers the latest inbound message's content_text —
+  // answers it exactly as if the customer had typed the title.
+  // Flows and automations match taps on exact author-configured ids
+  // (matchReplyId in src/lib/flows/engine.ts, the `interactive_reply`
+  // trigger in src/lib/automations/engine.ts), and none author `ai_`
+  // ids, so an unconsumed `ai_` tap belongs to the AI. The tap is
+  // dispatched ONLY when nothing consumed it first (`!contentConsumed`,
+  // which already folds in the flow runner, a parked automation's
+  // resumeAwaitingReply, and the marketing menu via flowConsumed): a
+  // consumed tap never double-fires. The first-inbound auto-pin
+  // exception above does NOT extend to `ai_` taps — a flow-consumed
+  // tap stays consumed even in an auto-pinned chat. Every other
+  // interactive tap keeps today's behaviour: no AI dispatch via this
+  // gate (flows / automations handle it). The Welcome "Baat Krein"
+  // forced-greeting path above is untouched (`btn3` is not `ai_`).
+  const isAiInteractiveTap =
+    typeof interactiveReplyId === 'string' &&
+    interactiveReplyId.startsWith('ai_')
+  // Track whether the dispatcher was actually invoked: the keyword
+  // fallback below must only fire when it was (a flow-consumed
+  // message the dispatcher never saw is a deliberate non-reply, not
+  // a dispatch failure).
+  let aiDispatchInvoked = false
+  if (
+    !spamBlocked &&
+    ((!interactiveReplyId &&
+      (!contentConsumed || (isFirstInboundMessage && aiAutoPinned)) &&
+      (inboundText.trim() || contentType === 'audio')) ||
+      (isAiInteractiveTap && !contentConsumed))
+  ) {
+    aiDispatchInvoked = true
+    await dispatchInboundToAiReply({
+      accountId,
+      conversationId,
+      contactId: contact.id,
+      configOwnerUserId,
+      // Lets the bot show "typing…" (and mark the message read) while
+      // the reply is generated.
+      inboundMessageId: messageId,
+    })
+  }
+
+  // Keyword fallback (dispatch safety net, 2026-12-10) — last resort.
+  // When the dispatcher was invoked but no reply exists afterwards
+  // (it died before the model call, or the model call / send failed
+  // inside its own try/catch), answer with a keyword-matched service
+  // reply instead of staying silent. The fallback itself re-checks
+  // for a bot/owner reply immediately before sending, so it can
+  // never double-send. Skipped entirely when the dispatcher was
+  // never invoked (flow legitimately consumed the message).
+  if (aiDispatchInvoked) {
+    await sendKeywordFallbackIfNoReply(supabaseAdmin(), {
+      accountId,
+      conversationId,
+      contactId: contact.id,
+      userId: configOwnerUserId,
+      inboundMessageId: messageId,
+      inboundText,
+      inboundCreatedAt: receivedAt,
+    })
+  }
+
+}
+
+/**
+ * Idempotent-retry re-processing (dispatch safety net, 2026-12-10).
+ *
+ * A Meta retry of a delivery whose first attempt died after the
+ * message insert but before the AI dispatch used to be dropped as
+ * a no-op — the customer stayed unanswered with no second chance
+ * (failure mode 3 in the Dill Sa Dill Tak investigation). On a
+ * duplicate delivery, re-run the dispatch pipeline once when:
+ *   - the message is recent (< DUPLICATE_RETRY_MAX_AGE_MS), and
+ *   - no bot/owner reply exists after it, and
+ *   - the dispatch-attempt marker is absent or older than the
+ *     route's maxDuration (a fresh marker means the first delivery
+ *     may still be in flight — Meta will retry again if it died).
+ * The marker and auto_reply-usage signals are logged for diagnosis
+ * but do NOT block the retry: a marker with no reply means the
+ * first attempt died mid-dispatch (exactly the case to recover),
+ * and a usage row with no reply means the model ran but the send
+ * failed (the customer still got nothing). The retry re-checks for
+ * a bot reply immediately before dispatching, and writes its own
+ * marker so a further duplicate sees a fresh attempt.
+ * Skips the already-done side effects: message insert, unread
+ * bump, FCM push. Returns true when the pipeline was re-run.
+ */
+async function maybeRetryUndispatchedInbound(args: {
+  accountId: string
+  configOwnerUserId: string
+  contact: ContactRow
+  conversationId: string
+  messageId: string
+  contentText: string | null
+  contentType: string
+  interactiveReplyId: string | null
+  messageTextBody?: string
+}): Promise<boolean> {
+  const db = supabaseAdmin()
+  // 1. Load the existing row — the first delivery's insert won.
+  const { data: existing, error: lookupError } = await db
+    .from('messages')
+    .select('id, created_at')
+    .eq('conversation_id', args.conversationId)
+    .eq('message_id', args.messageId)
+    .maybeSingle()
+  const row = existing as { id: string; created_at: string } | null
+  if (lookupError || !row) {
+    console.info(
+      '[webhook] duplicate inbound: existing row not found, ignoring:',
+      args.messageId,
+    )
+    return false
+  }
+  // 2. Recency bound.
+  const ageMs = Date.now() - new Date(row.created_at).getTime()
+  if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs > DUPLICATE_RETRY_MAX_AGE_MS) {
+    console.info(
+      '[webhook] duplicate inbound too old to re-process, ignoring:',
+      args.messageId,
+    )
+    return false
+  }
+  // 3. Dispatch evidence (diagnostic — see the doc comment above).
+  const [attempt, replied, usageRan] = await Promise.all([
+    findDispatchAttempt(db, { messageId: row.id }),
+    hasBotOrOwnerReplyAfter(db, {
+      conversationId: args.conversationId,
+      after: row.created_at,
+    }),
+    hasAutoReplyUsageAfter(db, {
+      conversationId: args.conversationId,
+      after: row.created_at,
+    }),
+  ])
+  console.info('[webhook] duplicate inbound dispatch evidence:', {
+    meta_message_id: args.messageId,
+    marker: attempt ? attempt.attemptedAt : null,
+    bot_or_owner_replied: replied,
+    auto_reply_usage: usageRan,
+  })
+  if (replied) return false
+  if (attempt) {
+    const attemptAgeMs = Date.now() - new Date(attempt.attemptedAt).getTime()
+    if (Number.isFinite(attemptAgeMs) && attemptAgeMs < DISPATCH_ATTEMPT_FRESH_MS) {
+      console.info(
+        '[webhook] duplicate inbound: first delivery may still be in flight, ignoring:',
+        args.messageId,
+      )
+      return false
+    }
+  }
+  // 4. Re-check for a bot reply immediately before dispatching.
+  if (
+    await hasBotOrOwnerReplyAfter(db, {
+      conversationId: args.conversationId,
+      after: row.created_at,
+    })
+  ) {
+    return false
+  }
+  // 5. Mark this retry as a dispatch attempt too, so a further
+  // duplicate sees a fresh marker and does not pile on.
+  await markDispatchAttempt(db, {
+    accountId: args.accountId,
+    conversationId: args.conversationId,
+    messageId: row.id,
+    metaMessageId: args.messageId,
+  })
+  // 6. Re-run the dispatch pipeline (flow + AI). Spam / orders /
+  // marketing already ran on the first delivery; a spam-blocked
+  // contact is re-checked via is_blocked, and the first-inbound
+  // auto-pin does not re-apply on a retry.
+  await runInboundDispatch({
+    accountId: args.accountId,
+    configOwnerUserId: args.configOwnerUserId,
+    contact: args.contact,
+    conversationId: args.conversationId,
+    messageId: args.messageId,
+    receivedAt: row.created_at,
+    contentText: args.contentText,
+    contentType: args.contentType,
+    interactiveReplyId: args.interactiveReplyId,
+    messageTextBody: args.messageTextBody,
+    isFirstInboundMessage: false,
+    aiAutoPinned: false,
+    contactWasCreated: false,
+    spamBlocked: args.contact.is_blocked === true,
+    menuConsumed: false,
+  })
+  return true
+}
+
 async function processMessage(
   message: WhatsAppMessage,
   contact: WaContactPayload | undefined,
@@ -876,13 +1380,44 @@ async function processMessage(
   // no-op. Returning here is what keeps a retry from double-bumping unread,
   // re-advancing flows, re-firing automations, re-invoking AI handling, and
   // re-dispatching public webhooks (issue #367).
+  //
+  // EXCEPTION (dispatch safety net, 2026-12-10): when the first delivery
+  // died after the insert and never reached the AI dispatch, the customer
+  // is still waiting with no reply and no second chance. A Meta retry is
+  // that second chance — re-run the dispatch pipeline once when the
+  // message is recent, never dispatched, and no one replied. The retry
+  // skips the already-done side effects (unread bump, FCM push, insert).
   if (!insertedRows || insertedRows.length === 0) {
+    const retried = await maybeRetryUndispatchedInbound({
+      accountId,
+      configOwnerUserId,
+      contact: contactRecord,
+      conversationId: conversation.id,
+      messageId: message.id,
+      contentText,
+      contentType,
+      interactiveReplyId,
+      messageTextBody: message.text?.body,
+    })
     console.info(
-      '[webhook] duplicate inbound message ignored (idempotent replay):',
+      retried
+        ? '[webhook] duplicate inbound re-processed (first delivery never dispatched):'
+        : '[webhook] duplicate inbound message ignored (idempotent replay):',
       message.id
     )
     return
   }
+
+  // Dispatch-attempt marker (dispatch safety net, 2026-12-10): written
+  // immediately after the idempotent insert succeeds and BEFORE the
+  // flow / AI dispatch, so a missing marker proves the dispatch never
+  // ran. Best-effort — it never throws and never blocks the dispatch.
+  await markDispatchAttempt(supabaseAdmin(), {
+    accountId,
+    conversationId: conversation.id,
+    messageId: insertedRows[0].id as string,
+    metaMessageId: message.id,
+  })
 
   const isFirstInboundMessage = await claimFirstInboundMessage(
     supabaseAdmin(),
@@ -1128,283 +1663,26 @@ async function processMessage(
     menuConsumed = false
   }
 
-  // ============================================================
-  // Flow runner dispatch.
-  //
-  // If the runner consumes the message (it either advanced an active
-  // run or started a new one), we suppress the `new_message_received`
-  // + `keyword_match` automation triggers for this inbound. Customer
-  // is navigating the bot menu, not sending a fresh trigger word
-  // that should fork into automations.
-  //
-  // The relationship-level triggers (`new_contact_created`,
-  // `first_inbound_message`) still fire even when consumed — those
-  // are about WHO is messaging, not what they said.
-  //
-  // Awaited (not fire-and-forget) because we need the `consumed`
-  // result before deciding whether to dispatch automations. The
-  // runner has its own try/catch and never throws. Accounts with
-  // no active flows take the runner's early-exit "no_match" path
-  // basically for free (one indexed SELECT for the active run).
-  // ============================================================
-  // A contact the spam check just blocked never reaches the runner:
-  // the business can no longer message them, so no flow step should
-  // try. Treated as consumed so automations stand down too. Same for
-  // a message the marketing menu consumed above.
-  const flowResult = spamBlocked || menuConsumed
-    ? { consumed: true }
-    : await dispatchInboundToFlows({
+  // Dispatch pipeline (flow runner → automations → AI auto-reply
+  // → keyword fallback). Extracted to runInboundDispatch so the
+  // idempotent-retry path below re-runs exactly the same pipeline.
+  await runInboundDispatch({
     accountId,
-    userId: configOwnerUserId,
-    contactId: contactRecord.id,
+    configOwnerUserId,
+    contact: contactRecord,
     conversationId: conversation.id,
-    message:
-      interactiveReplyId
-        ? {
-            kind: 'interactive_reply',
-            reply_id: interactiveReplyId,
-            reply_title: contentText ?? '',
-            meta_message_id: message.id,
-          }
-        : {
-            kind: 'text',
-            text: contentText ?? message.text?.body ?? '',
-            meta_message_id: message.id,
-          },
+    messageId: message.id,
+    receivedAt,
+    contentText,
+    contentType,
+    interactiveReplyId,
+    messageTextBody: message.text?.body,
     isFirstInboundMessage,
+    aiAutoPinned,
+    contactWasCreated: contactOutcome.wasCreated,
+    spamBlocked,
+    menuConsumed,
   })
-  const flowConsumed = flowResult.consumed
-
-  // Welcome "Baat Krein" voice greeting (2026-12-09, goal_9db23a884ac1):
-  // when a customer taps "Baat Krein" on the Welcome Flow's menu, the
-  // AI answers with a ONE-TIME forced voice-note greeting in a
-  // gender-matched Gemini voice — the tap otherwise gets NO reply
-  // (the flow advances to its `end` node, which sends nothing, and
-  // the AI gate below skips interactive taps). The greeting runs
-  // through `dispatchInboundToAiReply` with a forced greeting, so
-  // every eligibility gate there still applies — this bypasses the
-  // flow-consumed / interactive-tap gates only, not the
-  // dispatcher's own gates.
-  //
-  // Trigger check — ALL of these must hold:
-  //   - the tap's reply_id is exactly "btn3" (the Welcome Flow's
-  //     "Baat Krein" button; "btn3" alone is generic — an inactive
-  //     legacy automation "Button: Order" also uses it — so the id
-  //     is never matched on its own),
-  //   - the flow runner consumed the tap AND completed the run
-  //     (`outcome: "completed"` — the tap advanced send_buttons →
-  //     end; an unmatched tap, a reprompt, or a handoff ends in a
-  //     different outcome and greets nothing), and
-  //   - the completed run belongs to the Welcome Flow
-  //     (`flow_runs.flow_id === WELCOME_FLOW_ID`, read back from the
-  //     run row — `dispatchInboundToFlows` returns the run id but
-  //     not the flow id).
-  // A second tap on the same (already completed) run never greets
-  // again: with no active run the runner returns `no_match`
-  // (consumed false); a Meta redelivery of the same tap is dropped
-  // earlier by the idempotent-insert replay guard, and a
-  // `duplicate_inbound_ignored` outcome is not "completed".
-  if (
-    !spamBlocked &&
-    interactiveReplyId === WELCOME_BAAT_KREIN_REPLY_ID &&
-    flowResult.consumed === true &&
-    flowResult.outcome === 'completed' &&
-    typeof flowResult.flow_run_id === 'string'
-  ) {
-    const { data: welcomeRun } = await supabaseAdmin()
-      .from('flow_runs')
-      .select('flow_id')
-      .eq('id', flowResult.flow_run_id)
-      .maybeSingle()
-    if (welcomeRun?.flow_id === WELCOME_FLOW_ID) {
-      // Gender from the contact's display name (`contacts.name`
-      // primary, WhatsApp username secondary); unknown → null, which
-      // takes the neutral "ji" greeting in the account default voice
-      // — a gender is NEVER guessed.
-      const greeting = welcomeGreetingForDisplayName(
-        contactRecord.name ?? contactRecord.wa_username,
-      )
-      await dispatchInboundToAiReply({
-        accountId,
-        conversationId: conversation.id,
-        contactId: contactRecord.id,
-        configOwnerUserId,
-        inboundMessageId: message.id,
-        // Only text + voice cross into the dispatcher — the
-        // inferred gender itself stays here (the dispatcher takes
-        // plain `{ text, voiceName }` data, never a gender label).
-        forcedVoiceGreeting: greeting
-          ? { text: greeting.text, voiceName: greeting.voiceName }
-          : {
-              text: NEUTRAL_WELCOME_GREETING,
-            },
-      })
-    }
-  }
-
-  // Fire any automations that react to this webhook event. All dispatches
-  // run here (not earlier) so the contact, conversation, and inbound
-  // message all exist before any step — including send_message — runs.
-  // Fire-and-forget: a slow or failing automation must not block the
-  // webhook's 200 OK response to Meta.
-  const inboundText = contentText ?? message.text?.body ?? ''
-
-  // An automation parked at a "wait for reply" Send Buttons / Send List
-  // step takes this message as its reply — a tap or typed text — and
-  // continues from the step after the send. Like a Flow consuming the
-  // message, that suppresses the content-level triggers and AI reply
-  // below so the customer doesn't get a second bot answering. Runs
-  // BEFORE the trigger dispatch so the message that parks a run can
-  // never also resume it. Flows still win: only checked if no flow
-  // consumed the message. Never throws.
-  const automationConsumed = flowConsumed
-    ? false
-    : await resumeAwaitingReply({
-        accountId,
-        contactId: contactRecord.id,
-        context: {
-          message_text: inboundText,
-          conversation_id: conversation.id,
-          interactive_reply_id: interactiveReplyId ?? undefined,
-        },
-      })
-  const contentConsumed = flowConsumed || automationConsumed
-
-  // Support mode: a contact tagged "Support" is in an AI support chat
-  // (started by tapping Support in the welcome menu). The keyword /
-  // new-message automations would double-reply next to Gemini, and the
-  // Inbound Tag & Route automation would re-assign the thread to a
-  // human mid-chat (which mutes the bot), so the content-level triggers
-  // are skipped for these contacts. Interactive (button/list) triggers
-  // still fire — the customer can tap Services / Prices / Order
-  // mid-chat — and relationship triggers still fire. Fail-open: a
-  // failed lookup behaves exactly like today.
-  const supportMode = await isSupportConversation(
-    supabaseAdmin(),
-    accountId,
-    contactRecord.id,
-  )
-
-  // Per-chat AI toggle: the user pinned AI ON for this conversation
-  // (inbox header switch / Resume AI). Same double-reply hazard as
-  // support mode — the dispatcher lifts the automation stand-down
-  // there, so the content-level triggers are skipped here too, for
-  // the same reason and with the same fail-open behaviour.
-  const aiOverride = await isAiOverrideEnabled(
-    supabaseAdmin(),
-    conversation.id,
-  )
-
-  const automationTriggers: (
-    | 'new_contact_created'
-    | 'first_inbound_message'
-    | 'new_message_received'
-    | 'keyword_match'
-    | 'interactive_reply'
-  )[] = []
-  // Content-level triggers are suppressed when a flow or a waiting
-  // automation consumed the message — see the comment blocks above.
-  if (!contentConsumed) {
-    // Also suppressed for support-mode contacts and pinned-on chats
-    // (see above).
-    if (!supportMode && !aiOverride) {
-      automationTriggers.push('new_message_received', 'keyword_match')
-    }
-    // Interactive tap → fire the interactive_reply trigger too (only
-    // meaningful when a button/list reply actually arrived). Enables
-    // automation-only chained menus; when a Flow owns the menu it will
-    // have consumed the reply and this is skipped.
-    if (interactiveReplyId) {
-      automationTriggers.push('interactive_reply')
-    }
-  }
-  // new_contact_created fires only when the webhook just auto-created the
-  // contact row. first_inbound_message fires whenever this is the contact's
-  // first-ever customer-sent message — a superset that also catches
-  // manually-imported contacts sending for the first time. We dispatch both
-  // so users can pick whichever semantic they want; an automation that
-  // listens to only one trigger runs only when that trigger matches.
-  if (contactOutcome.wasCreated) automationTriggers.unshift('new_contact_created')
-  if (isFirstInboundMessage) automationTriggers.unshift('first_inbound_message')
-  // Awaited — not fire-and-forget. We're inside the route's `after()`
-  // block, which only keeps the function alive for promises it can see, so
-  // a detached dispatch can be frozen part-way through: the log row is
-  // inserted, then the steps never run. That is issue #301's failure mode
-  // recurring one level down, and it's what issue #409 reported as runs
-  // logging zero steps. `runAutomationsForTrigger` owns its own try/catch
-  // and never throws; the `.catch` is belt-and-braces so one trigger
-  // type's failure can't skip the rest of the loop.
-  for (const triggerType of automationTriggers) {
-    await runAutomationsForTrigger({
-      accountId,
-      triggerType,
-      contactId: contactRecord.id,
-      context: {
-        message_text: inboundText,
-        conversation_id: conversation.id,
-        // Only set on interactive taps; drives the interactive_reply
-        // trigger's exact-id match.
-        interactive_reply_id: interactiveReplyId ?? undefined,
-      },
-    }).catch((err) => console.error('[automations] dispatch failed:', err))
-  }
-
-  // AI auto-reply. Runs for plain-text inbound — and for voice notes
-  // (audio), which the AI layer transcribes with Gemini and answers in
-  // English — that the deterministic flow runner did NOT consume (flows
-  // win over the LLM), and only when the account has enabled it. Awaited
-  // inside `after()` (same reason as the webhook dispatch below);
-  // `dispatchInboundToAiReply` owns its eligibility gates + try/catch
-  // and never throws.
-  //
-  // One exception: a contact's first-ever message in a pinned-on chat —
-  // manually pinned, or just auto-pinned above — IS answered even
-  // though the Welcome Flow consumed it. The flow already sent the
-  // welcome image + voice note + menu, and the AI reply lands after
-  // them, opening the text conversation (the user ordered the bot to
-  // answer the very first message). Without this the auto-pin would
-  // only start working from the customer's second message.
-  //
-  // Second path — AI interactive taps (goal_79d2a946dcc9): a tap on a
-  // button the AI itself sent. AI-sent buttons carry ids prefixed
-  // `ai_` (src/lib/ai/interactive-reply.ts, e.g. `ai_service_tiktok`,
-  // `ai_order_confirm_yes`); the tap's button title was persisted as
-  // content_text by parseMessageContent, so `dispatchInboundToAiReply`
-  // — which answers the latest inbound message's content_text —
-  // answers it exactly as if the customer had typed the title.
-  // Flows and automations match taps on exact author-configured ids
-  // (matchReplyId in src/lib/flows/engine.ts, the `interactive_reply`
-  // trigger in src/lib/automations/engine.ts), and none author `ai_`
-  // ids, so an unconsumed `ai_` tap belongs to the AI. The tap is
-  // dispatched ONLY when nothing consumed it first (`!contentConsumed`,
-  // which already folds in the flow runner, a parked automation's
-  // resumeAwaitingReply, and the marketing menu via flowConsumed): a
-  // consumed tap never double-fires. The first-inbound auto-pin
-  // exception above does NOT extend to `ai_` taps — a flow-consumed
-  // tap stays consumed even in an auto-pinned chat. Every other
-  // interactive tap keeps today's behaviour: no AI dispatch via this
-  // gate (flows / automations handle it). The Welcome "Baat Krein"
-  // forced-greeting path above is untouched (`btn3` is not `ai_`).
-  const isAiInteractiveTap =
-    typeof interactiveReplyId === 'string' &&
-    interactiveReplyId.startsWith('ai_')
-  if (
-    !spamBlocked &&
-    ((!interactiveReplyId &&
-      (!contentConsumed || (isFirstInboundMessage && aiAutoPinned)) &&
-      (inboundText.trim() || contentType === 'audio')) ||
-      (isAiInteractiveTap && !contentConsumed))
-  ) {
-    await dispatchInboundToAiReply({
-      accountId,
-      conversationId: conversation.id,
-      contactId: contactRecord.id,
-      configOwnerUserId,
-      // Lets the bot show "typing…" (and mark the message read) while
-      // the reply is generated.
-      inboundMessageId: message.id,
-    })
-  }
 
   // ============================================================
   // Voice ordering (Phase 4, feature 14) — a customer sends a

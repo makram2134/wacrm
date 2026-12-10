@@ -16,16 +16,14 @@ const MIN = 60 * 1000
 const HOUR = 60 * MIN
 
 describe('sequence timing', () => {
-  it('silent: 10 min, then +5 min, then +30 min, then 30-min / 1-hour gaps', () => {
+  it('silent: 10 min, then +10 min, then +40 min — 3 steps total (10m / 20m / 60m)', () => {
     expect(firstStepDelayMs('silent_after_details')).toBe(10 * MIN)
-    expect(nextStepDelayMs('silent_after_details', 1)).toBe(5 * MIN)
-    expect(nextStepDelayMs('silent_after_details', 2)).toBe(30 * MIN)
-    expect(nextStepDelayMs('silent_after_details', 3)).toBe(30 * MIN)
-    expect(nextStepDelayMs('silent_after_details', 4)).toBe(HOUR)
-    expect(nextStepDelayMs('silent_after_details', 11)).toBe(HOUR)
-    // Step fire times from the trigger: 10m, 15m, 45m, 1h15m, 2h15m.
+    expect(nextStepDelayMs('silent_after_details', 1)).toBe(10 * MIN)
+    expect(nextStepDelayMs('silent_after_details', 2)).toBe(40 * MIN)
+    expect(maxSteps('silent_after_details')).toBe(3)
+    // Step fire times from the trigger: 10m, 20m, 60m.
     const times = stepFireTimesMs('silent_after_details')
-    expect(times.slice(0, 5)).toEqual([10 * MIN, 15 * MIN, 45 * MIN, 75 * MIN, 135 * MIN])
+    expect(times).toEqual([10 * MIN, 20 * MIN, 60 * MIN])
     expect(times).toHaveLength(maxSteps('silent_after_details'))
   })
 
@@ -37,8 +35,9 @@ describe('sequence timing', () => {
   })
 
   it('hasNextStep stops at the cap', () => {
-    expect(hasNextStep('silent_after_details', 11)).toBe(true)
-    expect(hasNextStep('silent_after_details', 12)).toBe(false)
+    expect(hasNextStep('silent_after_details', 1)).toBe(true)
+    expect(hasNextStep('silent_after_details', 2)).toBe(true)
+    expect(hasNextStep('silent_after_details', 3)).toBe(false)
     expect(hasNextStep('busy_payment_pending', 1)).toBe(true)
     expect(hasNextStep('busy_payment_pending', 2)).toBe(false)
   })
@@ -70,11 +69,36 @@ describe('buildSequenceText', () => {
   it('later silent steps vary and stay gentle, never forcing', () => {
     const step2 = buildSequenceText('silent_after_details', 2, 'TikTok 1000 Likes')
     const step3 = buildSequenceText('silent_after_details', 3, 'TikTok 1000 Likes')
-    const step5 = buildSequenceText('silent_after_details', 5, 'TikTok 1000 Likes')
-    expect(new Set([step2, step3, step5]).size).toBe(3)
+    expect(new Set([step2, step3]).size).toBe(2)
     expect(step3).toContain('Koi pressure nahi')
-    for (const t of [step2, step3, step5]) {
+    for (const t of [step2, step3]) {
       expect(t).not.toMatch(/Rs\s*\d/)
+    }
+  })
+
+  /**
+   * MEMORY REGRESSION: follow-up texts must never re-ask "aapko kya
+   * chahiye" — the customer already said what they want. Every
+   * sequence text names the service they asked about (or the
+   * generic "service ki" fallback) and only asks whether to proceed
+   * with it. A generic re-ask ("kya chahiye", "kis service ki
+   * zaroorat", "what do you want/need") must fail this test.
+   */
+  it('no sequence text ever re-asks what the customer wants', () => {
+    const genericReAsk =
+      /(aapko|apko)\s+kya\s+chahiye|kya\s+chahiye\s+aapko|kis\s+service\s+(ki\s+)?(zaroorat|chahiye)|konsi\s+service\s+chahiye|what\s+do\s+you\s+(want|need)|what\s+would\s+you\s+like/i
+    const service = 'TikTok 1000 Likes'
+    for (const kind of ['silent_after_details', 'busy_payment_pending'] as const) {
+      for (let step = 1; step <= maxSteps(kind); step++) {
+        for (const name of [service, null]) {
+          const text = buildSequenceText(kind, step, name)
+          expect(text, `${kind} step ${step} (service=${name})`).not.toMatch(genericReAsk)
+        }
+      }
+    }
+    // And the silent texts actually name the service they asked about.
+    for (let step = 1; step <= maxSteps('silent_after_details'); step++) {
+      expect(buildSequenceText('silent_after_details', step, service)).toContain(service)
     }
   })
 

@@ -111,6 +111,19 @@ describe('message builders', () => {
     expect(text).toContain('Rs 50')
     expect(text).not.toContain('You asked about the price')
   })
+  it('neither sales text ever re-asks what the customer wants', () => {
+    // MEMORY GUARD (2026-12-10): both sales texts name the order /
+    // delivered service the customer already has; neither may ask
+    // "kya chahiye" / "what do you want" for it again.
+    const genericReAsk =
+      /(aapko|apko)\s+kya\s+chahiye|kya\s+chahiye\s+aapko|kis\s+service\s+(ki\s+)?(zaroorat|chahiye)|konsi\s+service\s+chahiye|what\s+do\s+you\s+(want|need)|what\s+would\s+you\s+like/i
+    expect(buildAbandonedText('TikTok 1000 Likes', 150)).not.toMatch(
+      genericReAsk,
+    )
+    expect(
+      buildUpsellText('TikTok 1000 Likes', 'TikTok 1000 Views', 50),
+    ).not.toMatch(genericReAsk)
+  })
 })
 
 describe('pickUpsellSuggestion', () => {

@@ -1,6 +1,11 @@
 import { timingSafeEqual } from 'node:crypto'
 import { NextResponse } from 'next/server'
+import {
+  createSupabaseDispatchWatchdogDb,
+  runDispatchWatchdog,
+} from '@/lib/ai/dispatch-watchdog'
 import { engineSendText } from '@/lib/flows/meta-send'
+import { supabaseAdmin } from '@/lib/flows/admin-client'
 import { createFollowUpsDb } from '@/lib/follow-ups/supabase-adapter'
 import { runFollowUps } from '@/lib/follow-ups/runner'
 import { scheduleSalesFollowUps } from '@/lib/sales/recovery'
@@ -65,11 +70,26 @@ export async function GET(request: Request) {
     } catch (err) {
       console.error('[follow-ups run-due] sales scheduling failed (continuing):', err)
     }
+    // Dispatch watchdog (AI-no-reply safety net, 2026-12-10): finds
+    // recent customer messages in AI-ON chats whose dispatch never
+    // reached the model and re-dispatches them. Runs last, in its
+    // own try/catch — a watchdog failure must never fail the tick,
+    // and the follow-up summary above already ran.
+    let watchdog = { checked: 0, redispatched: 0, fallbackSent: 0, skipped: 0 }
+    try {
+      watchdog = await runDispatchWatchdog(
+        createSupabaseDispatchWatchdogDb(supabaseAdmin()),
+        { fallbackDb: supabaseAdmin() },
+      )
+    } catch (err) {
+      console.error('[follow-ups run-due] dispatch watchdog failed (continuing):', err)
+    }
     return NextResponse.json({
       ...summary,
       salesScheduled: sales.abandonedScheduled + sales.upsellScheduled,
       abandonedScheduled: sales.abandonedScheduled,
       upsellScheduled: sales.upsellScheduled,
+      watchdog,
     })
   } catch (err) {
     console.error('[follow-ups run-due] error:', err)

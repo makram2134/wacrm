@@ -550,4 +550,131 @@ describe('runDueRecurringBroadcasts', () => {
       skipped: [],
     });
   });
+
+  it('materialises a due row whose template is synced as bare "en" (not "en_US")', async () => {
+    const tables: Record<string, Row[]> = {
+      recurring_broadcasts: [
+        {
+          id: 'r-en-lang',
+          account_id: 'a1',
+          name: 'Friday Offer (en)',
+          segment_id: null,
+          audience_filter: { type: 'all' },
+          template_name: 'friday_offer',
+          template_language: 'en_US',
+          template_variables: null,
+          weekday: 5,
+          time_of_day: '18:00',
+          timezone: 'Asia/Karachi',
+          next_run_at: '2020-01-01T00:00:00.000Z',
+          last_run_at: null,
+          is_active: true,
+        },
+      ],
+      message_templates: [
+        {
+          id: 't-en',
+          user_id: 'u1',
+          account_id: 'a1',
+          name: 'friday_offer',
+          // Synced from Meta as bare 'en'; the runner must still see
+          // it as the APPROVED row for an 'en_US' schedule (#483).
+          language: 'en',
+          body_text: 'Friday deal!',
+          status: 'APPROVED',
+        },
+      ],
+      accounts: [{ id: 'a1', owner_user_id: 'u-owner' }],
+      broadcasts: [],
+    };
+    const { db } = createFakeDb(tables);
+    const summary = await runDueRecurringBroadcasts(db);
+    expect(summary).toEqual({ processed: 1, created: 1, skipped: [] });
+    expect(tables.broadcasts).toHaveLength(1);
+    expect((tables.broadcasts[0] as Row).template_name).toBe('friday_offer');
+  });
+});
+
+describe('prepared weekly promo schedule', () => {
+  // The schedule documented in the goal evidence file
+  // (sections-ai-recurring-weekly-promo.md): every Friday 18:00 PKT,
+  // ah_vision_canva_pro, all contacts, inactive until the user
+  // confirms. These tests lock the payload the parent will insert.
+  const PREPARED = {
+    name: 'Weekly Canva Pro Promo',
+    template_name: 'ah_vision_canva_pro',
+    template_language: 'en_US',
+    weekday: 5,
+    time_of_day: '18:00',
+    timezone: 'Asia/Karachi',
+    audience_filter: { type: 'all' },
+    is_active: false,
+  };
+
+  it('validates as an inactive schedule with the chosen template', () => {
+    const result = validateRecurringBroadcast(PREPARED);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.template_name).toBe('ah_vision_canva_pro');
+      expect(result.value.template_language).toBe('en_US');
+      expect(result.value.weekday).toBe(5);
+      expect(result.value.time_of_day).toBe('18:00');
+      expect(result.value.timezone).toBe('Asia/Karachi');
+      expect(result.value.audience_filter).toEqual({ type: 'all' });
+      expect(result.value.is_active).toBe(false);
+    }
+  });
+
+  it('first runs Friday 2026-12-11 18:00 PKT', () => {
+    // Thu 2026-12-10 09:03 PKT == 04:03:57 UTC; the next Friday
+    // 18:00 PKT is 2026-12-11T13:00:00Z.
+    expect(
+      computeNextRun(
+        5,
+        '18:00',
+        'Asia/Karachi',
+        new Date('2026-12-10T04:03:57.000Z')
+      )
+    ).toEqual(new Date('2026-12-11T13:00:00.000Z'));
+  });
+
+  it('materialises into a scheduled broadcast once activated', async () => {
+    const tables: Record<string, Row[]> = {
+      recurring_broadcasts: [
+        {
+          id: 'r-prepared',
+          account_id: 'a1',
+          ...PREPARED,
+          // The prepared payload is inactive; activation flips this.
+          is_active: true,
+          segment_id: null,
+          template_variables: null,
+          next_run_at: '2020-01-01T00:00:00.000Z',
+          last_run_at: null,
+        },
+      ],
+      message_templates: [
+        {
+          id: 't-canva',
+          user_id: 'u1',
+          account_id: 'a1',
+          name: 'ah_vision_canva_pro',
+          language: 'en_US',
+          body_text:
+            'Assalam-o-Alaikum! Canva Pro ab AH Vision Store par available hai.',
+          status: 'APPROVED',
+        },
+      ],
+      accounts: [{ id: 'a1', owner_user_id: 'u-owner' }],
+      broadcasts: [],
+    };
+    const { db } = createFakeDb(tables);
+    const summary = await runDueRecurringBroadcasts(db);
+    expect(summary).toEqual({ processed: 1, created: 1, skipped: [] });
+    const created = tables.broadcasts[0] as Row;
+    expect(created.status).toBe('scheduled');
+    expect(created.template_name).toBe('ah_vision_canva_pro');
+    expect(created.audience_filter).toEqual({ type: 'all' });
+    expect(String(created.name)).toMatch(/^Weekly Canva Pro Promo — /);
+  });
 });

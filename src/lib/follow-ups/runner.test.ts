@@ -566,7 +566,7 @@ describe('processDueFollowUps — stop-on-reply and chaining', () => {
     expect(out.skippedReasons.customer_replied).toBeUndefined()
   })
 
-  it('chains the next step after a sent sequence step (5 min later for silent)', async () => {
+  it('chains the next step after a sent sequence step (10 min later for silent step 1 -> 2)', async () => {
     const db = seqDueDb()
     const out = await processDueFollowUps(db, sender, NOW)
     expect(out.sent).toBe(1)
@@ -575,8 +575,32 @@ describe('processDueFollowUps — stop-on-reply and chaining', () => {
         conversation_id: 'conv-1',
         kind: 'silent_after_details',
         step: 2,
-        scheduled_for: iso(NOW + 5 * 60 * 1000),
+        scheduled_for: iso(NOW + 10 * 60 * 1000),
         message_text: expect.stringContaining('confirm karna tha'),
+      }),
+    )
+  })
+
+  it('chains step 3 forty minutes after a sent silent step 2 (fires 60 min from trigger)', async () => {
+    const db = seqDueDb({
+      listDueFollowUps: vi.fn().mockResolvedValue([
+        followUp({
+          kind: 'silent_after_details',
+          step: 2,
+          message_text: 'Sir, bas ye confirm karna tha.',
+          created_at: iso(NOW - 2 * 60 * 60 * 1000),
+        }),
+      ]),
+    })
+    const out = await processDueFollowUps(db, sender, NOW)
+    expect(out.sent).toBe(1)
+    expect(db.insertFollowUp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversation_id: 'conv-1',
+        kind: 'silent_after_details',
+        step: 3,
+        scheduled_for: iso(NOW + 40 * 60 * 1000),
+        message_text: expect.stringContaining('Koi pressure nahi'),
       }),
     )
   })
@@ -608,7 +632,7 @@ describe('processDueFollowUps — stop-on-reply and chaining', () => {
       listDueFollowUps: vi.fn().mockResolvedValue([
         followUp({
           kind: 'silent_after_details',
-          step: 12,
+          step: 3,
           message_text: 'Sir, order abhi bhi open hai.',
           created_at: iso(NOW - 2 * 60 * 60 * 1000),
         }),

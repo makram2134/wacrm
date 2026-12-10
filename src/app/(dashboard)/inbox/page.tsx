@@ -741,6 +741,7 @@ function InboxPageInner() {
           <div className="hidden lg:block">
             <ContactSidebar
               contact={activeContact}
+              conversation={activeConversation}
               onContactChanged={handleManualRefresh}
             />
           </div>

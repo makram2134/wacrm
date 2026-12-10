@@ -8,9 +8,21 @@ import {
   normalizeConversations,
 } from "@/lib/inbox/conversations";
 import { applyInboxFilter, type InboxFilter } from "@/lib/inbox/inbox-filters";
+import {
+  CHAT_LABEL_BADGE_CLASS,
+  CHAT_LABEL_TEXT,
+  type ChatLabel,
+} from "@/lib/inbox/chat-labels";
+import {
+  applyInboxSection,
+  countInboxSections,
+  INBOX_SECTIONS,
+  INBOX_SECTION_TEXT,
+  type InboxSection,
+} from "@/lib/inbox/inbox-sections";
 import { cn } from "@/lib/utils";
 import type { Conversation, ConversationStatus, Tag } from "@/types";
-import { Search, ChevronDown, X, MoreVertical, Ban, Trash2, Clock, Crown } from "lucide-react";
+import { Search, ChevronDown, X, MoreVertical, Ban, Trash2, Clock, Crown, Bot } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { toast } from "sonner";
 import { isVipContact, sortVipFirst } from "@/lib/experience/badges";
@@ -60,6 +72,37 @@ const STATUS_COLORS: Record<ConversationStatus, string> = {
   pending: "bg-amber-500",
   closed: "bg-[#8696A0]",
 };
+
+/**
+ * Chat-label badge classes. VERIFIED is deliberately the biggest
+ * and loudest: white on solid green, larger text — a completed
+ * deal is the fact the owner scans the list for.
+ */
+const CHAT_LABEL_CLASSES: Record<ChatLabel, string> = CHAT_LABEL_BADGE_CLASS;
+
+/** Per-browser memory of which sections the owner put under AI
+ * management (localStorage — a UI preference, not server state;
+ * the manage call itself always runs on click). */
+const MANAGED_SECTIONS_STORAGE_KEY = "wacrm-managed-sections-v1";
+
+function loadManagedSections(): Set<InboxSection> {
+  try {
+    if (typeof window === "undefined") return new Set();
+    const raw = window.localStorage.getItem(MANAGED_SECTIONS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(
+      parsed.filter(
+        (v): v is InboxSection =>
+          typeof v === "string" &&
+          (INBOX_SECTIONS as readonly string[]).includes(v),
+      ),
+    );
+  } catch {
+    return new Set();
+  }
+}
 
 
 export function ConversationList({
@@ -121,6 +164,157 @@ export function ConversationList({
     return () => window.clearInterval(id);
   }, []);
   const [loading, setLoading] = useState(true);
+
+  // --- Inbox sections + chat labels + Managed by AI (2026-12-10).
+  // `section` is a computed filter over live data (see
+  // src/lib/inbox/inbox-sections); `labelById` is the live label
+  // per conversation, fetched from the batch endpoint below.
+  const [section, setSection] = useState<InboxSection | "all">("all");
+  const [labelById, setLabelById] = useState<Map<string, ChatLabel | null>>(
+    new Map(),
+  );
+  const [managedSections, setManagedSections] =
+    useState<Set<InboxSection>>(loadManagedSections);
+  const [managing, setManaging] = useState<InboxSection | "all" | null>(null);
+  const [manageNote, setManageNote] = useState<string | null>(null);
+  // Bumped after a manage run so the list refetches (labels move
+  // the moment a chat is answered).
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        MANAGED_SECTIONS_STORAGE_KEY,
+        JSON.stringify(Array.from(managedSections)),
+      );
+    } catch {
+      // Private browsing / sandboxed context — managed state just
+      // does not persist; the manage calls still work.
+    }
+  }, [managedSections]);
+
+  // Chat labels, batched (max 50 ids per call, like the buying-
+  // intent lookup). Refetches when the id set changes or after a
+  // manage run. Fail-silent: rows render without a badge.
+  const labelKey = useMemo(
+    () => conversations.map((c) => c.id).join(","),
+    [conversations],
+  );
+  useEffect(() => {
+    if (!labelKey) return;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      (async () => {
+        try {
+          const ids = labelKey.split(",").filter(Boolean);
+          const next = new Map<string, ChatLabel | null>();
+          for (let i = 0; i < ids.length; i += 50) {
+            const chunk = ids.slice(i, i + 50);
+            const res = await fetch(
+              `/api/inbox/chat-labels?ids=${encodeURIComponent(chunk.join(","))}`,
+              { cache: "no-store" },
+            );
+            if (!res.ok || cancelled) return;
+            const data = (await res.json().catch(() => ({}))) as {
+              labels?: Record<string, ChatLabel | null>;
+            };
+            for (const [id, label] of Object.entries(data.labels ?? {})) {
+              next.set(id, label);
+            }
+          }
+          if (!cancelled) setLabelById(next);
+        } catch {
+          // Fail silently — rows render without the badge.
+        }
+      })();
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [labelKey, refreshTick]);
+
+  // Live section counts over the loaded list (a chat can sit in
+  // several sections, so the counts overlap by design).
+  const sectionCounts = useMemo(
+    () => countInboxSections(conversations, now, labelById),
+    [conversations, now, labelById],
+  );
+
+  // Run Managed-by-AI for one section (or "all"). The POST does the
+  // work server-side through the existing dispatcher; the summary
+  // comes back per chat (replied / skipped + reason).
+  const runManage = useCallback(
+    async (target: InboxSection | "all") => {
+      if (managing) return;
+      setManaging(target);
+      setManageNote(null);
+      try {
+        const res = await fetch("/api/ai/sections/manage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ section: target }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          replied?: number;
+          skipped?: number;
+          processed?: number;
+          total?: number;
+          truncated?: boolean;
+        };
+        if (!res.ok) {
+          throw new Error(data?.error || `HTTP ${res.status}`);
+        }
+        const note =
+          `AI managed ${target === "all" ? "all sections" : target}: ` +
+          `${data.replied ?? 0} replied, ${data.skipped ?? 0} skipped ` +
+          `of ${data.processed ?? 0} processed` +
+          ((data.total ?? 0) > (data.processed ?? 0)
+            ? ` (${(data.total ?? 0) - (data.processed ?? 0)} more in section — run again)`
+            : "");
+        setManageNote(note);
+        toast.success(note);
+        setRefreshTick((v) => v + 1);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : t("actionFailed");
+        setManageNote(`AI manage failed: ${reason}`);
+        toast.error(t("actionFailed"));
+      } finally {
+        setManaging(null);
+      }
+    },
+    [managing, t],
+  );
+
+  // A section's "Managed by AI" chip: turning it ON marks the
+  // section managed AND runs the AI over it now; turning it OFF
+  // just unmarks it (it never touches a chat).
+  const toggleSectionManaged = useCallback(
+    (s: InboxSection) => {
+      setManagedSections((prev) => {
+        const next = new Set(prev);
+        if (next.has(s)) next.delete(s);
+        else next.add(s);
+        return next;
+      });
+      if (!managedSections.has(s)) void runManage(s);
+    },
+    [managedSections, runManage],
+  );
+
+  // Master control: ON manages every section (and runs the AI over
+  // all of them now); OFF clears every section.
+  const toggleMasterManaged = useCallback(() => {
+    const allManaged = INBOX_SECTIONS.every((s) => managedSections.has(s));
+    if (allManaged) {
+      setManagedSections(new Set());
+      return;
+    }
+    setManagedSections(new Set(INBOX_SECTIONS));
+    void runManage("all");
+  }, [managedSections, runManage]);
+
   // Contact-based filters (issue #272). Tags use OR logic (a conversation
   // matches if its contact carries any selected tag), consistent with
   // Broadcast audience filtering. Company is an exact match on the field.
@@ -208,7 +402,9 @@ export function ConversationList({
     // `resyncToken` is included so the parent can force a refetch when
     // the realtime channel reconnects or the tab regains focus — catches
     // up on any events sent while the WS was disconnected or throttled.
-  }, [resyncToken]);
+    // `refreshTick` refetches after a Managed-by-AI run, so labels
+    // move the moment a chat is answered.
+  }, [resyncToken, refreshTick]);
   // Tag definitions for the filter picker — loaded once so labels/colours
   // stay stable regardless of which conversations happen to be loaded.
   useEffect(() => {
@@ -278,6 +474,13 @@ export function ConversationList({
   const filtered = useMemo(() => {
     let result = applyInboxFilter(conversations, filter, now, user?.id);
 
+    // Inbox section (computed from live data — see
+    // src/lib/inbox/inbox-sections). Applied after the existing
+    // filter/search so those keep behaving exactly as before.
+    if (section !== "all") {
+      result = applyInboxSection(result, section, now, labelById);
+    }
+
     // Contact-based filters (tags via OR logic, exact company match).
     if (selectedTagIds.length > 0 || selectedCompany !== null) {
       result = result.filter((c) =>
@@ -299,7 +502,7 @@ export function ConversationList({
     }
 
     return result;
-  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, user?.id]);
+  }, [conversations, filter, now, search, selectedTagIds, selectedCompany, user?.id, section, labelById]);
 
   // Snooze split — applied AFTER the existing filter/search, so those
   // keep behaving exactly as before. A snoozed chat is one whose
@@ -426,6 +629,82 @@ export function ConversationList({
             label={t("filterUnread")}
             count={conversations.filter((c) => c.unread_count > 0).length}
           />
+        </div>
+
+        {/* Inbox sections (computed from live data — the AI sorts
+            customers into them automatically, nothing is assigned by
+            hand) + Managed by AI per section and master. Each
+            section button filters the list; its AI chip turns AI
+            management for that section on (and runs it now) or off.
+            The master chip does the same for ALL sections. */}
+        <div className="flex items-center gap-1.5 overflow-x-auto px-1 pb-1 pt-1">
+          <SectionButton
+            active={section === "all"}
+            onClick={() => setSection("all")}
+            label={t("filterAll")}
+            count={conversations.length}
+          />
+          {INBOX_SECTIONS.map((s) => (
+            <span key={s} className="flex shrink-0 items-center">
+              <SectionButton
+                active={section === s}
+                onClick={() => setSection(s)}
+                label={INBOX_SECTION_TEXT[s]}
+                count={sectionCounts[s]}
+              />
+              <button
+                type="button"
+                onClick={() => toggleSectionManaged(s)}
+                disabled={managing !== null}
+                aria-pressed={managedSections.has(s)}
+                title={
+                  managedSections.has(s)
+                    ? `AI manages ${INBOX_SECTION_TEXT[s]} — click to turn off`
+                    : `Managed by AI: let the AI reply to ${INBOX_SECTION_TEXT[s]} chats`
+                }
+                className={cn(
+                  "ml-0.5 inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-semibold transition-colors",
+                  managedSections.has(s)
+                    ? "bg-[#00A884] text-white"
+                    : "bg-[#F0F2F5] text-[#667781] hover:text-[#008069]",
+                  managing !== null && "opacity-50",
+                )}
+              >
+                <Bot className="h-3 w-3" />
+                AI
+                {managing === s && (
+                  <span className="h-2.5 w-2.5 animate-spin rounded-full border border-white border-t-transparent" />
+                )}
+              </button>
+            </span>
+          ))}
+        </div>
+        <div className="flex items-center justify-between gap-2 px-1">
+          <button
+            type="button"
+            onClick={toggleMasterManaged}
+            disabled={managing !== null}
+            aria-pressed={INBOX_SECTIONS.every((s) => managedSections.has(s))}
+            title="Managed by AI: let the AI manage ALL sections"
+            className={cn(
+              "inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold transition-colors",
+              INBOX_SECTIONS.every((s) => managedSections.has(s))
+                ? "bg-[#00A884] text-white"
+                : "bg-[#F0F2F5] text-[#111B21] hover:bg-[#E9EDEF]",
+              managing !== null && "opacity-50",
+            )}
+          >
+            <Bot className="h-3.5 w-3.5" />
+            Managed by AI — All sections
+            {managing === "all" && (
+              <span className="h-3 w-3 animate-spin rounded-full border-2 border-white border-t-transparent" />
+            )}
+          </button>
+          {manageNote && (
+            <span className="truncate text-[11px] text-[#667781]" title={manageNote}>
+              {manageNote}
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1">
@@ -618,6 +897,7 @@ export function ConversationList({
                   aiAccountStatus={aiAccountStatus}
                   memberNameById={memberNameById}
                   buyingIntentService={buyingIntent.get(conv.id) ?? null}
+                  chatLabel={labelById.get(conv.id) ?? null}
                   t={t}
                   st={st}
                 />
@@ -657,6 +937,7 @@ export function ConversationList({
                       aiAccountStatus={aiAccountStatus}
                       memberNameById={memberNameById}
                       buyingIntentService={buyingIntent.get(conv.id) ?? null}
+                  chatLabel={labelById.get(conv.id) ?? null}
                       t={t}
                       st={st}
                     />
@@ -667,6 +948,43 @@ export function ConversationList({
         )}
       </ScrollArea>
     </div>
+  );
+}
+
+/** Inbox-section pill button (compact, with a live count). */
+function SectionButton({
+  active,
+  onClick,
+  label,
+  count,
+}: {
+  active: boolean;
+  onClick: () => void;
+  label: string;
+  count: number;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={active}
+      className={cn(
+        "flex shrink-0 items-center gap-1 rounded-full px-2 py-1 text-xs font-medium transition-colors",
+        active
+          ? "bg-[#00A884] text-white"
+          : "bg-[#F0F2F5] text-[#111B21] hover:bg-[#E9EDEF]",
+      )}
+    >
+      {label}
+      <span
+        className={cn(
+          "rounded-full px-1 py-px text-[10px] font-semibold tabular-nums",
+          active ? "bg-white/25 text-white" : "bg-white text-[#667781]",
+        )}
+      >
+        {count}
+      </span>
+    </button>
   );
 }
 
@@ -728,6 +1046,9 @@ interface ConversationItemProps {
   memberNameById: Map<string, string>;
   /** Matched service name when the AI flagged buying intent, else null. */
   buyingIntentService?: string | null;
+  /** Live chat label (VERIFIED / PROCESSING / PENDING / NEW CUSTOMER)
+   * for the badge on the row — null when the chat has none. */
+  chatLabel?: ChatLabel | null;
   t: ReturnType<typeof useTranslations>;
   /** Snooze strings (Inbox.snooze namespace), passed from the parent. */
   st: ReturnType<typeof useTranslations>;
@@ -742,6 +1063,7 @@ function ConversationItem({
   aiAccountStatus,
   memberNameById,
   buyingIntentService,
+  chatLabel,
   t,
   st,
 }: ConversationItemProps) {
@@ -900,6 +1222,28 @@ function ConversationItem({
             <span className="truncate text-sm font-medium text-[#111B21]">
               {displayName}
             </span>
+            {/* Chat label — on the list item, outside the chat.
+                VERIFIED renders big and prominent (solid green,
+                larger bold text); the rest are tinted chips. */}
+            {chatLabel && (
+              <span
+                className={cn(
+                  "inline-flex shrink-0 items-center rounded-full text-[10px] font-bold uppercase tracking-wide",
+                  CHAT_LABEL_CLASSES[chatLabel],
+                )}
+                title={
+                  chatLabel === "verified"
+                    ? "Deal completed — delivered order or won deal"
+                    : chatLabel === "processing"
+                      ? "Deal in progress — open order or open deal"
+                      : chatLabel === "pending"
+                        ? "Awaiting something — our reply or an order review"
+                        : "New customer — no orders yet"
+                }
+              >
+                {CHAT_LABEL_TEXT[chatLabel]}
+              </span>
+            )}
             {isVipContact(contact) && (
               <span
                 className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400"

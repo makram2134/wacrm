@@ -296,6 +296,66 @@ function detailsLine(summary: string): string | null {
   return line ?? null
 }
 
+/** One "Latest request: ..." line, if the summary has one. */
+function latestRequestLine(summary: string): string | null {
+  const line = summary
+    .split('\n')
+    .find((l) => l.startsWith('Latest request:'))
+  return line ?? null
+}
+
+/**
+ * Memory-aware fallback for a pinned-on chat whose model answer was
+ * only the [[HANDOFF]] marker (or empty) — the dispatcher calls this
+ * before falling back to PINNED_ON_HANDOFF_FALLBACK. That generic
+ * fallback asks "aapko exactly kya chahiye?", which re-asks a need
+ * the customer may already have stated in this chat. When the 24h
+ * memory already records what they want, reference it instead and
+ * only ask whether to proceed with it — never "what do you want".
+ *
+ *   - Details recorded ("TikTok 1000 Likes x1000 @ Rs 950") →
+ *     name the service + quantity and ask to confirm proceeding.
+ *     The price is stripped: a fallback must never re-quote a
+ *     price (it was already shared in the details message).
+ *   - Only a latest request recorded → quote it back as a holding
+ *     reply. A bare greeting ("hi") is not a request — it returns
+ *     null, so the caller keeps the generic fallback.
+ *
+ * Returns null when the memory holds nothing usable, so the caller
+ * keeps the generic fallback (asking is honest then — the need
+ * genuinely is not recorded).
+ */
+export function buildMemoryAwareHandoffFallback(
+  memory: ConversationMemory | null | undefined,
+): string | null {
+  if (!memory || !memory.summary.trim()) return null
+  const details = detailsLine(memory.summary)
+  if (details) {
+    const detailText = details
+      .replace(/^Details already given:\s*/, '')
+      .replace(/\s*@\s*Rs\s*[\d,]+/i, '')
+      .trim()
+    if (detailText) {
+      return (
+        `Ji, aapki requirement — ${detailText} — hamare paas save hai. ` +
+        `Bas confirm kar dein ke order proceed karna hai, hum foran process kar denge.`
+      )
+    }
+  }
+  const latest = latestRequestLine(memory.summary)
+  if (latest) {
+    const request = latest.replace(/^Latest request:\s*/, '').trim()
+    // A bare greeting carries no need to reference.
+    if (request.length >= 8) {
+      return (
+        `Ji, aapka message mil gaya hai — aapne bataya tha: "${request}". ` +
+        `Hum is par aapki madad kar rahe hain, koi update ho to yahin batayenge.`
+      )
+    }
+  }
+  return null
+}
+
 export interface RefreshConversationMemoryArgs {
   accountId: string
   conversationId: string

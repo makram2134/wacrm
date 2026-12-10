@@ -105,4 +105,13 @@ describe('buildReminderText', () => {
   it('falls back to a generic service reference', () => {
     expect(buildReminderText(null)).toContain('one of our services')
   })
+  it('never re-asks what the customer wants — with a service or without', () => {
+    // MEMORY GUARD (2026-12-10): the legacy reminder references what
+    // the customer already asked about; it must never ask "kya
+    // chahiye" / "what do you want" for it again.
+    const genericReAsk =
+      /(aapko|apko)\s+kya\s+chahiye|kya\s+chahiye\s+aapko|kis\s+service\s+(ki\s+)?(zaroorat|chahiye)|konsi\s+service\s+chahiye|what\s+do\s+you\s+(want|need)|what\s+would\s+you\s+like/i
+    expect(buildReminderText('TikTok 1000 Likes')).not.toMatch(genericReAsk)
+    expect(buildReminderText(null)).not.toMatch(genericReAsk)
+  })
 })

@@ -1069,7 +1069,18 @@ export async function dispatchInboundToFlows(
       err instanceof Error ? err.message : err,
     );
     if (ownedRunId) {
-      return { consumed: true, flow_run_id: ownedRunId, outcome: "run_error" };
+      // Fail OPEN, not closed (dispatch safety net, 2026-12-10):
+      // a transient DB error in loadFlow / loadAllNodes used to
+      // return consumed:true here, so the webhook's AI gate skipped
+      // the dispatch and the customer's message was silently eaten
+      // — flow claimed it, AI never saw it, nobody replied (Bilal
+      // Khan / Dill Sa Dill Tak pattern). Returning consumed:false
+      // lets the AI still answer. Double-reply is prevented by the
+      // dispatcher's own gates: it stands down when an active
+      // message-level automation exists, and the webhook suppresses
+      // the content triggers in pinned-on / support chats where the
+      // bot is the responder.
+      return { consumed: false, flow_run_id: ownedRunId, outcome: "run_error" };
     }
     return { consumed: false, outcome: "no_match" };
   }
@@ -1141,6 +1152,50 @@ async function handleReplyForActiveRun(
       flow_run_id: run.id,
       outcome: outcome.outcome,
     };
+  }
+
+  // Free text at a send_buttons / send_list node (dispatch safety
+  // net, 2026-12-10): the customer typed instead of tapping. The
+  // old behaviour reprompted the buttons — and the run stayed active
+  // at the same node, so EVERY later message kept hitting it and the
+  // customer never got a real answer (Dill Sa Dill Tak: stuck at
+  // send_buttons since 09:09:49, "TikTok followers or like" at 09:14
+  // reprompted, never answered). Close the run as handed_off and
+  // return consumed:false so the AI answers this message and later
+  // messages stop hitting the same run.
+  //
+  // Deliberately NOT the fallback policy: reprompt / exhaust only
+  // applies to taps that match nothing and to collect_input, where
+  // free text is expected and the reprompt behaviour is preserved.
+  // Interactive taps (including the Baat Krein btn3 greeting path,
+  // which needs consumed:true + outcome completed) never reach here
+  // — they go through the `matched` branch above.
+  //
+  // The close is an OPTIMISTIC CLAIM (same preconditions as
+  // claimReplyTransition / claimFallbackTransition): a tap racing
+  // this message must win if it already advanced the run — without
+  // the claim, a free-text close landing mid-advance would end a
+  // run the tap legitimately moved to its next node. Losing the
+  // race returns duplicate_inbound_ignored, like every other lost
+  // reply race in this file.
+  if (
+    message.kind === "text" &&
+    (currentNode.node_type === "send_buttons" ||
+      currentNode.node_type === "send_list")
+  ) {
+    if (!(await claimFreeTextHandoff(db, run))) {
+      return lostReplyRace(db, run, currentNode.node_key);
+    }
+    await logEvent(db, run.id, "handoff", run.current_node_key, {
+      reason: "free_text_at_interactive_node",
+    });
+    if (run.conversation_id) {
+      await db
+        .from("conversations")
+        .update({ status: "pending", updated_at: new Date().toISOString() })
+        .eq("id", run.conversation_id);
+    }
+    return { consumed: false, flow_run_id: run.id, outcome: "handed_off" };
   }
 
   // No match → fallback. Apply the policy.
@@ -1244,6 +1299,45 @@ async function claimFallbackTransition(
   if (!Array.isArray(data) || data.length !== 1) return false;
   run.transition_seq = nextSeq;
   run.reprompt_count = update.reprompt_count as number;
+  return true;
+}
+
+/**
+ * Optimistic claim for the free-text-at-interactive-node close
+ * (dispatch safety net, 2026-12-10): end the run as handed_off
+ * ONLY if it is still active at the node this message answered,
+ * with the transition_seq we read at the top of dispatch. A tap
+ * that already advanced the run bumps transition_seq (and moves
+ * current_node_key), so our UPDATE matches zero rows and we lose
+ * the race instead of ending a run the tap legitimately moved.
+ * Mirrors claimReplyTransition / claimFallbackTransition.
+ */
+async function claimFreeTextHandoff(
+  db: AdminClient,
+  run: FlowRunRow,
+): Promise<boolean> {
+  const fromKey = run.current_node_key;
+  if (fromKey === null) return false;
+  const nextSeq = (run.transition_seq ?? 0) + 1;
+  const { data, error } = await db
+    .from("flow_runs")
+    .update({
+      status: "handed_off",
+      ended_at: new Date().toISOString(),
+      end_reason: "free_text_at_interactive_node",
+      transition_seq: nextSeq,
+    })
+    .eq("id", run.id)
+    .eq("status", "active")
+    .eq("current_node_key", fromKey)
+    .eq("transition_seq", run.transition_seq ?? 0)
+    .select("id");
+  if (error) {
+    console.error("[flows] claimFreeTextHandoff error:", error.message);
+    return false;
+  }
+  if (!Array.isArray(data) || data.length !== 1) return false;
+  run.transition_seq = nextSeq;
   return true;
 }
 

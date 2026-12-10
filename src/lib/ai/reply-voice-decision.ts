@@ -39,7 +39,11 @@ export type ExplicitVoicePreference = 'voice' | 'text'
  *     'Ji, batayein aapko exactly kya chahiye? Apni requirement
  *     tafseel se batayein.' — 77 speakable chars. It carries no
  *     website link (2026-12-09: the link goes out only when it is
- *     relevant, never as a default sign-off).
+ *     relevant, never as a default sign-off). Its memory-aware
+ *     variant (`buildMemoryAwareHandoffFallback`, 2026-12-10) names
+ *     the stored service and can run longer — that only matters for
+ *     the short/explanatory split, and the text-only policy (AI
+ *     auto-replies are text) supersedes voice synthesis anyway.
  *   - The website pointer 'Ji, aap hamari website ko visit bhi kar
  *     sakte hain: <URL>' (51 speakable chars).
  *   EXPLANATORY (typically 180+ speakable chars):

@@ -6,6 +6,11 @@ const h = vi.hoisted(() => ({
   resumeAwaitingReply: vi.fn(),
   dispatchInboundToFlows: vi.fn(),
   dispatchInboundToAiReply: vi.fn(),
+  markDispatchAttempt: vi.fn(),
+  findDispatchAttempt: vi.fn(),
+  sendKeywordFallbackIfNoReply: vi.fn(),
+  hasBotOrOwnerReplyAfter: vi.fn(),
+  hasAutoReplyUsageAfter: vi.fn(),
   isAiOverrideEnabled: vi.fn(),
   maybeAutoPinAiForNewContact: vi.fn(),
   isSupportConversation: vi.fn(),
@@ -19,7 +24,7 @@ const h = vi.hoisted(() => ({
     firstInboundUnclaimed: true,
     firstInboundClaims: 0,
     /** Row `lookupInternalIdByMetaId` resolves for a `context.id`. */
-    replyContextParent: null as { id: string } | null,
+    replyContextParent: null as { id: string; created_at?: string } | null,
     conversation: { id: 'conv-1', unread_count: 0, account_id: 'acc-1' },
     upsertCalls: [] as { row: Record<string, unknown>; options: unknown }[],
     rpcCalls: [] as { name: string; args: Record<string, unknown> }[],
@@ -289,6 +294,15 @@ vi.mock('@/lib/ai/auto-reply', () => ({
   dispatchInboundToAiReply: h.dispatchInboundToAiReply,
   isAiOverrideEnabled: h.isAiOverrideEnabled,
 }))
+vi.mock('@/lib/ai/dispatch-marker', () => ({
+  markDispatchAttempt: h.markDispatchAttempt,
+  findDispatchAttempt: h.findDispatchAttempt,
+}))
+vi.mock('@/lib/ai/keyword-fallback', () => ({
+  sendKeywordFallbackIfNoReply: h.sendKeywordFallbackIfNoReply,
+  hasBotOrOwnerReplyAfter: h.hasBotOrOwnerReplyAfter,
+  hasAutoReplyUsageAfter: h.hasAutoReplyUsageAfter,
+}))
 vi.mock('@/lib/ai/auto-pin', () => ({
   maybeAutoPinAiForNewContact: h.maybeAutoPinAiForNewContact,
 }))
@@ -432,6 +446,11 @@ beforeEach(() => {
   h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
   h.resumeAwaitingReply.mockResolvedValue(false)
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
+  h.markDispatchAttempt.mockResolvedValue(undefined)
+  h.findDispatchAttempt.mockResolvedValue(null)
+  h.sendKeywordFallbackIfNoReply.mockResolvedValue('skipped')
+  h.hasBotOrOwnerReplyAfter.mockResolvedValue(false)
+  h.hasAutoReplyUsageAfter.mockResolvedValue(false)
   h.isAiOverrideEnabled.mockResolvedValue(false)
   h.maybeAutoPinAiForNewContact.mockResolvedValue(false)
   h.isSupportConversation.mockResolvedValue(false)
@@ -479,6 +498,118 @@ describe('inbound webhook: idempotent insert (#367)', () => {
     expect(h.runAutomationsForTrigger).not.toHaveBeenCalled()
     expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
     expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
+  })
+})
+
+describe('inbound webhook: dispatch safety net (2026-12-10)', () => {
+  // A replayed delivery whose first attempt died after the insert:
+  // the existing row is recent and nobody replied yet.
+  function undispatchedReplay() {
+    h.state.messageUpsertResult = []
+    h.state.replyContextParent = {
+      id: 'msg-1',
+      created_at: new Date().toISOString(),
+    }
+  }
+
+  it('marks the dispatch attempt on a genuine first delivery', async () => {
+    await runWebhook()
+
+    expect(h.markDispatchAttempt).toHaveBeenCalledTimes(1)
+    expect(h.markDispatchAttempt).toHaveBeenCalledWith(expect.anything(), {
+      accountId: 'acc-1',
+      conversationId: 'conv-1',
+      messageId: 'msg-1',
+      metaMessageId: 'wamid.TEST1',
+    })
+  })
+
+  it('a run_error from flows still reaches the AI (fail-open)', async () => {
+    h.dispatchInboundToFlows.mockResolvedValue({
+      consumed: false,
+      outcome: 'run_error',
+    })
+
+    await runWebhook()
+
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    // And the last-resort fallback runs after the invoked dispatch.
+    expect(h.sendKeywordFallbackIfNoReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('the keyword fallback does NOT run when a flow consumed the message', async () => {
+    h.dispatchInboundToFlows.mockResolvedValue({ consumed: true })
+
+    await runWebhook()
+
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    expect(h.sendKeywordFallbackIfNoReply).not.toHaveBeenCalled()
+  })
+
+  it('a duplicate retry with no dispatch evidence re-processes once, skipping already-done side effects', async () => {
+    undispatchedReplay()
+
+    await runWebhook()
+
+    // The dispatch pipeline re-ran exactly once…
+    expect(h.dispatchInboundToFlows).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+    expect(h.sendKeywordFallbackIfNoReply).toHaveBeenCalledTimes(1)
+    // …but the already-done side effects did not: no unread bump,
+    // no owner push, no public webhook fan-out.
+    expect(h.state.rpcCalls).toHaveLength(0)
+    expect(h.sendNewMessagePush).not.toHaveBeenCalled()
+    expect(h.dispatchWebhookEvent).not.toHaveBeenCalled()
+    // The retry writes its own dispatch marker.
+    expect(h.markDispatchAttempt).toHaveBeenCalledTimes(1)
+  })
+
+  it('a duplicate retry never double-sends: a bot reply already exists', async () => {
+    undispatchedReplay()
+    h.hasBotOrOwnerReplyAfter.mockResolvedValue(true)
+
+    await runWebhook()
+
+    expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    expect(h.sendKeywordFallbackIfNoReply).not.toHaveBeenCalled()
+  })
+
+  it('a duplicate retry waits when the first delivery may still be in flight', async () => {
+    undispatchedReplay()
+    h.findDispatchAttempt.mockResolvedValue({
+      attemptedAt: new Date().toISOString(),
+    })
+
+    await runWebhook()
+
+    expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+  })
+
+  it('a duplicate retry re-processes when the marker is stale (first delivery died)', async () => {
+    undispatchedReplay()
+    h.findDispatchAttempt.mockResolvedValue({
+      attemptedAt: new Date(Date.now() - 5 * 60 * 1000).toISOString(),
+    })
+
+    await runWebhook()
+
+    expect(h.dispatchInboundToFlows).toHaveBeenCalledTimes(1)
+    expect(h.dispatchInboundToAiReply).toHaveBeenCalledTimes(1)
+  })
+
+  it('a duplicate retry ignores a message older than 2 hours', async () => {
+    h.state.messageUpsertResult = []
+    h.state.replyContextParent = {
+      id: 'msg-1',
+      created_at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+    }
+
+    await runWebhook()
+
+    expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+    expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
   })
 })
 

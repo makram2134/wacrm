@@ -8,7 +8,7 @@
  *       scheduled for last-customer-message + 24h, when eligible;
  *   (a2) smart sequences (Feature 5, scheduleSmartSequences) —
  *       runs BEFORE (a): details-sent silence starts the
- *       10m/5m/30m cadence, a busy/pay-later promise starts the
+ *       10m/20m/60m cadence (3 steps), a busy/pay-later promise starts the
  *       6h/24h cadence; one sequence per conversation per 7 days;
  *   (b) process due — for pending rows with scheduled_for <= now,
  *       re-check eligibility, then send via the Flows engine's

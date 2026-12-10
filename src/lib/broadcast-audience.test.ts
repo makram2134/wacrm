@@ -136,6 +136,36 @@ describe('resolveAudienceContacts', () => {
     expect(new Set(result.map((c) => c.id)).size).toBe(2812);
   });
 
+  it('excludes Meta-blocked contacts from "all"', async () => {
+    const all = contacts(5);
+    all[1].is_blocked = true;
+    all[3].is_blocked = true;
+    const { db } = cappedPostgrest({ contacts: all });
+    const result = await resolveAudienceContacts(db, { type: 'all' }, noCsv);
+    expect(result).toHaveLength(3);
+    expect(result.map((c) => c.id)).toEqual([
+      all[0].id,
+      all[2].id,
+      all[4].id,
+    ]);
+  });
+
+  it('excludes Meta-blocked contacts from a tag audience', async () => {
+    const all = contacts(4);
+    all[2].is_blocked = true;
+    const { db } = cappedPostgrest({
+      contacts: all,
+      contact_tags: tagRows(all, 'tag-big', 't'),
+    });
+    const result = await resolveAudienceContacts(
+      db,
+      { type: 'tags', tagIds: ['tag-big'] },
+      noCsv,
+    );
+    expect(result).toHaveLength(3);
+    expect(result.some((c) => c.id === all[2].id)).toBe(false);
+  });
+
   it('resolves a tag audience with more than 1000 tag rows', async () => {
     const all = contacts(3000);
     const tagged = all.slice(0, 2812);
@@ -302,10 +332,22 @@ describe('resolveAudienceContacts', () => {
 });
 
 describe('countAudience', () => {
-  it('counts "all" with a head request', async () => {
+  it('counts "all" with head requests', async () => {
     const { db, requests } = cappedPostgrest({ contacts: contacts(2812) });
     expect(await countAudience(db, { type: 'all' })).toBe(2812);
-    expect(requests).toEqual([{ table: 'contacts', inValues: 0, head: true }]);
+    // One head count for all contacts, one for the blocked subset.
+    expect(requests).toEqual([
+      { table: 'contacts', inValues: 0, head: true },
+      { table: 'contacts', inValues: 0, head: true },
+    ]);
+  });
+
+  it('subtracts Meta-blocked contacts from the "all" count', async () => {
+    const all = contacts(10);
+    all[0].is_blocked = true;
+    all[1].is_blocked = true;
+    const { db } = cappedPostgrest({ contacts: all });
+    expect(await countAudience(db, { type: 'all' })).toBe(8);
   });
 
   it('subtracts a large exclude list from "all"', async () => {

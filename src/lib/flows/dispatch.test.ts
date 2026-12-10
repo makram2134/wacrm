@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
     activeRuns: [] as unknown[],
     flows: [] as unknown[],
     nodes: [] as unknown[],
+    /** When true, the flows lookup (loadFlow) throws — a transient DB error. */
+    flowLoadThrows: false,
     inserted: [] as { table: string; row: Record<string, unknown> }[],
     /** Set by the flow_runs INSERT; what its .maybeSingle() returns. */
     insertedRun: null as Record<string, unknown> | null,
@@ -53,11 +55,16 @@ vi.mock("./admin-client", () => {
       },
       // Only reached on the INSERT ... SELECT for a new run, and on
       // loadFlow's flows lookup.
-      maybeSingle: async () => ({
-        data:
-          table === "flow_runs" ? h.state.insertedRun : (rows(table)[0] ?? null),
-        error: null,
-      }),
+      maybeSingle: async () => {
+        if (table === "flows" && h.state.flowLoadThrows) {
+          throw new Error("loadFlow failed: connection reset");
+        }
+        return {
+          data:
+            table === "flow_runs" ? h.state.insertedRun : (rows(table)[0] ?? null),
+          error: null,
+        };
+      },
       single: async () => ({ data: rows(table)[0] ?? null, error: null }),
       then: (
         resolve: (r: {
@@ -157,6 +164,7 @@ beforeEach(() => {
   h.state.inserted = [];
   h.state.insertedRun = null;
   h.state.rpcCalls = [];
+  h.state.flowLoadThrows = false;
   engineSendText.mockClear();
 });
 
@@ -315,5 +323,50 @@ describe("dispatchInboundToFlows — entry triggers (#490)", () => {
     expect(result.consumed).toBe(true);
     expect(result.flow_run_id).toBe("run-1");
     expect(startedRuns()).toHaveLength(1);
+  });
+});
+
+describe("dispatchInboundToFlows — run_error fails OPEN (safety net)", () => {
+  const ACTIVE_RUN = {
+    id: "run-9",
+    flow_id: "flow-1",
+    account_id: "acct-1",
+    user_id: "u-1",
+    contact_id: "ct-1",
+    conversation_id: "cv-1",
+    status: "active",
+    current_node_key: "greet",
+    transition_seq: 0,
+    vars: {},
+    reprompt_count: 0,
+    started_at: "2026-12-10T04:00:00.000Z",
+    last_advanced_at: "2026-12-10T04:00:00.000Z",
+    ended_at: null,
+    end_reason: null,
+  };
+
+  beforeEach(() => {
+    h.state.activeRuns = [ACTIVE_RUN];
+    h.state.flows = [KEYWORD_FLOW];
+  });
+
+  it("a transient DB error while loading the flow does NOT eat the message", async () => {
+    // loadFlow throws after the active run was loaded (ownedRunId
+    // set). Before the fix this returned consumed:true with
+    // outcome "run_error" — the AI gate skipped the dispatch and
+    // the customer got no reply at all.
+    h.state.flowLoadThrows = true;
+
+    const result = await dispatch({
+      kind: "text",
+      text: "TikTok followers or like",
+      meta_message_id: "m9",
+    });
+
+    expect(result).toEqual({
+      consumed: false,
+      flow_run_id: "run-9",
+      outcome: "run_error",
+    });
   });
 });

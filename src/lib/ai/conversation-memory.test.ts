@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   buildConversationSummary,
+  buildMemoryAwareHandoffFallback,
   buildMemorySection,
   loadConversationMemory,
   refreshConversationMemory,
@@ -188,6 +189,59 @@ describe('buildMemorySection', () => {
     expect(buildMemorySection(null)).toBe('')
     expect(buildMemorySection(undefined)).toBe('')
     expect(buildMemorySection(memory({ summary: '   ' }))).toBe('')
+  })
+})
+
+describe('buildMemoryAwareHandoffFallback (2026-12-10 memory guard)', () => {
+  // Same generic-re-ask pattern as the follow-up sequences test:
+  // a memory-aware fallback must never ask "aapko kya chahiye".
+  const genericReAsk =
+    /(aapko|apko)\s+kya\s+chahiye|kya\s+chahiye\s+aapko|kis\s+service\s+(ki\s+)?(zaroorat|chahiye)|konsi\s+service\s+chahiye|what\s+do\s+you\s+(want|need)|what\s+would\s+you\s+like/i
+
+  it('names the stored service and asks only to confirm proceeding — never re-asks', () => {
+    const fallback = buildMemoryAwareHandoffFallback(memory())
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('TikTok 1000 Likes x1000')
+    expect(fallback).not.toMatch(genericReAsk)
+    expect(fallback).toContain('confirm kar dein')
+  })
+
+  it('never re-quotes the stored price in the fallback', () => {
+    const fallback = buildMemoryAwareHandoffFallback(memory())
+    expect(fallback).not.toMatch(/Rs\s*\d/)
+    expect(fallback).not.toContain('150')
+  })
+
+  it('quotes the latest request back when no details line is stored', () => {
+    const fallback = buildMemoryAwareHandoffFallback(
+      memory({
+        summary: 'Latest request: mujhe TikTok likes chahiye, price bata dein',
+      }),
+    )
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('mujhe TikTok likes chahiye, price bata dein')
+    expect(fallback).not.toMatch(genericReAsk)
+  })
+
+  it('returns null when there is no memory, an empty summary, or only a greeting', () => {
+    expect(buildMemoryAwareHandoffFallback(null)).toBeNull()
+    expect(buildMemoryAwareHandoffFallback(undefined)).toBeNull()
+    expect(
+      buildMemoryAwareHandoffFallback(memory({ summary: '   ' })),
+    ).toBeNull()
+    expect(
+      buildMemoryAwareHandoffFallback(
+        memory({ summary: 'Latest request: hi' }),
+      ),
+    ).toBeNull()
+  })
+
+  it('returns null when the details line carries only a price, no service', () => {
+    expect(
+      buildMemoryAwareHandoffFallback(
+        memory({ summary: 'Details already given: @ Rs 150' }),
+      ),
+    ).toBeNull()
   })
 })
 

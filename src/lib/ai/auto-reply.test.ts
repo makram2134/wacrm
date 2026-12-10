@@ -53,6 +53,10 @@ const h = vi.hoisted(() => ({
     // under test, past delivered orders, and the row the
     // fire-and-forget refresh upserted after the reply.
     memory: null as Record<string, unknown> | null,
+    // How many times the 24h memory row was loaded (maybeSingle on
+    // `conversation_memories`) — the section-manage memory pin
+    // asserts the load happens BEFORE the model call.
+    memoryLoads: 0 as number,
     pastOrders: [] as Record<string, unknown>[],
     savedMemory: null as Record<string, unknown> | null,
     // Voice-reply mode for the conversation under test (default
@@ -257,6 +261,7 @@ vi.mock('./admin-client', () => ({
             return chain
           },
           maybeSingle: () => {
+            h.state.memoryLoads += 1
             const row = h.state.memory
             const match =
               row && eqArgs.conversation_id === row.conversation_id
@@ -370,6 +375,7 @@ beforeEach(() => {
   h.state.latestInbound = [{ message_id: 'wamid.inbound-1' }]
   h.state.messageUpdates = []
   h.state.memory = null
+  h.state.memoryLoads = 0
   h.state.pastOrders = []
   h.state.savedMemory = null
   h.state.voiceMode = 'automatic'
@@ -1089,6 +1095,64 @@ describe('dispatchInboundToAiReply — pinned-on handoff (2026-12-07 bug)', () =
     expect(h.state.updates).toHaveLength(0)
   })
 
+  it('MEMORY GUARD: with stored details, a marker-only handoff references them instead of re-asking "kya chahiye"', async () => {
+    // The one re-ask hole in the dispatcher: the pinned-on fallback
+    // is a hardcoded "aapko exactly kya chahiye?" ask, sent when the
+    // model returns only [[HANDOFF]] — even though the 24h memory
+    // was loaded before the model call and already records the need.
+    // A section-managed reply (same dispatcher) hit this whenever
+    // the model handed off. With memory, the fallback must name the
+    // stored service and only ask to confirm proceeding.
+    pinnedConv()
+    h.state.memory = {
+      conversation_id: 'conv-1',
+      account_id: 'acct-1',
+      contact_id: 'contact-1',
+      summary:
+        'Latest request: mujhe TikTok 1000 Likes chahiye\n' +
+        'Details already given: TikTok 1000 Likes x1000 @ Rs 150',
+      updated_at: '2026-12-09T10:00:00.000Z',
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    }
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.engineSendText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        conversationId: 'conv-1',
+        text: expect.stringContaining('TikTok 1000 Likes x1000'),
+      }),
+    )
+    expect(h.engineSendText).not.toHaveBeenCalledWith(
+      expect.objectContaining({ text: PINNED_ON_HANDOFF_FALLBACK }),
+    )
+    const sent = h.engineSendText.mock.calls[0][0].text as string
+    expect(sent).not.toMatch(/kya chahiye/i)
+    expect(sent).not.toMatch(/Rs\s*\d/)
+    expect(h.state.updates).toHaveLength(0)
+    expect(h.state.updatePayload).toBeNull()
+  })
+
+  it('MEMORY GUARD: with only a latest request stored, the fallback quotes it instead of re-asking', async () => {
+    pinnedConv()
+    h.state.memory = {
+      conversation_id: 'conv-1',
+      account_id: 'acct-1',
+      contact_id: 'contact-1',
+      summary:
+        'Latest request: mujhe TikTok likes chahiye, price bata dein',
+      updated_at: '2026-12-09T10:00:00.000Z',
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    }
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await dispatchInboundToAiReply(ARGS)
+    const sent = h.engineSendText.mock.calls[0][0].text as string
+    expect(sent).toContain('mujhe TikTok likes chahiye, price bata dein')
+    expect(sent).not.toMatch(/kya chahiye/i)
+    expect(h.engineSendText).not.toHaveBeenCalledWith(
+      expect.objectContaining({ text: PINNED_ON_HANDOFF_FALLBACK }),
+    )
+  })
+
   it('still pauses and does not send on handoff when the chat is NOT pinned on — even with reply text', async () => {
     h.generateReply.mockResolvedValue({
       text: 'Batayein aapko kaunsa package chahiye?',
@@ -1262,6 +1326,25 @@ describe('dispatchInboundToAiReply — 24h memory + deal memory (Parts 1 + 5)', 
     expect(systemPromptOfFirstCall()).not.toContain(
       'Conversation memory (last 24h)',
     )
+  })
+
+  it('section-manage pin: the 24h memory is loaded BEFORE the model call', async () => {
+    // The section-manage route sends every reply through this same
+    // dispatcher, so this ordering is what keeps a section-managed
+    // reply from re-asking "kya chahiye" for a need the chat already
+    // states: the memory must be in the prompt before the model
+    // runs, not loaded after it (or never).
+    h.state.memory = storedMemory()
+    h.buildConversationContext.mockResolvedValue([
+      { role: 'user', content: 'mujhe dobara wahi chahiye' },
+    ])
+    h.generateReply.mockImplementationOnce(async () => {
+      expect(h.state.memoryLoads).toBeGreaterThan(0)
+      return { text: 'Hello!', handoff: false }
+    })
+    await dispatchInboundToAiReply(ARGS)
+    expect(h.generateReply).toHaveBeenCalledTimes(1)
+    expect(systemPromptOfFirstCall()).toContain('TikTok 1000 Likes x1000 @ Rs 150')
   })
 })
 

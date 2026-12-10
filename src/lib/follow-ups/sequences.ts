@@ -9,8 +9,9 @@
  *
  *   silent_after_details — the business sent service details +
  *     pricing and the customer went silent. Step 1 after 10 minutes,
- *     step 2 five minutes later, step 3 thirty minutes later, then
- *     30-minute / 1-hour gaps until the customer replies.
+ *     step 2 after 20 minutes, step 3 after 60 minutes (user order
+ *     2026-12-10) — three steps total, then the sequence ends even
+ *     if the customer stays silent.
  *   busy_payment_pending — the customer said they are busy, will
  *     tell us later, will pay, or will confirm in a bit (see
  *     intent.ts). Step 1 after 6 hours, step 2 after 24 more hours.
@@ -58,19 +59,18 @@ export const SILENT_FIRST_DELAY_MS = 10 * 60 * 1000
 export const BUSY_FIRST_DELAY_MS = 6 * 60 * 60 * 1000
 
 /**
- * Gaps between consecutive steps. Silent: 5m, then 30m, then 30m,
- * then 1h per step. Busy: one 24h gap (step 2 is the last step).
+ * Gaps between consecutive steps. Silent: 10m (step 1 -> 2, fires
+ * at +20m from the trigger), then 40m (step 2 -> 3, fires at +60m
+ * from the trigger). Busy: one 24h gap (step 2 is the last step).
  */
 export const SILENT_STEP_GAPS_MS: readonly number[] = [
-  5 * 60 * 1000,
-  30 * 60 * 1000,
-  30 * 60 * 1000,
-  60 * 60 * 1000,
+  10 * 60 * 1000,
+  40 * 60 * 1000,
 ]
 export const BUSY_STEP_GAPS_MS: readonly number[] = [24 * 60 * 60 * 1000]
 
 /** Safety cap on steps per sequence — the 24h window bounds sends anyway. */
-export const MAX_SILENT_STEPS = 12
+export const MAX_SILENT_STEPS = 3
 export const MAX_BUSY_STEPS = 2
 
 /** How far back the scheduler looks for each trigger. */
@@ -153,7 +153,7 @@ export function buildSequenceText(
   }
   if (step === 3) {
     return (
-      `Sir, aapka order abhi bhi pending hai — jab bhi ready hon, reply kar dein, ` +
+      `Sir, aapka ${servicePhrase(serviceName)} order abhi bhi pending hai — jab bhi ready hon, reply kar dein, ` +
       `hum foran process kar denge. Koi pressure nahi, bas aapki sahulat ke liye yaad dila rahe hain. Shukriya!`
     )
   }

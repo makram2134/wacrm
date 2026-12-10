@@ -6,7 +6,7 @@ import { createClient } from "@/lib/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { canSendMessages } from "@/lib/auth/roles";
 import { cn } from "@/lib/utils";
-import type { Contact, Deal, ContactNote, Tag } from "@/types";
+import type { Contact, Conversation, Deal, ContactNote, Tag } from "@/types";
 import {
   Phone,
   Mail,
@@ -51,14 +51,25 @@ import { useLocale, useTranslations } from "next-intl";
 import { getDateLocale } from "@/i18n/date-locale";
 import { contactHandle } from "@/lib/whatsapp/wa-identity";
 import { addContactTag, deleteContactTag } from "@/lib/contacts/tag-api";
+import {
+  CHAT_LABEL_BADGE_CLASS,
+  CHAT_LABEL_TEXT,
+  deriveChatLabel,
+  type ChatLabel,
+} from "@/lib/inbox/chat-labels";
 
 interface ContactSidebarProps {
   contact: Contact | null;
+  /** The open conversation, when one is selected — supplies the
+   * reply state the chat label needs (last inbound / last reply).
+   * Without it the label derives from orders/deals/contact age
+   * only, and PENDING (awaiting reply) cannot apply. */
+  conversation?: Conversation | null;
   /** Fired after a block/unblock succeeds so the parent can refetch. */
   onContactChanged?: () => void;
 }
 
-export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProps) {
+export function ContactSidebar({ contact, conversation, onContactChanged }: ContactSidebarProps) {
   const tSidebar = useTranslations("Inbox.sidebar");
   // Phase 4 badges (VIP / Verified Buyer / lead score) live under
   // the Experience namespace; the coordinator adds the keys — until
@@ -71,6 +82,11 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
   const canManageContactTags = accountRole ? canSendMessages(accountRole) : false;
   const [copied, setCopied] = useState(false);
   const [deals, setDeals] = useState<Deal[]>([]);
+  // Orders for the chat label (same derivation as the list rows).
+  // Fail-open: a missing orders table just means no order-based label.
+  const [labelOrders, setLabelOrders] = useState<
+    { status: string; needs_review?: boolean | null }[]
+  >([]);
   const [notes, setNotes] = useState<ContactNote[]>([]);
   const [tags, setTags] = useState<(Tag & { contact_tag_id: string })[]>([]);
   const [allTags, setAllTags] = useState<Tag[]>([]);
@@ -227,8 +243,8 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
 
     const supabase = createClient();
 
-    // Fetch deals, notes, and tags in parallel
-    const [dealsRes, notesRes, tagsRes, allTagsRes] = await Promise.all([
+    // Fetch deals, notes, tags, and orders in parallel
+    const [dealsRes, notesRes, tagsRes, allTagsRes, ordersRes] = await Promise.all([
       supabase
         .from("deals")
         .select("*, stage:pipeline_stages(*)")
@@ -244,9 +260,18 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
         .select("id, tag_id, tags(*)")
         .eq("contact_id", contact.id),
       supabase.from("tags").select("*").order("name"),
+      // Orders for the chat label — fail-open (see setLabelOrders below).
+      supabase
+        .from("orders")
+        .select("status, needs_review")
+        .eq("contact_id", contact.id),
     ]);
 
     if (dealsRes.data) setDeals(dealsRes.data);
+    if (ordersRes.data)
+      setLabelOrders(
+        ordersRes.data as { status: string; needs_review?: boolean | null }[],
+      );
     if (notesRes.data) setNotes(notesRes.data);
     if (allTagsRes.data) setAllTags(allTagsRes.data as Tag[]);
     if (tagsRes.data) {
@@ -369,6 +394,21 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
   const initials = displayName.charAt(0).toUpperCase();
   const shownAvatarUrl = avatarOverride ?? contact.avatar_url;
 
+  // Chat label — the same derivation as the list rows, from this
+  // contact's deals + orders and the open conversation's reply
+  // state (see src/lib/inbox/chat-labels).
+  const chatLabel: ChatLabel | null = deriveChatLabel({
+    conversation: {
+      status: conversation?.status ?? "open",
+      created_at: conversation?.created_at ?? contact.created_at,
+      last_inbound_at: conversation?.last_inbound_at,
+      last_reply_at: conversation?.last_reply_at,
+      contact: { created_at: contact.created_at },
+    },
+    orders: labelOrders,
+    deals: deals.map((d) => ({ status: d.status })),
+  });
+
   return (
     <div className="flex h-full w-70 flex-col border-l border-[#E9EDEF] bg-white">
       <ScrollArea className="flex-1">
@@ -410,6 +450,17 @@ export function ContactSidebar({ contact, onContactChanged }: ContactSidebarProp
             <h3 className="mt-3 text-base font-semibold text-[#111B21]">
               {displayName}
             </h3>
+            {/* Chat label (same derivation as the list rows). */}
+            {chatLabel && (
+              <span
+                className={cn(
+                  "mt-1.5 inline-flex items-center rounded-full text-[10px] font-bold uppercase tracking-wide",
+                  CHAT_LABEL_BADGE_CLASS[chatLabel],
+                )}
+              >
+                {CHAT_LABEL_TEXT[chatLabel]}
+              </span>
+            )}
             {contact.company && (
               <p className="text-xs text-[#667781]">{contact.company}</p>
             )}

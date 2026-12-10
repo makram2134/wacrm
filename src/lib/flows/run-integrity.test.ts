@@ -239,21 +239,28 @@ describe("dispatchInboundToFlows run integrity", () => {
     expect(run("run-1")).toMatchObject({ status: "completed", end_reason: "end_node" });
   });
 
-  it("claims the fallback reprompt so a later stale tap loses", async () => {
+  it("free text at the menu closes the run so a later stale tap loses", async () => {
+    // Safety net (2026-12-10): typed text at a send_buttons node
+    // no longer reprompts the menu — it closes the run as
+    // handed_off (consumed:false, so the AI answers) and the tap
+    // that arrives after it loses the race, exactly as the old
+    // reprompt claim did.
     setup("active");
     const typed: ParsedInbound = { kind: "text", text: "what?", meta_message_id: "m-typed" };
     const results = await Promise.all([dispatch(typed), dispatch(tap("m-1"))]);
-    expect(h.sendButtons).toHaveBeenCalledTimes(1);
+    expect(h.sendButtons).not.toHaveBeenCalled();
     expect(h.sendText).not.toHaveBeenCalled();
-    expect(results.map((r) => r.outcome).sort()).toEqual(["duplicate_inbound_ignored", "fallback_fired"]);
-    expect(run("run-1")).toMatchObject({ status: "active", current_node_key: "menu", reprompt_count: 1, transition_seq: 1 });
+    expect(results.map((r) => r.outcome).sort()).toEqual(["duplicate_inbound_ignored", "handed_off"]);
+    expect(run("run-1")).toMatchObject({ status: "handed_off", end_reason: "free_text_at_interactive_node", transition_seq: 1 });
   });
 
   it("leaves a healthy run alone when its nodes cannot be read", async () => {
     setup("active");
     h.failingTables.add("flow_nodes");
     const result = await dispatch(tap("m-1"));
-    expect(result).toEqual({ consumed: true, flow_run_id: "run-1", outcome: "run_error" });
+    // Safety net (2026-12-10): run_error fails OPEN — consumed:false
+    // so the AI still answers — while the run itself is untouched.
+    expect(result).toEqual({ consumed: false, flow_run_id: "run-1", outcome: "run_error" });
     expect(run("run-1")).toMatchObject({ status: "active", current_node_key: "menu" });
   });
 
@@ -261,7 +268,9 @@ describe("dispatchInboundToFlows run integrity", () => {
     setup("active");
     h.failingTables.add("flows");
     const result = await dispatch(tap("m-1"));
-    expect(result).toEqual({ consumed: true, flow_run_id: "run-1", outcome: "run_error" });
+    // Safety net (2026-12-10): run_error fails OPEN — consumed:false
+    // so the AI still answers — while the run itself is untouched.
+    expect(result).toEqual({ consumed: false, flow_run_id: "run-1", outcome: "run_error" });
     expect(run("run-1")).toMatchObject({ status: "active", current_node_key: "menu" });
   });
 

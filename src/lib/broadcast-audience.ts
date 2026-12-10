@@ -167,20 +167,28 @@ export async function resolveAudienceContacts(
 ): Promise<Contact[]> {
   const excluded = await fetchExcludedIds(db, audience);
   const keep = (contact: Contact) => !excluded.has(contact.id);
+  // Meta-blocked contacts (contacts.is_blocked) never receive a
+  // broadcast — the same rule follow-ups, win-back, scheduled
+  // messages and bulk messaging already apply. A blocked contact
+  // would otherwise be resolved here and fail per-recipient at send
+  // time, inflating total_recipients with a send that can never land.
+  const sendable = (contact: Contact) => contact.is_blocked !== true;
 
   if (audience.type === 'all') {
-    return (await fetchAllContacts(db)).filter(keep);
+    return (await fetchAllContacts(db)).filter(keep).filter(sendable);
   }
   if (audience.type === 'csv') {
     if (!audience.csvContacts) return [];
-    return (await resolveCsv(audience.csvContacts)).filter(keep);
+    return (await resolveCsv(audience.csvContacts))
+      .filter(keep)
+      .filter(sendable);
   }
 
   const ids = await fetchAudienceContactIds(db, audience);
   if (!ids) return [];
   const wanted = [...ids].filter((id) => !excluded.has(id));
   if (wanted.length === 0) return [];
-  return fetchContactsByIds(db, wanted);
+  return (await fetchContactsByIds(db, wanted)).filter(sendable);
 }
 
 export async function countAudience(
@@ -200,7 +208,19 @@ export async function countAudience(
     if (error) throw new Error(`Failed to count contacts: ${error.message}`);
     const total = count ?? 0;
     const excluded = await fetchExcludedIds(db, audience);
-    return Math.max(0, total - excluded.size);
+    // Blocked contacts are excluded at send time (see
+    // resolveAudienceContacts), so the preview count excludes them
+    // too instead of promising one more recipient than can be sent.
+    const { count: blockedCount, error: blockedError } = await db
+      .from('contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('is_blocked', true);
+    if (blockedError) {
+      throw new Error(
+        `Failed to count blocked contacts: ${blockedError.message}`,
+      );
+    }
+    return Math.max(0, total - excluded.size - (blockedCount ?? 0));
   }
 
   if (audience.type === 'custom_field' && !audience.customField?.value) {

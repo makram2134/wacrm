@@ -571,24 +571,115 @@ describe("send_buttons / send_list interpolate {{vars.*}} (#553)", () => {
     ]);
   });
 
-  it("reprompt re-sends the interactive node with the same interpolation", async () => {
+  it("free text at a send_buttons node closes the run and hands off to the AI (safety net)", async () => {
     // Run already suspended on the buttons node with the var captured;
-    // the customer types instead of tapping → fallback → reprompt.
+    // the customer types instead of tapping. Before the fix this
+    // reprompted the buttons and the run stayed active at the same
+    // node, so every later message kept hitting it (Dill Sa Dill
+    // Tak). Now the run ends handed_off and the message is NOT
+    // consumed, so the AI answers it.
     h.state.activeRuns = [
       { ...RUN, current_node_key: "choose", vars: { name: "Alice" } },
     ];
 
+    const result = await dispatch(text("TikTok followers or like"));
+
+    expect(result).toMatchObject({
+      consumed: false,
+      outcome: "handed_off",
+    });
+    // The buttons are NOT re-sent.
+    expect(h.sendButtons).toHaveBeenCalledTimes(0);
+    expect(h.state.events).toContainEqual(
+      expect.objectContaining({
+        event_type: "handoff",
+        payload: expect.objectContaining({
+          reason: "free_text_at_interactive_node",
+        }),
+      }),
+    );
+    expect(h.state.updates).toContainEqual(
+      expect.objectContaining({
+        table: "flow_runs",
+        row: expect.objectContaining({
+          status: "handed_off",
+          end_reason: "free_text_at_interactive_node",
+        }),
+      }),
+    );
+  });
+
+  it("free text at a send_list node closes the run the same way", async () => {
+    h.state.nodes = nodesEndingIn("pick");
+    h.state.activeRuns = [
+      { ...RUN, current_node_key: "pick", vars: { name: "Alice" } },
+    ];
+
     const result = await dispatch(text("huh?"));
 
-    expect(result).toMatchObject({ consumed: true, outcome: "fallback_fired" });
-    expect(h.sendButtons).toHaveBeenCalledTimes(1);
-    expect(h.sendButtons.mock.calls[0][0].bodyText).toBe(
-      "Hi Alice, please choose an option.",
-    );
-    expect(h.sendButtons.mock.calls[0][0].buttons[0]).toEqual({
-      id: "yes",
-      title: "Yes, Alice",
+    expect(result).toMatchObject({
+      consumed: false,
+      outcome: "handed_off",
     });
+    expect(h.sendList).toHaveBeenCalledTimes(0);
+    expect(h.state.updates).toContainEqual(
+      expect.objectContaining({
+        table: "flow_runs",
+        row: expect.objectContaining({
+          status: "handed_off",
+          end_reason: "free_text_at_interactive_node",
+        }),
+      }),
+    );
+  });
+
+  it("an interactive tap still advances the run (incl. the btn3 greeting shape)", async () => {
+    // A tap must keep consumed:true + outcome completed — the
+    // Welcome "Baat Krein" greeting path in the webhook keys off
+    // exactly that shape.
+    h.state.activeRuns = [
+      { ...RUN, current_node_key: "choose", vars: { name: "Alice" } },
+    ];
+
+    const result = await dispatch({
+      kind: "interactive_reply",
+      reply_id: "yes",
+      reply_title: "Yes, Alice",
+      meta_message_id: "m-tap-yes",
+    });
+
+    expect(result).toMatchObject({
+      consumed: true,
+      flow_run_id: "run-1",
+      outcome: "completed",
+    });
+  });
+
+  it("reprompt is preserved for collect_input (free text IS expected there)", async () => {
+    // Run suspended on the collect_input prompt; the customer sends
+    // blank text, which cannot be captured — the fallback reprompts
+    // the question and the run stays alive.
+    h.state.activeRuns = [{ ...RUN, current_node_key: "ask_name" }];
+
+    const result = await dispatch(text("   "));
+
+    expect(result).toMatchObject({
+      consumed: true,
+      outcome: "fallback_fired",
+    });
+    expect(h.state.updates).toContainEqual(
+      expect.objectContaining({
+        table: "flow_runs",
+        row: expect.objectContaining({ reprompt_count: 1 }),
+      }),
+    );
+    // The run was NOT ended.
+    expect(h.state.updates).not.toContainEqual(
+      expect.objectContaining({
+        table: "flow_runs",
+        row: expect.objectContaining({ status: "handed_off" }),
+      }),
+    );
   });
 
   it("a send failure (e.g. an interpolated title over Meta's limit) is logged and fails the run", async () => {

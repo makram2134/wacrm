@@ -44,6 +44,7 @@ import type { PoolKey } from './key-pool'
 import { isMissingColumnError } from '@/lib/sales/db'
 import { buildSystemPrompt } from './defaults'
 import {
+  buildMemoryAwareHandoffFallback,
   buildMemorySection,
   loadConversationMemory,
   refreshConversationMemory,
@@ -94,6 +95,13 @@ import {
  * need?" ask, not a services/price reply, so the link is not
  * relevant — it goes out only when it is (see
  * WEBSITE_LINK_INSTRUCTION below).
+ *
+ * MEMORY GUARD (2026-12-10): this generic ask is the LAST resort.
+ * The dispatcher tries `buildMemoryAwareHandoffFallback(memory)`
+ * first — when the 24h memory already records what the customer
+ * wants, the reply references it instead of re-asking "exactly
+ * kya chahiye". This constant only goes out when the memory holds
+ * nothing usable, i.e. the need genuinely is not recorded.
  */
 export const PINNED_ON_HANDOFF_FALLBACK =
   'Ji, batayein aapko exactly kya chahiye? Apni requirement tafseel se batayein.'
@@ -726,7 +734,15 @@ export async function dispatchInboundToAiReply(
       // handoff behaviour — only the explicit per-chat pin overrides it.
       if (handoff || !text) {
         if (aiOverride) {
-          replyText = text || PINNED_ON_HANDOFF_FALLBACK
+          // Memory guard: the 24h memory was loaded before the model
+          // call — when it already records what this customer wants,
+          // reference it instead of sending the generic "exactly kya
+          // chahiye?" ask below. Only when the memory holds nothing
+          // usable does the generic fallback go out.
+          replyText =
+            text ||
+            buildMemoryAwareHandoffFallback(memory) ||
+            PINNED_ON_HANDOFF_FALLBACK
         } else {
           // The model can't (or shouldn't) answer — stop auto-replying on
           // this thread and hand it to a human. We (a) pause the bot here
