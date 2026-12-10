@@ -321,13 +321,39 @@ function latestRequestLine(summary: string): string | null {
  *     reply. A bare greeting ("hi") is not a request — it returns
  *     null, so the caller keeps the generic fallback.
  *
- * Returns null when the memory holds nothing usable, so the caller
- * keeps the generic fallback (asking is honest then — the need
- * genuinely is not recorded).
+ * STALE-CONTEXT FIX (2026-12-10): the memory is loaded BEFORE the
+ * model call and its refresh lands AFTER the reply, so its "Latest
+ * request" can still name the PREVIOUS message — live case: memory
+ * said "Mashallah 🔥" while the customer had just asked whether a
+ * permanently banned Facebook ID can be recovered, and the fallback
+ * quoted the old message. The dispatcher therefore passes the
+ * actual latest inbound text (`latestInboundText`, already loaded
+ * before the model call); it wins FIRST — a real question/request
+ * there is quoted as the holding reply, and the stored-memory
+ * details/latest path applies only when the latest inbound is a
+ * bare greeting (or empty). The stored details-confirm path is
+ * kept only for that case, i.e. only when it is not contradicted
+ * by a newer, different question.
+ *
+ * Returns null when neither the latest inbound nor the memory
+ * holds anything usable, so the caller keeps the generic fallback
+ * (asking is honest then — the need genuinely is not recorded).
  */
 export function buildMemoryAwareHandoffFallback(
   memory: ConversationMemory | null | undefined,
+  latestInboundText?: string | null,
 ): string | null {
+  // The actual message being answered — never the stored request,
+  // which may predate it (see above). A persisted voice-note
+  // transcript rides in as "[Voice message] <transcript>": strip
+  // the marker so it is never quoted back at the customer.
+  const latest = (latestInboundText ?? '')
+    .replace(/^\[Voice message\]\s*/, '')
+    .trim()
+  // A bare greeting carries no need to reference.
+  if (latest.length >= 8) {
+    return handoffHoldingReply(latest)
+  }
   if (!memory || !memory.summary.trim()) return null
   const details = detailsLine(memory.summary)
   if (details) {
@@ -342,18 +368,23 @@ export function buildMemoryAwareHandoffFallback(
       )
     }
   }
-  const latest = latestRequestLine(memory.summary)
-  if (latest) {
-    const request = latest.replace(/^Latest request:\s*/, '').trim()
+  const latestStored = latestRequestLine(memory.summary)
+  if (latestStored) {
+    const request = latestStored.replace(/^Latest request:\s*/, '').trim()
     // A bare greeting carries no need to reference.
     if (request.length >= 8) {
-      return (
-        `Ji, aapka message mil gaya hai — aapne bataya tha: "${request}". ` +
-        `Hum is par aapki madad kar rahe hain, koi update ho to yahin batayenge.`
-      )
+      return handoffHoldingReply(request)
     }
   }
   return null
+}
+
+/** Holding reply quoting the customer's actual message back. */
+function handoffHoldingReply(request: string): string {
+  return (
+    `Ji, aapka message mil gaya hai — aapne bataya tha: "${request}". ` +
+    `Hum is par aapki madad kar rahe hain, koi update ho to yahin batayenge.`
+  )
 }
 
 export interface RefreshConversationMemoryArgs {

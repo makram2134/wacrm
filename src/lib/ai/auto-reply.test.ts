@@ -1153,6 +1153,74 @@ describe('dispatchInboundToAiReply — pinned-on handoff (2026-12-07 bug)', () =
     )
   })
 
+  it('STALE-CONTEXT (2026-12-10): a marker-only handoff quotes the ACTUAL latest question, never the stale stored request', async () => {
+    // Live case, conversation 4d0cb6c7 ("Hacker Net"): the stored
+    // memory's latest request was still the previous message
+    // "Mashallah 🔥" — the memory refresh lands AFTER the reply —
+    // while the triggering inbound asked whether a permanently
+    // banned Facebook ID can be recovered. The model returned only
+    // [[HANDOFF]] (4 completion tokens) and the fallback quoted the
+    // OLD message. The actual latest inbound must win.
+    pinnedConv()
+    h.state.memory = {
+      conversation_id: 'conv-1',
+      account_id: 'acct-1',
+      contact_id: 'contact-1',
+      summary: 'Latest request: Mashallah 🔥',
+      updated_at: '2026-12-10T13:10:53.000Z',
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    }
+    h.latestInboundMessage.mockResolvedValue({
+      id: 'wamid.inbound-1',
+      content_type: 'text',
+      content_text:
+        "Dear muje ap ye btao k fb ki Meri khud ki I'd permanent ban ho Gai h wo recover ho sakti h kia ??",
+      media_url: null,
+      media_type: null,
+      created_at: '2026-12-10T13:11:42.000Z',
+    })
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await dispatchInboundToAiReply(ARGS)
+    const sent = h.engineSendText.mock.calls[0][0].text as string
+    expect(sent).toContain('permanent ban')
+    expect(sent).toContain('recover ho sakti h kia')
+    expect(sent).not.toContain('Mashallah')
+    expect(h.engineSendText).not.toHaveBeenCalledWith(
+      expect.objectContaining({ text: PINNED_ON_HANDOFF_FALLBACK }),
+    )
+    expect(h.state.updates).toHaveLength(0)
+    expect(h.state.updatePayload).toBeNull()
+  })
+
+  it('STALE-CONTEXT (2026-12-10): a bare-greeting latest inbound still uses the stored-memory details path', async () => {
+    pinnedConv()
+    h.state.memory = {
+      conversation_id: 'conv-1',
+      account_id: 'acct-1',
+      contact_id: 'contact-1',
+      summary:
+        'Latest request: mujhe TikTok 1000 Likes chahiye\n' +
+        'Details already given: TikTok 1000 Likes x1000 @ Rs 150',
+      updated_at: '2026-12-09T10:00:00.000Z',
+      expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    }
+    h.latestInboundMessage.mockResolvedValue({
+      id: 'wamid.inbound-1',
+      content_type: 'text',
+      content_text: 'salam',
+      media_url: null,
+      media_type: null,
+      created_at: '2026-12-10T13:11:42.000Z',
+    })
+    h.generateReply.mockResolvedValue({ text: '', handoff: true })
+    await dispatchInboundToAiReply(ARGS)
+    const sent = h.engineSendText.mock.calls[0][0].text as string
+    expect(sent).toContain('TikTok 1000 Likes x1000')
+    expect(sent).toContain('confirm kar dein')
+    expect(sent).not.toMatch(/kya chahiye/i)
+    expect(h.state.updates).toHaveLength(0)
+  })
+
   it('still pauses and does not send on handoff when the chat is NOT pinned on — even with reply text', async () => {
     h.generateReply.mockResolvedValue({
       text: 'Batayein aapko kaunsa package chahiye?',

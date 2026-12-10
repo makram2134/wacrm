@@ -111,11 +111,14 @@ import {
  * WEBSITE_LINK_INSTRUCTION below).
  *
  * MEMORY GUARD (2026-12-10): this generic ask is the LAST resort.
- * The dispatcher tries `buildMemoryAwareHandoffFallback(memory)`
- * first — when the 24h memory already records what the customer
- * wants, the reply references it instead of re-asking "exactly
- * kya chahiye". This constant only goes out when the memory holds
- * nothing usable, i.e. the need genuinely is not recorded.
+ * The dispatcher tries `buildMemoryAwareHandoffFallback(memory,
+ * latestInboundText)` first — the actual latest inbound wins over
+ * the stored memory (whose "Latest request" can still name the
+ * previous message), and when the latest inbound is only a greeting
+ * the stored memory records what the customer wants, so the reply
+ * references it instead of re-asking "exactly kya chahiye". This
+ * constant only goes out when neither holds anything usable, i.e.
+ * the need genuinely is not recorded.
  */
 export const PINNED_ON_HANDOFF_FALLBACK =
   'Ji, batayein aapko exactly kya chahiye? Apni requirement tafseel se batayein.'
@@ -412,6 +415,12 @@ export async function dispatchInboundToAiReply(
       mediaUrl: string
       mediaType: string | null
     } | null = null
+    // Transcript of the pending voice note, when transcription
+    // succeeds: the audio row carries no text, so without this the
+    // handoff fallback below would quote a stale stored request
+    // instead of what the customer just said — the same
+    // stale-context class as the 2026-12-10 text case.
+    let transcribedVoiceText: string | null = null
     // Set when the latest inbound IS a voice note but this account
     // cannot transcribe it (non-Gemini provider): there is no
     // transcript to answer from.
@@ -489,6 +498,7 @@ export async function dispatchInboundToAiReply(
           mimeType: pendingVoice.mediaType || 'audio/ogg',
         })
         messages.push({ role: 'user', content: `[Voice message] ${transcript}` })
+        transcribedVoiceText = transcript
         // Fire-and-forget: the reply doesn't depend on it, and the
         // retrieval + model call below give it seconds to land. A
         // failed persist only loses the next turn's memory of this
@@ -868,9 +878,21 @@ export async function dispatchInboundToAiReply(
           // reference it instead of sending the generic "exactly kya
           // chahiye?" ask below. Only when the memory holds nothing
           // usable does the generic fallback go out.
+          // STALE-CONTEXT FIX (2026-12-10): the memory's "Latest
+          // request" can still name the PREVIOUS message — the
+          // refresh lands after the reply — so the actual latest
+          // inbound text goes in first and wins over the stored
+          // request whenever it is a real question/request (a voice
+          // note's fresh transcript counts too: its row has no
+          // text). The stored-memory path applies only when the
+          // latest inbound is a bare greeting or empty.
           replyText =
             text ||
-            buildMemoryAwareHandoffFallback(memory) ||
+            buildMemoryAwareHandoffFallback(
+              memory,
+              latestInbound?.content_text?.trim() ||
+                transcribedVoiceText,
+            ) ||
             PINNED_ON_HANDOFF_FALLBACK
         } else {
           // The model can't (or shouldn't) answer — stop auto-replying on

@@ -245,6 +245,83 @@ describe('buildMemoryAwareHandoffFallback (2026-12-10 memory guard)', () => {
   })
 })
 
+describe('buildMemoryAwareHandoffFallback — stale-context fix (2026-12-10)', () => {
+  // Live case: conversation 4d0cb6c7 ("Hacker Net") — the stored
+  // memory's latest request was still the previous message
+  // "Mashallah 🔥" (refresh lands after the reply) while the
+  // customer had just asked whether a permanently banned Facebook
+  // ID can be recovered. The model returned only [[HANDOFF]] and
+  // the fallback quoted the OLD message. The actual latest inbound
+  // must win over the stored request.
+  const FB_QUESTION =
+    "Dear muje ap ye btao k fb ki Meri khud ki I'd permanent ban ho Gai h wo recover ho sakti h kia ??"
+  const staleMemory = () =>
+    memory({ summary: 'Latest request: Mashallah 🔥' })
+
+  it('quotes the actual latest question, never the stale stored request', () => {
+    const fallback = buildMemoryAwareHandoffFallback(
+      staleMemory(),
+      FB_QUESTION,
+    )
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('permanent ban')
+    expect(fallback).toContain('recover ho sakti h kia')
+    expect(fallback).not.toContain('Mashallah')
+  })
+
+  it('quotes the actual latest question even when the memory holds stored details', () => {
+    const fallback = buildMemoryAwareHandoffFallback(memory(), FB_QUESTION)
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('permanent ban')
+    expect(fallback).not.toContain('Mashallah')
+    expect(fallback).not.toContain('TikTok 1000 Likes')
+  })
+
+  it('quotes the actual latest question when there is no stored memory at all', () => {
+    const fallback = buildMemoryAwareHandoffFallback(null, FB_QUESTION)
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('permanent ban')
+  })
+
+  it('a bare-greeting latest inbound still uses the stored-memory details path', () => {
+    const fallback = buildMemoryAwareHandoffFallback(memory(), 'salam')
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('TikTok 1000 Likes x1000')
+    expect(fallback).toContain('confirm kar dein')
+  })
+
+  it('a bare-greeting latest inbound still quotes the stored latest request when no details exist', () => {
+    const fallback = buildMemoryAwareHandoffFallback(
+      memory({
+        summary: 'Latest request: mujhe TikTok likes chahiye, price bata dein',
+      }),
+      'hi',
+    )
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('mujhe TikTok likes chahiye, price bata dein')
+  })
+
+  it('an empty latest inbound falls back to the stored-memory path', () => {
+    expect(buildMemoryAwareHandoffFallback(memory(), '')).toContain(
+      'TikTok 1000 Likes x1000',
+    )
+    expect(buildMemoryAwareHandoffFallback(memory())).toContain(
+      'TikTok 1000 Likes x1000',
+    )
+  })
+
+  it('strips the "[Voice message]" marker off a transcribed latest inbound', () => {
+    const fallback = buildMemoryAwareHandoffFallback(
+      staleMemory(),
+      '[Voice message] fb ki id permanent ban ho gai hai, recover ho sakti hai kia',
+    )
+    expect(fallback).not.toBeNull()
+    expect(fallback).toContain('fb ki id permanent ban ho gai hai')
+    expect(fallback).not.toContain('[Voice message]')
+    expect(fallback).not.toContain('Mashallah')
+  })
+})
+
 describe('buildConversationSummary (rule-based, no LLM)', () => {
   it('extracts service, quantity and price from the turns', () => {
     const messages: ChatMessage[] = [
