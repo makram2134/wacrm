@@ -217,6 +217,13 @@ export function getNotificationPermission(): BrowserNotifyPermission {
 /** The JavaScript bridge the WA CRM Inbox Android app injects. */
 export interface WacrmAppBridge {
   showNotification(title: string, body: string, conversationId: string): void;
+  /**
+   * FCM registration status as a space-separated key=value string,
+   * e.g. "registered=yes last=ok …" / "registered=no last=http_401 …"
+   * / "registered=unknown" (see PushRegistration.getStatus in the
+   * shell). Absent on older shells.
+   */
+  getPushStatus?(): string;
 }
 
 declare global {
@@ -238,17 +245,64 @@ export function isAppBridgeAvailable(): boolean {
 }
 
 /**
+ * Parse the shell's getPushStatus() string. Only an explicit
+ * "registered=yes" counts — "no", "unknown", a missing method, or
+ * anything unparseable means push is NOT confirmed.
+ */
+export function parsePushStatusRegistered(status: unknown): boolean {
+  return typeof status === "string" && /^registered=yes(\s|$)/.test(status.trim());
+}
+
+/** How long a getPushStatus() answer is trusted before re-asking. */
+export const PUSH_STATUS_CACHE_MS = 60_000;
+
+let pushStatusCache: { registered: boolean; at: number } | null = null;
+
+/**
+ * Whether the shell has confirmed FCM push registration, so the
+ * server push covers foreground/background/closed and the bridge
+ * notification would only double-notify. Cached for
+ * PUSH_STATUS_CACHE_MS (registration can flip after sign-in, so not
+ * forever); any error or absence reads as not-registered, which
+ * keeps the bridge path — the safe fallback.
+ */
+export function isAppPushRegistered(now: number = Date.now()): boolean {
+  if (pushStatusCache && now - pushStatusCache.at < PUSH_STATUS_CACHE_MS) {
+    return pushStatusCache.registered;
+  }
+  let registered = false;
+  try {
+    const bridge = getAppBridge();
+    if (bridge && typeof bridge.getPushStatus === "function") {
+      registered = parsePushStatusRegistered(bridge.getPushStatus());
+    }
+  } catch {
+    registered = false;
+  }
+  pushStatusCache = { registered, at: now };
+  return registered;
+}
+
+/**
  * Show a native app notification via the bridge. Returns false when the
  * bridge is absent (not in the app) or the call throws — callers fall
  * back to the browser Notification API.
+ *
+ * When FCM push registration is confirmed the bridge call is skipped
+ * (the server push already posts the alert in every app state) and
+ * this returns true — handled, no fallback. `force` bypasses that
+ * suppression for an explicit user action (the Settings test alert),
+ * which must show something even when push is healthy.
  */
 export function showAppNotification(
   title: string,
   body: string,
   conversationId: string,
+  opts?: { force?: boolean },
 ): boolean {
   const bridge = getAppBridge();
   if (!bridge) return false;
+  if (!opts?.force && isAppPushRegistered()) return true;
   try {
     bridge.showNotification(title, body, conversationId);
     return true;

@@ -1536,6 +1536,9 @@ async function processMessage(
       title: contactRecord.name || identityDisplayName(identity),
       body: contentText || `[${message.type}]`,
       conversationId: conversation.id,
+      // Internal row id (non-empty here: replays returned above), so
+      // the app can dedupe the push against the realtime INSERT.
+      messageId: insertedRows[0].id as string,
     }),
     new Promise((resolve) =>
       setTimeout(resolve, INBOUND_PUSH_WAIT_MS),

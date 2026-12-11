@@ -10,6 +10,7 @@ import {
   getAppBridge,
   getNotificationPermission,
   isAppBridgeAvailable,
+  parsePushStatusRegistered,
   pickContactDisplayName,
   readBrowserNotifyPref,
   shouldNotifyForMessage,
@@ -367,5 +368,128 @@ describe("app bridge (WA CRM Inbox WebView)", () => {
       },
     });
     expect(showAppNotification("t", "b", "c1")).toBe(false);
+  });
+});
+
+describe("bridge suppression when FCM push is registered", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  it("parses only an explicit registered=yes as registered", () => {
+    expect(parsePushStatusRegistered("registered=yes last=ok at=2026-12-11")).toBe(true);
+    expect(parsePushStatusRegistered("registered=yes")).toBe(true);
+    expect(parsePushStatusRegistered("registered=no last=http_401")).toBe(false);
+    expect(parsePushStatusRegistered("registered=unknown")).toBe(false);
+    expect(parsePushStatusRegistered("registered=yesplease")).toBe(false);
+    expect(parsePushStatusRegistered("")).toBe(false);
+    expect(parsePushStatusRegistered(undefined)).toBe(false);
+    expect(parsePushStatusRegistered(null)).toBe(false);
+  });
+
+  // Fresh module per test: the push-status answer is cached at module
+  // level, so each scenario needs its own cache.
+  async function freshModule() {
+    vi.resetModules();
+    return import("./browser-notify");
+  }
+
+  it("skips the bridge call when push registration is confirmed", async () => {
+    const calls: Array<[string, string, string]> = [];
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: (t: string, b: string, c: string) => {
+          calls.push([t, b, c]);
+        },
+        getPushStatus: () => "registered=yes last=ok",
+      },
+    });
+    const mod = await freshModule();
+    // Handled by the server push — true, but no bridge call (no double).
+    expect(mod.showAppNotification("Ali", "Hi", "c1")).toBe(true);
+    expect(calls).toEqual([]);
+  });
+
+  it("force still shows the bridge alert (Settings test) when push is registered", async () => {
+    const calls: Array<[string, string, string]> = [];
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: (t: string, b: string, c: string) => {
+          calls.push([t, b, c]);
+        },
+        getPushStatus: () => "registered=yes last=ok",
+      },
+    });
+    const mod = await freshModule();
+    expect(mod.showAppNotification("Test", "Body", "", { force: true })).toBe(true);
+    expect(calls).toEqual([["Test", "Body", ""]]);
+  });
+
+  it("keeps the bridge call when push is not registered", async () => {
+    const calls: Array<[string, string, string]> = [];
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: (t: string, b: string, c: string) => {
+          calls.push([t, b, c]);
+        },
+        getPushStatus: () => "registered=no last=http_401",
+      },
+    });
+    const mod = await freshModule();
+    expect(mod.showAppNotification("Ali", "Hi", "c1")).toBe(true);
+    expect(calls).toEqual([["Ali", "Hi", "c1"]]);
+  });
+
+  it("keeps the bridge call on older shells without getPushStatus", async () => {
+    const calls: Array<[string, string, string]> = [];
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: (t: string, b: string, c: string) => {
+          calls.push([t, b, c]);
+        },
+      },
+    });
+    const mod = await freshModule();
+    expect(mod.showAppNotification("Ali", "Hi", "c1")).toBe(true);
+    expect(calls).toEqual([["Ali", "Hi", "c1"]]);
+  });
+
+  it("falls back to the bridge when getPushStatus throws", async () => {
+    const calls: Array<[string, string, string]> = [];
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: (t: string, b: string, c: string) => {
+          calls.push([t, b, c]);
+        },
+        getPushStatus: () => {
+          throw new Error("bridge down");
+        },
+      },
+    });
+    const mod = await freshModule();
+    expect(mod.showAppNotification("Ali", "Hi", "c1")).toBe(true);
+    expect(calls).toEqual([["Ali", "Hi", "c1"]]);
+  });
+
+  it("caches the status answer instead of asking on every message", async () => {
+    let statusCalls = 0;
+    vi.stubGlobal("window", {
+      WacrmApp: {
+        showNotification: () => {},
+        getPushStatus: () => {
+          statusCalls += 1;
+          return "registered=yes last=ok";
+        },
+      },
+    });
+    const mod = await freshModule();
+    const t0 = 1_000_000;
+    expect(mod.isAppPushRegistered(t0)).toBe(true);
+    expect(mod.isAppPushRegistered(t0 + 30_000)).toBe(true);
+    expect(statusCalls).toBe(1);
+    // After the cache window it re-asks (registration can flip).
+    expect(mod.isAppPushRegistered(t0 + mod.PUSH_STATUS_CACHE_MS + 1)).toBe(true);
+    expect(statusCalls).toBe(2);
   });
 });

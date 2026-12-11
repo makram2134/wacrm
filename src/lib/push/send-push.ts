@@ -2,10 +2,19 @@
 // Send an FCM push to every Android device registered for an
 // account when a new customer WhatsApp message arrives.
 //
-// Data-only message (no "notification" payload): the app's
-// MyFirebaseMessagingService always receives it — foreground and
-// background — and builds the notification itself, with the
-// conversation deep link and the total unread badge count.
+// Notification + data message, high priority. A data-only,
+// normal-priority message is deferred or dropped outright when the
+// app is killed (MIUI especially), so the payload now carries a
+// "notification" block the system posts itself when the app is
+// backgrounded/killed, plus the same fields in "data" for the app's
+// MyFirebaseMessagingService, which still receives the message in
+// the foreground and builds the notification itself (conversation
+// deep link, total unread badge count). The Android tag/collapse
+// key are the conversation id, so repeat messages from one customer
+// replace the previous alert instead of stacking. No clickAction:
+// the shell declares no such intent filter — a system-posted tap
+// delivers the data extras to the launcher activity, which reads
+// conversation_id from them.
 //
 // Best-effort by design: this never throws. A missing Firebase key,
 // a failed send, or a stale token table must never break the
@@ -38,7 +47,19 @@ export interface NewMessagePush {
   body: string;
   /** Conversation opened when the notification is tapped. */
   conversationId: string;
+  /**
+   * Internal id of the inserted message row, when the caller has it.
+   * Carried in data.message_id so the app can dedupe/reconcile; the
+   * send works the same without it (empty string on the wire).
+   */
+  messageId?: string;
 }
+
+/** Android notification channel the shell creates (MyFirebaseMessagingService.CHANNEL_ID). */
+const ANDROID_CHANNEL_ID = 'wacrm_messages';
+
+/** Keep an undeliverable push queued at FCM for a day, then drop it. */
+const ANDROID_TTL_MS = 24 * 60 * 60 * 1000;
 
 const INVALID_TOKEN_CODES = new Set([
   'messaging/registration-token-not-registered',
@@ -90,7 +111,15 @@ export async function sendNewMessagePushWith(
         (tokenRows ?? []).map((r: { token: string }) => r.token as string)
       ),
     ];
-    if (tokens.length === 0) return;
+    if (tokens.length === 0) {
+      // Not an error, but never silent: an account with no registered
+      // devices gets no push at all, and this line is how support
+      // tells "app never registered" apart from "FCM failed".
+      console.warn(
+        `[push] no registered devices for account ${input.accountId.slice(0, 8)}… — skipping push`
+      );
+      return;
+    }
 
     // Total unread conversations for the badge count. Read AFTER the
     // webhook's unread bump, so the number on the phone matches the
@@ -106,16 +135,53 @@ export async function sendNewMessagePushWith(
       0
     );
 
+    const title = truncate(input.title || 'WhatsApp', 100);
+    const body = truncate(input.body || 'New message', 200);
+
     // FCM data values must be strings; keep the payload well under
     // the 4 KiB data-message limit.
     const data = {
-      title: truncate(input.title || 'WhatsApp', 100),
-      body: truncate(input.body || 'New message', 200),
+      title,
+      body,
       conversation_id: input.conversationId,
       unread_count: String(unreadTotal),
+      message_id: input.messageId ?? '',
     };
 
-    const response = await messaging.sendEachForMulticast({ tokens, data });
+    const response = await messaging.sendEachForMulticast({
+      tokens,
+      // System-posted when the app is backgrounded/killed; the app
+      // still gets the full message (notification + data) in the
+      // foreground via onMessageReceived.
+      notification: { title, body },
+      data,
+      android: {
+        // High priority so a killed/backgrounded app on aggressive
+        // OEM battery management (MIUI) is woken for delivery
+        // instead of the message being deferred indefinitely.
+        priority: 'high',
+        collapseKey: input.conversationId,
+        ttl: ANDROID_TTL_MS,
+        notification: {
+          channelId: ANDROID_CHANNEL_ID,
+          // One alert per conversation: a newer message replaces
+          // the previous notification for the same customer.
+          tag: input.conversationId,
+        },
+      },
+    });
+
+    // Per-token failure detail (error code + token suffix only —
+    // never the full token): the summary counts below can't tell a
+    // stale token from a quota/auth problem.
+    response.responses.forEach((r: SendResponse, i: number) => {
+      if (!r.success) {
+        console.warn(
+          `[push] delivery failed for token …${tokens[i].slice(-6)}: ` +
+            `${r.error?.code ?? 'unknown error'}`
+        );
+      }
+    });
 
     const invalidTokens = response.responses
       .map((r: SendResponse, i: number) =>

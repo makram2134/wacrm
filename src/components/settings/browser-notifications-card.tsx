@@ -106,7 +106,10 @@ export function BrowserNotificationsCard({ className }: { className?: string }) 
   const sendTest = () => {
     if (isApp) {
       // Empty conversation id: tapping the test alert opens the inbox.
-      if (!showAppNotification(t('testTitle'), t('testBody'), '')) {
+      // force: an explicit test must show even when FCM push is
+      // registered (the bridge is otherwise suppressed to avoid
+      // double-notifying alongside the server push).
+      if (!showAppNotification(t('testTitle'), t('testBody'), '', { force: true })) {
         toast.error(t('unsupported'));
       }
       return;
