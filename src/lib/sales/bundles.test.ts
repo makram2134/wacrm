@@ -7,7 +7,7 @@ describe('validateBundleItems', () => {
     const result = validateBundleItems(
       [
         { service_name: 'TikTok 1000 Likes', quantity: 2, unit_price_rs: 950 },
-        { service_name: 'TikTok 1000 Followers', quantity: 1, unit_price_rs: 589 },
+        { service_name: 'TikTok 1000 Followers', quantity: 1, unit_price_rs: 2499 },
       ],
       FALLBACK_PRICES,
     )

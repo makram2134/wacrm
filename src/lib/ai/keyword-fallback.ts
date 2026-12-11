@@ -61,62 +61,119 @@ interface KeywordRule {
 /**
  * Verified prices ONLY (2026-12-10 — TikTok 1000 Likes Rs 950 was
  * corrected 2026-12-09; the Rs 150 in the old store file was a
- * mistake). Never add a price here without the user verifying it.
+ * mistake; that Rs 150 survives ONLY as the separate 'TikTok Likes
+ * Low Quality' service below). Prices updated 2026-12-11 to the
+ * owner-approved table (per 1,000 unless noted): TikTok Likes 950,
+ * Followers 2499, Views 60, Comments 1699, Shares 250, Saves 350;
+ * Instagram Followers 1499, Views 70, Likes 499; YouTube
+ * Subscribers 3918, Likes 1058, 4000 Watch Time 15618; Facebook
+ * Page Followers 6518; CapCut PC Lifetime 13400, Android Monthly
+ * 3000, Android Yearly 9000; Canva 1 Month 598, 1 Year 3000.
+ * YouTube Views, Facebook Likes and Facebook Views have NO
+ * verified price: their rules below reply WITHOUT any number and
+ * must stay BEFORE the bare-metric defaults, or "facebook likes"
+ * would fall through to the TikTok Likes price. Never add a price
+ * here without the user verifying it.
  */
 const KEYWORD_RULES: KeywordRule[] = [
+  // Specific CapCut/Canva variants BEFORE the bare capcut/canva
+  // defaults below — "capcut android monthly" must not get the PC
+  // Lifetime price, and "canva 1 month" must not get the 1 Year one.
+  // ("month" also matches "monthly"; "year" also matches "yearly".)
+  {
+    service: "CapCut Android Monthly",
+    reply:
+      "Ji! CapCut Pro Android Monthly ke Rs 3000 hain. Order karne ke liye confirm karein, payment details bhej dete hain.",
+    all: ["capcut", "month"],
+  },
+  {
+    service: "CapCut Android Yearly",
+    reply:
+      "Ji! CapCut Pro Android Yearly ke Rs 9000 hain. Order karne ke liye confirm karein, payment details bhej dete hain.",
+    all: ["capcut", "year"],
+  },
   {
     service: "CapCut PC Lifetime",
     reply:
-      "Ji! CapCut PC Lifetime ke Rs 6700 hain. Order karne ke liye confirm karein, payment details bhej dete hain.",
+      "Ji! CapCut PC Lifetime ke Rs 13400 hain. Order karne ke liye confirm karein, payment details bhej dete hain.",
     all: ["capcut"],
+  },
+  {
+    service: "Canva 1 Month",
+    reply:
+      "Ji! Canva Pro 1 Month ke Rs 598 hain. Order karne ke liye confirm karein, payment details bhej dete hain.",
+    all: ["canva", "month"],
   },
   {
     service: "Canva 1 Year",
     reply:
-      "Ji! Canva Pro 1 Year ke Rs 1500 hain. Order karne ke liye confirm karein, payment details bhej dete hain.",
+      "Ji! Canva Pro 1 Year ke Rs 3000 hain. Order karne ke liye confirm karein, payment details bhej dete hain.",
     all: ["canva"],
   },
   {
     service: "YouTube 4000 Watch Time",
     reply:
-      "Ji! YouTube 4000 Watch Time ke Rs 7809 hain. Order karne ke liye apna channel link bhej dein.",
+      "Ji! YouTube 4000 Watch Time ke Rs 15618 hain. Order karne ke liye apna channel link bhej dein.",
     all: ["watch", "4000"],
   },
   {
     service: "YouTube 4000 Watch Time",
     reply:
-      "Ji! YouTube 4000 Watch Time ke Rs 7809 hain. Order karne ke liye apna channel link bhej dein.",
+      "Ji! YouTube 4000 Watch Time ke Rs 15618 hain. Order karne ke liye apna channel link bhej dein.",
     all: ["watchtime"],
   },
   {
     service: "YouTube Likes",
     reply:
-      "Ji! YouTube Likes (1000) ke Rs 529 hain. Order karne ke liye video ka link bhej dein.",
+      "Ji! YouTube Likes (1000) ke Rs 1058 hain. Order karne ke liye video ka link bhej dein.",
     all: ["youtube", "like"],
+  },
+  // NO verified price for YouTube Views — reply without any number.
+  // Must stay before the bare "view" default (TikTok Views) below.
+  {
+    service: "YouTube Views (no verified price)",
+    reply:
+      "Ji! YouTube Views ki price confirm karne ke liye hamari website https://ah-vision-store.vercel.app/ check karein ya support se rabta karein.",
+    all: ["youtube", "view"],
   },
   {
     service: "Instagram Followers",
     reply:
-      "Ji! Instagram Followers (1000) ke Rs 919 hain. Order karne ke liye apna Instagram username bhej dein.",
+      "Ji! Instagram Followers (1000) ke Rs 1499 hain. Order karne ke liye apna Instagram username bhej dein.",
     all: ["instagram", "follower"],
   },
   {
     service: "Instagram Likes",
     reply:
-      "Ji! Instagram Likes (1000) ke Rs 789 hain. Order karne ke liye post ka link bhej dein.",
+      "Ji! Instagram Likes (1000) ke Rs 499 hain. Order karne ke liye post ka link bhej dein.",
     all: ["instagram", "like"],
   },
   {
     service: "Instagram Views",
     reply:
-      "Ji! Instagram Views (1000) ke Rs 39 hain. Order karne ke liye post ka link bhej dein.",
+      "Ji! Instagram Views (1000) ke Rs 70 hain. Order karne ke liye post ka link bhej dein.",
     all: ["instagram", "view"],
   },
   {
     service: "Facebook Page Followers",
     reply:
-      "Ji! Facebook Page Followers (1000) ke Rs 3259 hain. Order karne ke liye apne page ka link bhej dein.",
+      "Ji! Facebook Page Followers (1000) ke Rs 6518 hain. Order karne ke liye apne page ka link bhej dein.",
     all: ["facebook", "follower"],
+  },
+  // NO verified price for Facebook Likes/Views — reply without any
+  // number. Must stay before the bare "like"/"view" defaults
+  // (TikTok prices) below; never quote a TikTok price for these.
+  {
+    service: "Facebook Likes (no verified price)",
+    reply:
+      "Ji! Facebook Likes ki price confirm karne ke liye hamari website https://ah-vision-store.vercel.app/ check karein ya support se rabta karein.",
+    all: ["facebook", "like"],
+  },
+  {
+    service: "Facebook Views (no verified price)",
+    reply:
+      "Ji! Facebook Views ki price confirm karne ke liye hamari website https://ah-vision-store.vercel.app/ check karein ya support se rabta karein.",
+    all: ["facebook", "view"],
   },
   {
     service: "TikTok Likes Low Quality",
@@ -127,7 +184,7 @@ const KEYWORD_RULES: KeywordRule[] = [
   {
     service: "TikTok Followers",
     reply:
-      "Ji! TikTok Followers (1000) ke Rs 459 hain. Order karne ke liye apna TikTok username bhej dein.",
+      "Ji! TikTok Followers (1000) ke Rs 2499 hain. Order karne ke liye apna TikTok username bhej dein.",
     all: ["tiktok", "follower"],
   },
   {
@@ -140,19 +197,37 @@ const KEYWORD_RULES: KeywordRule[] = [
   {
     service: "TikTok Views",
     reply:
-      "Ji! TikTok Views (1000) ke Rs 50 hain. Order karne ke liye video ka link bhej dein.",
+      "Ji! TikTok Views (1000) ke Rs 60 hain. Order karne ke liye video ka link bhej dein.",
     all: ["tiktok", "view"],
+  },
+  {
+    service: "TikTok Comments",
+    reply:
+      "Ji! TikTok Comments (1000) ke Rs 1699 hain. Order karne ke liye video ka link bhej dein.",
+    all: ["tiktok", "comment"],
+  },
+  {
+    service: "TikTok Shares",
+    reply:
+      "Ji! TikTok Shares (1000) ke Rs 250 hain. Order karne ke liye video ka link bhej dein.",
+    all: ["tiktok", "share"],
+  },
+  {
+    service: "TikTok Saves",
+    reply:
+      "Ji! TikTok Saves (1000) ke Rs 350 hain. Order karne ke liye video ka link bhej dein.",
+    all: ["tiktok", "save"],
   },
   {
     service: "YouTube Subscribers",
     reply:
-      "Ji! YouTube Subscribers (1000) ke Rs 1959 hain. Order karne ke liye apna channel link bhej dein.",
+      "Ji! YouTube Subscribers (1000) ke Rs 3918 hain. Order karne ke liye apna channel link bhej dein.",
     all: ["subscriber"],
   },
   {
     service: "TikTok Followers",
     reply:
-      "Ji! TikTok Followers (1000) ke Rs 459 hain. Order karne ke liye apna TikTok username bhej dein.",
+      "Ji! TikTok Followers (1000) ke Rs 2499 hain. Order karne ke liye apna TikTok username bhej dein.",
     all: ["follower"],
   },
   {
@@ -165,7 +240,7 @@ const KEYWORD_RULES: KeywordRule[] = [
   {
     service: "TikTok Views",
     reply:
-      "Ji! TikTok Views (1000) ke Rs 50 hain. Order karne ke liye video ka link bhej dein.",
+      "Ji! TikTok Views (1000) ke Rs 60 hain. Order karne ke liye video ka link bhej dein.",
     all: ["view"],
   },
 ];

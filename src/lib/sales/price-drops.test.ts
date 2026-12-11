@@ -9,19 +9,24 @@ describe('diffPriceDrops', () => {
     // Rs 150 can no longer occur).
     const drops = diffPriceDrops(FALLBACK_PRICES, [
       { service_name: 'TikTok 1000 Likes', price_rs: 1000 },
-      { service_name: 'Canva Pro (1 Month)', price_rs: 299 },
+      { service_name: 'Canva Pro (1 Month)', price_rs: 598 },
     ])
     expect(drops).toEqual([
       { serviceName: 'TikTok 1000 Likes', oldPriceRs: 1000, newPriceRs: 950 },
     ])
   })
 
-  it('uses the lowest tier when a service has several prices', () => {
-    const drops = diffPriceDrops(FALLBACK_PRICES, [
-      { service_name: 'TikTok 1000 Followers', price_rs: 500 },
+  it('uses the lowest tier when a service has several prices (synthetic tiers)', () => {
+    // No fallback service is multi-tier since 2026-12-11; pin the
+    // lowest-tier logic with a synthetic entry.
+    const tiered = [
+      { category: 'TikTok', name: 'Synthetic Tiered Service', prices: [400, 600] },
+    ]
+    const drops = diffPriceDrops(tiered, [
+      { service_name: 'Synthetic Tiered Service', price_rs: 500 },
     ])
     expect(drops).toEqual([
-      { serviceName: 'TikTok 1000 Followers', oldPriceRs: 500, newPriceRs: 459 },
+      { serviceName: 'Synthetic Tiered Service', oldPriceRs: 500, newPriceRs: 400 },
     ])
   })
 

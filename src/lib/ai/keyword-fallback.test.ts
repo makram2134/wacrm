@@ -154,10 +154,10 @@ beforeEach(() => {
 });
 
 describe("keywordFallbackReply — pure matcher", () => {
-  it("matches the Dill Sa Dill Tak message to TikTok Followers Rs 459", () => {
+  it("matches the Dill Sa Dill Tak message to TikTok Followers Rs 2499", () => {
     const hit = keywordFallbackReply("TikTok followers or like");
     expect(hit?.service).toBe("TikTok Followers");
-    expect(hit?.reply).toContain("Rs 459");
+    expect(hit?.reply).toContain("Rs 2499");
     expect(hit?.reply).toContain("TikTok Followers");
   });
 
@@ -165,17 +165,27 @@ describe("keywordFallbackReply — pure matcher", () => {
     const cases: Array<[string, string, string]> = [
       ["tiktok likes chahiye", "TikTok 1000 Likes", "Rs 950"],
       ["low quality tiktok likes", "TikTok Likes Low Quality", "Rs 150"],
-      ["tiktok views", "TikTok Views", "Rs 50"],
-      ["tiktok followers", "TikTok Followers", "Rs 459"],
-      ["instagram followers", "Instagram Followers", "Rs 919"],
-      ["instagram likes", "Instagram Likes", "Rs 789"],
-      ["instagram views", "Instagram Views", "Rs 39"],
-      ["youtube subscribers", "YouTube Subscribers", "Rs 1959"],
-      ["youtube likes", "YouTube Likes", "Rs 529"],
-      ["youtube 4000 watch time", "YouTube 4000 Watch Time", "Rs 7809"],
-      ["facebook page followers", "Facebook Page Followers", "Rs 3259"],
-      ["capcut pro pc", "CapCut PC Lifetime", "Rs 6700"],
-      ["canva pro", "Canva 1 Year", "Rs 1500"],
+      ["tiktok views", "TikTok Views", "Rs 60"],
+      ["tiktok followers", "TikTok Followers", "Rs 2499"],
+      ["tiktok comments", "TikTok Comments", "Rs 1699"],
+      ["tiktok shares", "TikTok Shares", "Rs 250"],
+      ["tiktok saves", "TikTok Saves", "Rs 350"],
+      ["instagram followers", "Instagram Followers", "Rs 1499"],
+      ["instagram likes", "Instagram Likes", "Rs 499"],
+      ["instagram views", "Instagram Views", "Rs 70"],
+      ["youtube subscribers", "YouTube Subscribers", "Rs 3918"],
+      ["youtube likes", "YouTube Likes", "Rs 1058"],
+      ["youtube 4000 watch time", "YouTube 4000 Watch Time", "Rs 15618"],
+      ["facebook page followers", "Facebook Page Followers", "Rs 6518"],
+      ["capcut pro pc", "CapCut PC Lifetime", "Rs 13400"],
+      ["capcut", "CapCut PC Lifetime", "Rs 13400"],
+      ["capcut android monthly", "CapCut Android Monthly", "Rs 3000"],
+      ["capcut monthly", "CapCut Android Monthly", "Rs 3000"],
+      ["capcut android yearly", "CapCut Android Yearly", "Rs 9000"],
+      ["capcut yearly", "CapCut Android Yearly", "Rs 9000"],
+      ["canva pro", "Canva 1 Year", "Rs 3000"],
+      ["canva 1 month", "Canva 1 Month", "Rs 598"],
+      ["canva monthly", "Canva 1 Month", "Rs 598"],
     ];
     for (const [text, service, price] of cases) {
       const hit = keywordFallbackReply(text);
@@ -193,6 +203,25 @@ describe("keywordFallbackReply — pure matcher", () => {
     expect(keywordFallbackReply("subscribers")?.service).toBe(
       "YouTube Subscribers",
     );
+  });
+
+  it("never quotes a price for Facebook Likes/Views or YouTube Views (no verified price)", () => {
+    // These must NOT fall through to the bare-metric TikTok defaults
+    // ("likes" -> Rs 950, "views" -> Rs 60): the reply carries no
+    // number at all and sends the customer to website/support.
+    const cases: Array<[string, string]> = [
+      ["facebook likes chahiye", "Facebook Likes (no verified price)"],
+      ["facebook views ki price?", "Facebook Views (no verified price)"],
+      ["youtube views chahiye", "YouTube Views (no verified price)"],
+    ];
+    for (const [text, service] of cases) {
+      const hit = keywordFallbackReply(text);
+      expect(hit?.service, text).toBe(service);
+      expect(hit?.reply, text).toContain("website");
+      expect(hit?.reply, text).toContain("support");
+      expect(hit?.reply, text).not.toContain("Rs");
+      expect(hit?.reply, text).not.toMatch(/\d/);
+    }
   });
 
   it("returns null for an unmatched message (caller sends generic)", () => {
@@ -218,7 +247,7 @@ describe("sendKeywordFallbackIfNoReply", () => {
         accountId: "acc-1",
         conversationId: "conv-1",
         contactId: "ct-1",
-        text: expect.stringContaining("Rs 459"),
+        text: expect.stringContaining("Rs 2499"),
       }),
     );
   });

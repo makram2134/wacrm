@@ -13,7 +13,7 @@ function baseInput(overrides: Partial<DealCreateInput> = {}): DealCreateInput {
     description: '1K TikTok followers at a special price this week.',
     serviceName: 'TikTok 1000 Followers',
     serviceCategory: 'TikTok',
-    priceRs: 459,
+    priceRs: 2499,
     templateName: 'ah_vision_offer',
     ...overrides,
   };
@@ -21,19 +21,25 @@ function baseInput(overrides: Partial<DealCreateInput> = {}): DealCreateInput {
 
 describe('validateDealPrice', () => {
   it('accepts a verified store price for the service', () => {
-    const r = validateDealPrice(FALLBACK_PRICES, 'TikTok 1000 Followers', 459);
+    const r = validateDealPrice(FALLBACK_PRICES, 'TikTok 1000 Followers', 2499);
     expect(r.ok).toBe(true);
     if (r.ok) expect(r.entry.name).toBe('TikTok 1000 Followers');
   });
 
-  it('accepts any verified tier price', () => {
-    expect(validateDealPrice(FALLBACK_PRICES, 'TikTok 1000 Followers', 659).ok).toBe(true);
+  it('accepts any verified tier price (synthetic tiers)', () => {
+    // Followers is single-tier (Rs 2499) since 2026-12-11; pin the
+    // any-tier logic with a synthetic multi-tier entry.
+    const tiered = [
+      { category: 'TikTok', name: 'Synthetic Tiered Service', prices: [400, 600] },
+    ];
+    expect(validateDealPrice(tiered, 'Synthetic Tiered Service', 600).ok).toBe(true);
+    expect(validateDealPrice(tiered, 'Synthetic Tiered Service', 400).ok).toBe(true);
   });
 
   it('rejects an invented price, naming the verified ones', () => {
     const r = validateDealPrice(FALLBACK_PRICES, 'TikTok 1000 Followers', 100);
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error).toMatch(/459/);
+    if (!r.ok) expect(r.error).toMatch(/2499/);
   });
 
   it('rejects a service that is not in the store list', () => {

@@ -23,7 +23,7 @@ describe('findVerifiedService', () => {
 describe('computeTotal', () => {
   it('multiplies unit price by quantity', () => {
     expect(computeTotal(150, 3)).toBe(450)
-    expect(computeTotal(459, 1)).toBe(459)
+    expect(computeTotal(2499, 1)).toBe(2499)
   })
 })
 
@@ -47,16 +47,28 @@ describe('resolveOrderPricing', () => {
     const resolved = resolveOrderPricing(FALLBACK_PRICES, {
       service_name: 'Canva Pro (1 Month)',
     })
-    expect(resolved).toMatchObject({ quantity: 1, totalRs: 299 })
+    expect(resolved).toMatchObject({ quantity: 1, totalRs: 598 })
   })
 
-  it('accepts an explicit verified tier price', () => {
+  it('accepts an explicit verified tier price (synthetic tiers)', () => {
+    // TikTok 1000 Followers collapsed to a single Rs 2499 tier on
+    // 2026-12-11, so multi-tier logic is pinned synthetically.
+    const tiered = [
+      { category: 'TikTok', name: 'Synthetic Tiered Service', prices: [400, 600] },
+    ]
+    const resolved = resolveOrderPricing(tiered, {
+      service_name: 'Synthetic Tiered Service',
+      quantity: 1,
+      unit_price_rs: 600,
+    })
+    expect(resolved).toMatchObject({ unitPriceRs: 600, totalRs: 600 })
+  })
+
+  it('resolves TikTok 1000 Followers at its single Rs 2499 tier', () => {
     const resolved = resolveOrderPricing(FALLBACK_PRICES, {
       service_name: 'TikTok 1000 Followers',
-      quantity: 1,
-      unit_price_rs: 589,
     })
-    expect(resolved).toMatchObject({ unitPriceRs: 589, totalRs: 589 })
+    expect(resolved).toMatchObject({ unitPriceRs: 2499, totalRs: 2499 })
   })
 
   it('rejects a unit price that is not a verified tier', () => {
@@ -68,10 +80,13 @@ describe('resolveOrderPricing', () => {
     ).toEqual({ error: 'invalid_unit_price' })
   })
 
-  it('requires an explicit tier when the service has several prices', () => {
+  it('requires an explicit tier when the service has several prices (synthetic tiers)', () => {
+    const tiered = [
+      { category: 'TikTok', name: 'Synthetic Tiered Service', prices: [400, 600] },
+    ]
     expect(
-      resolveOrderPricing(FALLBACK_PRICES, {
-        service_name: 'TikTok 1000 Followers',
+      resolveOrderPricing(tiered, {
+        service_name: 'Synthetic Tiered Service',
       }),
     ).toEqual({ error: 'unit_price_required' })
   })
@@ -122,10 +137,10 @@ describe('resolveDiscountedPricing', () => {
       service_name: 'Canva Pro (1 Month)',
     })
     expect(resolved).toMatchObject({
-      totalRs: 299,
+      totalRs: 598,
       discountRs: 0,
       discountReason: null,
-      totalAfterDiscountRs: 299,
+      totalAfterDiscountRs: 598,
     })
   })
 

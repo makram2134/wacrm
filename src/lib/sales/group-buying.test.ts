@@ -18,7 +18,7 @@ function makeGroup(overrides: Partial<GroupOrderRow> = {}): GroupOrderRow {
     account_id: 'acct-1',
     service_name: 'TikTok 1000 Followers',
     quantity: 1,
-    unit_price_rs: 459,
+    unit_price_rs: 2499,
     threshold: 3,
     discount_pct: 10,
     status: 'open',
@@ -161,7 +161,7 @@ describe('buildGroupReadyText', () => {
 describe('validateGroupOrderInput', () => {
   const base = {
     service_name: 'TikTok 1000 Followers',
-    unit_price_rs: 459,
+    unit_price_rs: 2499,
     threshold: 3,
   };
 

@@ -14,14 +14,31 @@ describe('relatedCombos', () => {
     expect(combos).toHaveLength(2)
     const names = combos.map((c) => c.entry.name)
     expect(names).toContain('TikTok 1000 Views')
-    expect(names).toContain('TikTok 1000 Followers')
+    // Shares (Rs 250) beats Followers (Rs 2499) on the lowest-price
+    // tiebreak since the 2026-12-11 price update added it.
+    expect(names).toContain('TikTok 1000 Shares')
     expect(combos.every((c) => c.entry.category === 'TikTok')).toBe(true)
   })
 
   it('returns the lowest verified price for each combo', () => {
     const combos = relatedCombos(entry('TikTok 1000 Likes'), FALLBACK_PRICES)
-    const followers = combos.find((c) => c.entry.name === 'TikTok 1000 Followers')
-    expect(followers?.lowestPriceRs).toBe(459)
+    const shares = combos.find((c) => c.entry.name === 'TikTok 1000 Shares')
+    expect(shares?.lowestPriceRs).toBe(250)
+  })
+
+  it('uses the cheapest tier of a multi-tier combo (synthetic tiers)', () => {
+    // No fallback service is multi-tier since TikTok Followers
+    // collapsed to Rs 2499 (2026-12-11), so pin the lowest-tier
+    // logic with synthetic entries instead of dropping it.
+    const chosen = { category: 'TikTok', name: 'TikTok 1000 Likes', prices: [950] }
+    const tiered = {
+      category: 'TikTok',
+      name: 'TikTok 1000 Followers',
+      prices: [400, 600],
+    }
+    const combos = relatedCombos(chosen, [chosen, tiered])
+    expect(combos).toHaveLength(1)
+    expect(combos[0].lowestPriceRs).toBe(400)
   })
 
   it('pairs CapCut with Canva across categories', () => {

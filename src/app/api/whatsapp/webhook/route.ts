@@ -43,6 +43,7 @@ import {
   createSupabaseMarketingMenuStore,
   handleMarketingMenu,
 } from '@/lib/marketing/inbound-menu'
+import { handleOfferMenu, isOfferMenuInput } from '@/lib/marketing/offer-menu'
 import { parseReferral } from '@/lib/marketing/attribution'
 import { dispatchInboundToAiReply, isAiOverrideEnabled } from '@/lib/ai/auto-reply'
 import {
@@ -710,7 +711,8 @@ interface InboundDispatchContext {
 }
 
 /**
- * The dispatch pipeline for one inbound message: flow runner →
+ * The dispatch pipeline for one inbound message: offer menu
+ * (Order Now / See Prices) → flow runner →
  * Welcome "Baat Krein" greeting → automations → AI auto-reply →
  * keyword fallback. Runs after the message insert and the
  * already-done side effects (unread bump, FCM push) on the fresh
@@ -738,6 +740,49 @@ async function runInboundDispatch(ctx: InboundDispatchContext) {
   } = ctx
 
   // ============================================================
+  // Offer menu (Order Now / See Prices, 2026-12-11).
+  //
+  // Template quick-reply buttons carry no payload, so their taps
+  // arrive with interactive_reply_id = the button title. Before
+  // this handler nothing claimed those ids: no flow trigger, no
+  // automation reply_ids, and the AI gate deliberately skips
+  // non-`ai_` taps — the customer tapped and got silence.
+  //
+  // Stateless code handler (marketing-menu pattern), run BEFORE
+  // flow dispatch so an unrelated active flow run (e.g. Welcome
+  // parked at send_buttons) cannot hijack/reprompt the tap, and
+  // so it works whether AI is on, off, or owner-took-over — the
+  // customer explicitly tapped a menu button. A consumed tap
+  // suppresses flows, content automations and AI exactly like a
+  // flow-consumed message; relationship triggers below still
+  // fire (new-lead tag/assign is not a customer-facing reply).
+  // Spam-blocked contacts never reach it.
+  // ============================================================
+  let offerConsumed = false
+  if (!spamBlocked && !menuConsumed) {
+    try {
+      const offerResult = await handleOfferMenu({
+        accountId,
+        userId: configOwnerUserId,
+        contactId: contact.id,
+        conversationId,
+        interactiveReplyId,
+        text: contentText ?? messageTextBody ?? null,
+      })
+      offerConsumed = offerResult.consumed
+    } catch (err) {
+      console.error('[webhook] offer menu failed:', err)
+      // A matched input whose handler threw may already have sent;
+      // consuming prevents a second responder. Unmatched inputs
+      // fall through exactly as before.
+      offerConsumed = isOfferMenuInput(
+        interactiveReplyId,
+        contentText ?? messageTextBody ?? null,
+      )
+    }
+  }
+
+  // ============================================================
   // Flow runner dispatch.
   //
   // If the runner consumes the message (it either advanced an active
@@ -760,7 +805,7 @@ async function runInboundDispatch(ctx: InboundDispatchContext) {
   // the business can no longer message them, so no flow step should
   // try. Treated as consumed so automations stand down too. Same for
   // a message the marketing menu consumed above.
-  const flowResult = spamBlocked || menuConsumed
+  const flowResult = spamBlocked || menuConsumed || offerConsumed
     ? { consumed: true }
     : await dispatchInboundToFlows({
     accountId,

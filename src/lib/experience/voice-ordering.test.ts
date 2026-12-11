@@ -23,14 +23,29 @@ describe('detectVoiceOrder', () => {
     expect(result.items[0].quantity).toBe(1)
   })
 
-  it('flags a multi-tier service so the agent picks the tier at confirm', () => {
+  it('flags a multi-tier service so the agent picks the tier at confirm (synthetic tiers)', () => {
+    // TikTok 1000 Followers collapsed to a single Rs 2499 tier on
+    // 2026-12-11, so the multi-tier flag is pinned synthetically.
+    const tiered = [
+      { category: 'TikTok', name: 'TikTok 1000 Followers', prices: [2000, 2499] },
+    ]
+    const result = detectVoiceOrder(
+      'I want to order TikTok 1000 Followers',
+      tiered,
+    )
+    expect(result.isOrder).toBe(true)
+    expect(result.items[0].price_tier_choice_needed).toBe(true)
+    expect(result.items[0].unit_price_rs).toBe(2000) // lowest verified tier
+  })
+
+  it('needs no tier choice for TikTok 1000 Followers at Rs 2499', () => {
     const result = detectVoiceOrder(
       'I want to order TikTok 1000 Followers',
       FALLBACK_PRICES,
     )
     expect(result.isOrder).toBe(true)
-    expect(result.items[0].price_tier_choice_needed).toBe(true)
-    expect(result.items[0].unit_price_rs).toBe(459) // lowest verified tier
+    expect(result.items[0].price_tier_choice_needed).toBe(false)
+    expect(result.items[0].unit_price_rs).toBe(2499)
   })
 
   it('NEVER consumes a payment confirmation', () => {

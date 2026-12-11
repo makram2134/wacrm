@@ -17,7 +17,7 @@ function makeRow(overrides: Partial<SubscriptionRow> = {}): SubscriptionRow {
     contact_id: 'contact-1',
     service_name: 'CapCut Pro Android (Monthly)',
     quantity: 1,
-    unit_price_rs: 1500,
+    unit_price_rs: 3000,
     interval_days: 30,
     next_renewal_at: '2026-12-10T00:00:00.000Z',
     is_active: true,
@@ -107,11 +107,11 @@ describe('buildRenewalText', () => {
   it('names the service, total and renewal date', () => {
     const text = buildRenewalText(
       'CapCut Pro Android (Monthly)',
-      1500,
+      3000,
       new Date('2027-01-07T00:00:00.000Z')
     );
     expect(text).toContain('CapCut Pro Android (Monthly)');
-    expect(text).toContain('Rs 1500');
+    expect(text).toContain('Rs 3000');
     expect(text).toContain('2027-01-07');
   });
 });
@@ -120,7 +120,7 @@ describe('validateSubscriptionInput', () => {
   const base = {
     contact_id: 'contact-1',
     service_name: 'CapCut Pro Android (Monthly)',
-    unit_price_rs: 1500,
+    unit_price_rs: 3000,
   };
 
   it('accepts a verified service at a verified tier', () => {
@@ -169,7 +169,7 @@ describe('validateSubscriptionInput', () => {
       FALLBACK_PRICES
     );
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toContain('1500');
+    if (!result.ok) expect(result.error).toContain('3000');
   });
 
   it('rejects a zero quantity and a zero interval', () => {

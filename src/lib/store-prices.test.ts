@@ -44,14 +44,17 @@ const FIXTURE = {
       price: 950,
       lifetimeWarranty: true,
     },
-    { category: 'TikTok', name: 'TikTok 1000 Followers', price: 459 },
+    // Synthetic tier prices: this fixture exercises multi-tier
+    // dedupe only; it is NOT the current price list (see the
+    // FALLBACK_PRICES exact-table pin below).
+    { category: 'TikTok', name: 'TikTok 1000 Followers', price: 2000 },
     {
       category: 'TikTok',
       name: 'TikTok 1000 Followers | Super Fast | Cheapest In World',
-      price: 589,
+      price: 2200,
     },
-    { category: 'TikTok', name: 'TikTok 1000 Followers', price: 659 },
-    { category: 'Instagram', name: 'Instagram 1000 Followers', price: 919 },
+    { category: 'TikTok', name: 'TikTok 1000 Followers', price: 2499 },
+    { category: 'Instagram', name: 'Instagram 1000 Followers', price: 1499 },
     // Malformed rows — must be skipped, never crash parsing.
     { category: 'Bad', name: 'No price', price: 'free' },
     { category: 'Bad', name: '', price: 100 },
@@ -69,9 +72,9 @@ describe('parseStorePrices', () => {
     const likes = entries.find((e) => e.name === 'TikTok 1000 Likes')
     expect(likes).toEqual({ category: 'TikTok', name: 'TikTok 1000 Likes', prices: [950] })
     const followers = entries.find((e) => e.name === 'TikTok 1000 Followers')
-    expect(followers?.prices).toEqual([459, 589, 659])
+    expect(followers?.prices).toEqual([2000, 2200, 2499])
     const insta = entries.find((e) => e.name === 'Instagram 1000 Followers')
-    expect(insta?.prices).toEqual([919])
+    expect(insta?.prices).toEqual([1499])
   })
 
   it('keeps the lifetime-guarantee tier separate from the plain tier', () => {
@@ -136,7 +139,7 @@ describe('lookupStorePrice', () => {
   it('normalises 1K/10K in the query and matches Instagram followers', () => {
     const hit = lookupStorePrice(entries, 'instagram 1k followers price')
     expect(hit?.name).toBe('Instagram 1000 Followers')
-    expect(hit?.prices).toEqual([919])
+    expect(hit?.prices).toEqual([1499])
   })
 
   it('returns null for an unknown service instead of a guessed price', () => {
@@ -151,8 +154,8 @@ describe('formatPriceList / buildPriceListPromptSection', () => {
 
   it('renders a compact per-category list with all tiers', () => {
     const list = formatPriceList(entries)
-    expect(list).toContain('TikTok: 1000 Likes Low Quality — Rs 150; 1000 Likes — Rs 950; 1000 Likes (Lifetime Guarantee) — Rs 950; USA Real 1k Likes (Lifetime Guarantee) — Rs 950; 1000 Followers — Rs 459 / Rs 589 / Rs 659')
-    expect(list).toContain('Instagram: 1000 Followers — Rs 919')
+    expect(list).toContain('TikTok: 1000 Likes Low Quality — Rs 150; 1000 Likes — Rs 950; 1000 Likes (Lifetime Guarantee) — Rs 950; USA Real 1k Likes (Lifetime Guarantee) — Rs 950; 1000 Followers — Rs 2000 / Rs 2200 / Rs 2499')
+    expect(list).toContain('Instagram: 1000 Followers — Rs 1499')
   })
 
   it('forbids guessing and points at the pricing page', () => {
@@ -297,5 +300,62 @@ describe('Rs 950 attaches to TikTok 1000 Likes (user correction 2026-12-09)', ()
     const hit = lookupStorePrice(FALLBACK_PRICES, 'guarantee wale TikTok likes chahiye')
     expect(hit?.name).toBe('TikTok 1000 Likes (Lifetime Guarantee)')
     expect(hit?.prices).toEqual([950])
+  })
+})
+
+describe('FALLBACK_PRICES exact table (owner-approved 2026-12-11)', () => {
+  // Pins the whole table — names, prices AND order. Order matters:
+  // TikTok Comments/Shares/Saves sit after the Instagram block so
+  // the inbound menu's slice(0, 8) is not all-TikTok. TikTok 10000
+  // Views Rs 600 is derived (10 x Rs 60/1k), flagged in
+  // store-prices.ts. Any price change must update this pin in the
+  // same commit — that is the point.
+  it('matches the approved table exactly, in order', () => {
+    expect(FALLBACK_PRICES).toEqual([
+      { category: 'TikTok', name: 'TikTok 1000 Views', prices: [60] },
+      { category: 'TikTok', name: 'TikTok 10000 Views', prices: [600] },
+      { category: 'TikTok', name: 'TikTok 1000 Likes', prices: [950] },
+      { category: 'TikTok', name: 'TikTok 1000 Likes (Lifetime Guarantee)', prices: [950] },
+      { category: 'TikTok', name: 'USA Real 1k Likes (Lifetime Guarantee)', prices: [950] },
+      { category: 'TikTok', name: 'TikTok 1000 Followers', prices: [2499] },
+      { category: 'Instagram', name: 'Instagram 1000 Followers', prices: [1499] },
+      { category: 'Instagram', name: 'Instagram 1000 Likes', prices: [499] },
+      { category: 'Instagram', name: 'Instagram 1000 Views', prices: [70] },
+      { category: 'TikTok', name: 'TikTok 1000 Comments', prices: [1699] },
+      { category: 'TikTok', name: 'TikTok 1000 Shares', prices: [250] },
+      { category: 'TikTok', name: 'TikTok 1000 Saves', prices: [350] },
+      { category: 'Facebook', name: 'Facebook 1000 Followers Page', prices: [6518] },
+      { category: 'YouTube', name: 'YouTube 1000 Subscribers', prices: [3918] },
+      { category: 'YouTube', name: 'YouTube 1000 Likes', prices: [1058] },
+      { category: 'YouTube', name: 'YouTube 4000 Watch Time', prices: [15618] },
+      { category: 'CapCut', name: 'CapCut Pro PC (Lifetime, No Update)', prices: [13400] },
+      { category: 'CapCut', name: 'CapCut Pro Android (Monthly)', prices: [3000] },
+      { category: 'CapCut', name: 'CapCut Pro Android (Yearly)', prices: [9000] },
+      { category: 'Canva', name: 'Canva Pro (1 Month)', prices: [598] },
+      { category: 'Canva', name: 'Canva Pro (1 Year)', prices: [3000] },
+    ])
+  })
+
+  it('has no price for YouTube Views / Facebook Likes / Facebook Views / Low Quality', () => {
+    const names = FALLBACK_PRICES.map((e) => e.name)
+    expect(names).not.toContain('YouTube 1000 Views')
+    expect(names).not.toContain('Facebook 1000 Likes')
+    expect(names).not.toContain('Facebook 1000 Views')
+    // Low Quality Rs 150 lives only in keyword-fallback.ts.
+    expect(names.some((n) => n.includes('Low Quality'))).toBe(false)
+    expect(FALLBACK_PRICES.flatMap((e) => e.prices)).not.toContain(150)
+  })
+
+  it('inbound-menu slice(0, 8) is not all-TikTok, but grouping still renders new TikTok rows under TikTok', () => {
+    const first8 = FALLBACK_PRICES.slice(0, 8)
+    expect(first8.some((e) => e.category !== 'TikTok')).toBe(true)
+    const list = formatPriceList(FALLBACK_PRICES)
+    const tiktokLine = list.split('\n').find((l) => l.startsWith('TikTok:')) ?? ''
+    expect(tiktokLine).toContain('1000 Comments — Rs 1699')
+    expect(tiktokLine).toContain('1000 Shares — Rs 250')
+    expect(tiktokLine).toContain('1000 Saves — Rs 350')
+    expect(list).toContain(
+      'Instagram: 1000 Followers — Rs 1499; 1000 Likes — Rs 499; 1000 Views — Rs 70',
+    )
   })
 })

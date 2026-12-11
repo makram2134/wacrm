@@ -18,8 +18,9 @@ export interface StorePriceEntry {
   category: string
   /** Service name with marketing suffixes (after " | ") stripped. */
   name: string
-  /** Distinct prices for this service, ascending (some services have
-   *  several tiers, e.g. TikTok 1K Followers at Rs 459 / 589 / 659). */
+  /** Distinct prices for this service, ascending (a service listed
+   *  at several tiers in the seed collapses to one entry carrying
+   *  all of them). */
   prices: number[]
 }
 
@@ -54,17 +55,40 @@ export const STORE_PRICES_TTL_MS = 60 * 60 * 1000
  * 'USA Real 1k Likes (Lifetime Guarantee)' stays Rs 950 as its own
  * separate service — do NOT collapse the tiers; USA Real and plain
  * TikTok 1000 Likes are different services that happen to share a
- * price. 'TikTok 1000 Views' stays Rs 50.
+ * price. 'TikTok 1000 Views' stays Rs 50 (as of Dec 9 — superseded
+ * by the 2026-12-11 update below).
  *
  * Going-forward only: the Dental Clinic receipt (Rs 150 for TikTok
  * 1000 Likes, 2026-12-08) is a REAL historical transaction — the
  * customer actually paid Rs 150 then — and is untouched by this
  * change. Nothing here rewrites history; it corrects the price the
  * AI quotes from now on.
+ *
+ * 2026-12-11 price update (owner-approved, supersedes the prices
+ * above where they differ; the Dec-9 notes stay as history):
+ * per 1,000 unless noted — TikTok Likes Rs 950 (unchanged,
+ * including the Lifetime Guarantee and USA Real tiers), Followers
+ * Rs 2,499 (tiers collapsed to one price), Views Rs 60, Comments
+ * Rs 1,699, Shares Rs 250, Saves Rs 350; Instagram Followers
+ * Rs 1,499, Views Rs 70, Likes Rs 499; YouTube Subscribers
+ * Rs 3,918, Likes Rs 1,058, 4000 Watch Time Rs 15,618; Facebook
+ * Page Followers Rs 6,518; CapCut PC Lifetime Rs 13,400, Android
+ * Monthly Rs 3,000, Android Yearly Rs 9,000; Canva 1 Month
+ * Rs 598, 1 Year Rs 3,000. YouTube Views, Facebook Likes and
+ * Facebook Views have NO verified price — deliberately absent
+ * here; never invent one. 'TikTok 1000 Likes Low Quality' (Rs 150)
+ * is likewise not added to this list. The new TikTok
+ * Comments/Shares/Saves rows sit AFTER the Instagram block on
+ * purpose: the inbound menu takes slice(0, 8) of this list, and
+ * grouping them with the other TikTok rows would make that menu
+ * all-TikTok; formatPriceList still renders them under TikTok.
  */
 export const FALLBACK_PRICES: StorePriceEntry[] = [
-  { category: 'TikTok', name: 'TikTok 1000 Views', prices: [50] },
-  { category: 'TikTok', name: 'TikTok 10000 Views', prices: [500] },
+  { category: 'TikTok', name: 'TikTok 1000 Views', prices: [60] },
+  // 2026-12-11: Rs 600 is DERIVED, not separately owner-quoted —
+  // arithmetic 10 x the approved Rs 60 per 1,000 Views. Flagged
+  // here so nobody mistakes it for a directly verified price.
+  { category: 'TikTok', name: 'TikTok 10000 Views', prices: [600] },
   { category: 'TikTok', name: 'TikTok 1000 Likes', prices: [950] },
   {
     category: 'TikTok',
@@ -72,19 +96,24 @@ export const FALLBACK_PRICES: StorePriceEntry[] = [
     prices: [950],
   },
   { category: 'TikTok', name: 'USA Real 1k Likes (Lifetime Guarantee)', prices: [950] },
-  { category: 'TikTok', name: 'TikTok 1000 Followers', prices: [459, 589, 659] },
-  { category: 'Instagram', name: 'Instagram 1000 Followers', prices: [919] },
-  { category: 'Instagram', name: 'Instagram 1000 Likes', prices: [789] },
-  { category: 'Instagram', name: 'Instagram 1000 Views', prices: [39] },
-  { category: 'Facebook', name: 'Facebook 1000 Followers Page', prices: [3259] },
-  { category: 'YouTube', name: 'YouTube 1000 Subscribers', prices: [1959] },
-  { category: 'YouTube', name: 'YouTube 1000 Likes', prices: [529] },
-  { category: 'YouTube', name: 'YouTube 4000 Watch Time', prices: [7809] },
-  { category: 'CapCut', name: 'CapCut Pro PC (Lifetime, No Update)', prices: [6700] },
-  { category: 'CapCut', name: 'CapCut Pro Android (Monthly)', prices: [1500] },
-  { category: 'CapCut', name: 'CapCut Pro Android (Yearly)', prices: [4500] },
-  { category: 'Canva', name: 'Canva Pro (1 Month)', prices: [299] },
-  { category: 'Canva', name: 'Canva Pro (1 Year)', prices: [1500] },
+  { category: 'TikTok', name: 'TikTok 1000 Followers', prices: [2499] },
+  { category: 'Instagram', name: 'Instagram 1000 Followers', prices: [1499] },
+  { category: 'Instagram', name: 'Instagram 1000 Likes', prices: [499] },
+  { category: 'Instagram', name: 'Instagram 1000 Views', prices: [70] },
+  // After the Instagram block on purpose (see the 2026-12-11 note
+  // above) — formatPriceList still groups these under TikTok.
+  { category: 'TikTok', name: 'TikTok 1000 Comments', prices: [1699] },
+  { category: 'TikTok', name: 'TikTok 1000 Shares', prices: [250] },
+  { category: 'TikTok', name: 'TikTok 1000 Saves', prices: [350] },
+  { category: 'Facebook', name: 'Facebook 1000 Followers Page', prices: [6518] },
+  { category: 'YouTube', name: 'YouTube 1000 Subscribers', prices: [3918] },
+  { category: 'YouTube', name: 'YouTube 1000 Likes', prices: [1058] },
+  { category: 'YouTube', name: 'YouTube 4000 Watch Time', prices: [15618] },
+  { category: 'CapCut', name: 'CapCut Pro PC (Lifetime, No Update)', prices: [13400] },
+  { category: 'CapCut', name: 'CapCut Pro Android (Monthly)', prices: [3000] },
+  { category: 'CapCut', name: 'CapCut Pro Android (Yearly)', prices: [9000] },
+  { category: 'Canva', name: 'Canva Pro (1 Month)', prices: [598] },
+  { category: 'Canva', name: 'Canva Pro (1 Year)', prices: [3000] },
 ]
 
 /** Strip the marketing suffix (" | Cheapest in All The World") etc. */
@@ -207,7 +236,7 @@ export async function getStorePrices(
 
 /**
  * Compact one-line-per-category list, suitable for a system prompt.
- * Example: `TikTok: 1000 Views — Rs 50; 1000 Likes — Rs 950`.
+ * Example: `TikTok: 1000 Views — Rs 60; 1000 Likes — Rs 950`.
  */
 export function formatPriceList(entries: StorePriceEntry[]): string {
   const byCategory = new Map<string, StorePriceEntry[]>()

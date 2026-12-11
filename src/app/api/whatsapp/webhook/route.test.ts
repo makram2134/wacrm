@@ -5,6 +5,7 @@ const h = vi.hoisted(() => ({
   runAutomationsForTrigger: vi.fn(),
   resumeAwaitingReply: vi.fn(),
   dispatchInboundToFlows: vi.fn(),
+  handleOfferMenu: vi.fn(),
   dispatchInboundToAiReply: vi.fn(),
   markDispatchAttempt: vi.fn(),
   findDispatchAttempt: vi.fn(),
@@ -290,6 +291,14 @@ vi.mock('@/lib/automations/engine', () => ({
 vi.mock('@/lib/flows/engine', () => ({
   dispatchInboundToFlows: h.dispatchInboundToFlows,
 }))
+vi.mock('@/lib/marketing/offer-menu', () => ({
+  handleOfferMenu: h.handleOfferMenu,
+  isOfferMenuInput: (id: string | null, text: string | null) =>
+    id === 'Order Now' ||
+    id === 'See Prices' ||
+    (typeof id === 'string' && id.startsWith('ah_offer:')) ||
+    ['order now', 'see prices'].includes((text ?? '').trim().toLowerCase()),
+}))
 vi.mock('@/lib/ai/auto-reply', () => ({
   dispatchInboundToAiReply: h.dispatchInboundToAiReply,
   isAiOverrideEnabled: h.isAiOverrideEnabled,
@@ -444,6 +453,7 @@ beforeEach(() => {
     contentType: 'image/jpeg',
   })
   h.dispatchInboundToFlows.mockResolvedValue({ consumed: false })
+  h.handleOfferMenu.mockResolvedValue({ consumed: false })
   h.resumeAwaitingReply.mockResolvedValue(false)
   h.dispatchInboundToAiReply.mockResolvedValue(undefined)
   h.markDispatchAttempt.mockResolvedValue(undefined)
@@ -672,6 +682,41 @@ describe('inbound webhook: template quick-reply buttons (#478)', () => {
     // free-text question.
     expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
   })
+
+  it.each(['Order Now', 'See Prices'])(
+    'offer menu consumes the %s tap exactly once (no flow/automation/AI double-reply)',
+    async (title) => {
+      h.handleOfferMenu.mockResolvedValue({ consumed: true })
+
+      await runWebhook({
+        ...templateButtonTap,
+        id: `wamid.${title.replace(' ', '')}`,
+        button: { text: title },
+      })
+
+      expect(h.handleOfferMenu).toHaveBeenCalledTimes(1)
+      expect(h.handleOfferMenu).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accountId: 'acc-1',
+          contactId: 'contact-1',
+          conversationId: 'conv-1',
+          interactiveReplyId: title,
+          text: title,
+        }),
+      )
+      // Offer menu wins: no flow dispatch, no content automations,
+      // no AI. Relationship triggers still fire (new-lead
+      // tag/assign is not a customer-facing reply).
+      expect(h.dispatchInboundToFlows).not.toHaveBeenCalled()
+      const triggers = h.runAutomationsForTrigger.mock.calls.map(
+        (call) => (call[0] as { triggerType: string }).triggerType,
+      )
+      expect(triggers).not.toContain('interactive_reply')
+      expect(triggers).not.toContain('keyword_match')
+      expect(triggers).not.toContain('new_message_received')
+      expect(h.dispatchInboundToAiReply).not.toHaveBeenCalled()
+    },
+  )
 
   it('falls back to the label when the template button carries no payload', async () => {
     await runWebhook({
