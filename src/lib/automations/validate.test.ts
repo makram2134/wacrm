@@ -138,6 +138,46 @@ describe("validateStepsForActivation", () => {
       },
     ]);
     expect(audioCaption.map((i) => i.path)).toContain("steps[0].caption");
+
+    const bigVideo = validateStepsForActivation([
+      {
+        step_type: "send_media",
+        step_config: {
+          media_type: "video",
+          media_url: "https://example.com/big.mp4",
+          caption: "Description",
+          filename: "big.mp4",
+          media_size_bytes: 50_000_000,
+          media_mime_type: "video/mp4",
+        },
+      },
+    ]);
+    expect(bigVideo).toEqual([]);
+
+    const hugeVideo = validateStepsForActivation([
+      {
+        step_type: "send_media",
+        step_config: {
+          media_type: "video",
+          media_url: "https://example.com/huge.mp4",
+          media_size_bytes: 100_000_001,
+          media_mime_type: "video/mp4",
+        },
+      },
+    ]);
+    expect(hugeVideo.map((i) => i.path)).toContain("steps[0].media_size_bytes");
+
+    const longCaption = validateStepsForActivation([
+      {
+        step_type: "send_media",
+        step_config: {
+          media_type: "video",
+          media_url: "https://example.com/clip.mp4",
+          caption: "x".repeat(1025),
+        },
+      },
+    ]);
+    expect(longCaption.map((i) => i.path)).toContain("steps[0].caption");
   });
 
   it("validates assign_conversation only when mode is 'specific'", () => {

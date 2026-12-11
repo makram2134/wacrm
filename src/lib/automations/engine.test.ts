@@ -1327,4 +1327,74 @@ describe("send_media step", () => {
       expect.objectContaining({ status: "failed" }),
     );
   });
+
+  it("sends a gallery video up to 16 MiB as video with description", async () => {
+    h.state.steps = [
+      step("m1", "send_media", 0, {
+        media_type: "video",
+        media_url: "https://example.com/clip.mp4",
+        caption: "Video description",
+        filename: "clip.mp4",
+        media_size_bytes: 16 * 1024 * 1024,
+        media_mime_type: "video/mp4",
+      }),
+    ];
+
+    await trigger();
+
+    expect(engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "video",
+        link: "https://example.com/clip.mp4",
+        caption: "Video description",
+      }),
+    );
+  });
+
+  it("sends a gallery video over 16 MiB as document with same description", async () => {
+    h.state.steps = [
+      step("m1", "send_media", 0, {
+        media_type: "video",
+        media_url: "https://example.com/big.mp4",
+        caption: "Big video description",
+        filename: "big.mp4",
+        media_size_bytes: 50_000_000,
+        media_mime_type: "video/mp4",
+      }),
+    ];
+
+    await trigger();
+
+    expect(engineSendMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "document",
+        link: "https://example.com/big.mp4",
+        caption: "Big video description",
+        filename: "big.mp4",
+      }),
+    );
+  });
+
+  it("fails visibly without calling Meta for a video over 100 MB", async () => {
+    h.state.steps = [
+      step("m1", "send_media", 0, {
+        media_type: "video",
+        media_url: "https://example.com/huge.mp4",
+        caption: "Too big",
+        filename: "huge.mp4",
+        media_size_bytes: 100_000_001,
+        media_mime_type: "video/mp4",
+      }),
+    ];
+
+    await trigger();
+
+    expect(engineSendMedia).not.toHaveBeenCalled();
+    expect(h.state.logUpdates).toContainEqual(
+      expect.objectContaining({
+        status: "failed",
+        error_message: expect.stringContaining("100 MB"),
+      }),
+    );
+  });
 });

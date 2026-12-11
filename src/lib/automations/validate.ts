@@ -2,6 +2,7 @@ import type { AutomationTriggerType } from '@/types'
 import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 import { getT } from '@/lib/i18n/translate'
 import { isValidTimeZone } from './time-of-day'
+import { resolveMediaSendPlan } from './media-plan'
 
 const t = getT('Validation.automations')
 
@@ -97,6 +98,20 @@ function validateOne(step: StepLike, path: string, issues: ValidationIssue[]): v
       // Meta rejects captions on audio (same rule as the Flows validator).
       if (c.media_type === 'audio' && nonEmpty(c.caption)) {
         issues.push({ path: `${path}.caption`, message: t('mediaCaptionAudio') })
+      }
+      if (
+        c.media_type !== 'audio' &&
+        typeof c.caption === 'string' &&
+        c.caption.length > 1024
+      ) {
+        issues.push({
+          path: `${path}.caption`,
+          message: 'caption/description 1024 characters se zyada nahi ho sakti',
+        })
+      }
+      const plan = resolveMediaSendPlan(c)
+      if (!plan.ok) {
+        issues.push({ path: `${path}.${plan.field}`, message: plan.message })
       }
       break
     }

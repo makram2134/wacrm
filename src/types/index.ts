@@ -610,6 +610,14 @@ export interface SendMediaStepConfig {
   caption?: string;
   /** Filename shown in the recipient's chat. Documents only. */
   filename?: string;
+  /**
+   * Gallery-upload metadata. For an authored video, size decides the
+   * delivery kind at send time: <=16 MiB as a video message, >16 MiB
+   * and <=100 MB as a document. Absent on legacy URL-only steps.
+   */
+  media_size_bytes?: number;
+  media_mime_type?: string;
+  media_duration_seconds?: number;
 }
 
 export interface TagStepConfig {

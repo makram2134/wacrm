@@ -28,6 +28,7 @@ import { validateInteractivePayload } from '@/lib/whatsapp/interactive'
 import { isDeliverableUrl } from '@/lib/webhooks/ssrf'
 import { getT } from '@/lib/i18n/translate'
 import { isWithinTimeWindow } from './time-of-day'
+import { resolveMediaSendPlan } from './media-plan'
 
 /** Step errors land in automation_logs and are shown on the logs page. */
 const tErr = getT('LibErrors.engine')
@@ -816,27 +817,37 @@ async function runStep(step: AutomationStep, args: ExecuteArgs): Promise<string>
       if (!['image', 'video', 'document', 'audio'].includes(cfg.media_type)) {
         throw new Error(tErr('invalidMediaType', { type: String(cfg.media_type) }))
       }
+      const plan = resolveMediaSendPlan(cfg)
+      if (!plan.ok) throw new Error(plan.message)
+      const caption =
+        cfg.media_type === 'audio'
+          ? undefined
+          : cfg.caption
+            ? interpolate(cfg.caption, args)
+            : undefined
+      if (caption && caption.length > 1024) {
+        throw new Error(
+          'caption/description 1024 characters se zyada hai; WhatsApp itni lambi description accept nahi karta',
+        )
+      }
       const conversationId = await resolveConversationId(args)
       // Same sender the Flows `send_media` node uses — account-scoped
       // lookup, phone-variant retry, and the `messages` insert with
       // `content_type` matching the media kind. Audio carries no caption
-      // (Meta rejects the field).
+      // (Meta rejects the field). An authored gallery video over
+      // WhatsApp's 16 MiB video ceiling resolves to a document here,
+      // with the same link and description.
       const { whatsapp_message_id } = await engineSendMedia({
         accountId: args.automation.account_id,
         userId: args.automation.user_id,
         conversationId,
         contactId: args.contactId,
-        kind: cfg.media_type,
+        kind: plan.kind,
         link: cfg.media_url.trim(),
-        caption:
-          cfg.media_type === 'audio'
-            ? undefined
-            : cfg.caption
-              ? interpolate(cfg.caption, args)
-              : undefined,
-        filename: cfg.filename,
+        caption,
+        filename: plan.filename,
       })
-      return `media sent via Meta (${whatsapp_message_id})`
+      return `media sent via Meta as ${plan.kind} (${whatsapp_message_id})`
     }
 
     case 'add_tag': {

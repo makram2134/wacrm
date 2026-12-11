@@ -56,6 +56,7 @@ import type {
   MessageTemplate,
   Tag as TagRecord,
 } from "@/types"
+import { AutomationVideoFields } from "@/components/automations/automation-video-fields"
 import {
   InteractiveBuilder,
   blankButtonsPayload,
@@ -1468,32 +1469,48 @@ function StepEditor({
           <FieldBlock label={t("config.mediaTypeLabel")}>
             <select
               value={(cfg.media_type as string) ?? "image"}
-              onChange={(e) => set({ media_type: e.target.value })}
+              onChange={(e) =>
+                set({
+                  media_type: e.target.value,
+                  media_url: "",
+                  filename: "",
+                  media_size_bytes: undefined,
+                  media_mime_type: undefined,
+                  media_duration_seconds: undefined,
+                  ...(e.target.value === "audio" ? { caption: "" } : {}),
+                })
+              }
               className="w-full rounded-md border border-border bg-muted px-2 py-1.5 text-sm text-foreground"
             >
               <option value="image">image</option>
-              <option value="video">video</option>
+              <option value="video">video (gallery se select karein)</option>
               <option value="document">document</option>
               <option value="audio">audio</option>
             </select>
           </FieldBlock>
-          <FieldBlock label={t("config.urlLabel")}>
-            <Input
-              value={(cfg.media_url as string) ?? ""}
-              onChange={(e) => set({ media_url: e.target.value })}
-              placeholder={t.raw("config.placeholderMediaUrl")}
-              className="bg-muted text-foreground"
-            />
-          </FieldBlock>
-          {cfg.media_type !== "audio" && (
-            <FieldBlock label={t("config.captionLabel")}>
-              <Input
-                value={(cfg.caption as string) ?? ""}
-                onChange={(e) => set({ caption: e.target.value })}
-                placeholder={t.raw("config.placeholderCaption")}
-                className="bg-muted text-foreground"
-              />
-            </FieldBlock>
+          {cfg.media_type === "video" ? (
+            <AutomationVideoFields cfg={cfg} set={set} />
+          ) : (
+            <>
+              <FieldBlock label={t("config.urlLabel")}>
+                <Input
+                  value={(cfg.media_url as string) ?? ""}
+                  onChange={(e) => set({ media_url: e.target.value })}
+                  placeholder={t.raw("config.placeholderMediaUrl")}
+                  className="bg-muted text-foreground"
+                />
+              </FieldBlock>
+              {cfg.media_type !== "audio" && (
+                <FieldBlock label={t("config.captionLabel")}>
+                  <Input
+                    value={(cfg.caption as string) ?? ""}
+                    onChange={(e) => set({ caption: e.target.value })}
+                    placeholder={t.raw("config.placeholderCaption")}
+                    className="bg-muted text-foreground"
+                  />
+                </FieldBlock>
+              )}
+            </>
           )}
         </>
       )
@@ -1669,6 +1686,7 @@ function previewFor(
       return (step.step_config.template_name as string) || t("preview.pickTemplate")
     case "send_media":
       return (
+        (step.step_config.filename as string) ||
         (step.step_config.media_url as string) ||
         (step.step_config.caption as string) ||
         t("preview.noUrl")
